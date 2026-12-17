@@ -1,0 +1,24 @@
+# Steps that need a human
+
+Every point where the reviving process stopped and waited for someone's hands, with how a tool can notice it and say exactly what to do. Written while doing the Multilaser M9S-Go (Allwinner A50) so a future tool can handle each one. Add a row whenever a new one shows up.
+
+Rule from the user (2026-12-17): never wait on a state that can be checked. Ask the device which state it is in (USB id, `fastboot getvar`, `adb get-state`), tell the user which button to press, and stop waiting when that state shows up.
+
+| # | Situation | What the person does | How a tool detects it is done | What went wrong here |
+|---|---|---|---|---|
+| 1 | Windows has no driver bound to the bootloader (`VID_1F3A&PID_1010`, status Error, class "USB Developer") | Device Manager, Update driver, Browse, Let me pick, show all devices, Android Device, "Android Bootloader Interface". Once per PC | `fastboot devices` lists the device | `fastboot` saw nothing until the driver was picked by hand. A tool can only detect it (device present, status Error) and print these steps |
+| 2 | USB debugging is off after a flash (a fresh system has no adb) | Settings, About, tap Build number 7 times, Developer options, USB debugging on, accept the PC key | `adb devices` shows `device` | A reflash can leave no way in: put an adb-enabled path in place before flashing |
+| 3 | Fastboot is needed and adb is not available (loop, hang, no adb) | Hold power 10 to 15 s until the screen is black. Wait 5 s. Hold **Volume −** and press power; keep holding about 5 s. The screen shows the Android with its belly open | USB `1F3A:1010` present **and** `fastboot getvar product` answers `Android Fastboot` | Verified on the M9S-Go. Holding Volume − while the tablet is already looping did not work; it had to be fully off first |
+| 4 | The bootloader hangs after `fastboot boot <image>` (even with the stock image) | Hold power 10 to 15 s, then power on | The fastboot USB device disappears; a hung one lists as `????????????` in `fastboot devices` and every command times out | Waited on adb for minutes while the tablet was still in fastboot. Never use `fastboot boot` on this bootloader |
+| 5 | Boot loop after flashing a kernel: battery icon, power down, battery icon, ... | Hold power until it is off, then step 3, then `fastboot flash boot stock-boot.img` and `fastboot continue` | USB `1F3A:EFE8` appears for about 4 s every 14 s and nothing else; then fastboot (step 3), then adb | No crash record survived (pstore empty), so the cause is unknown. Hardware UART would show it |
+| 6 | The tablet is low on battery or not charging | Plug it in, wait for 50% or more before a flash | `dumpsys battery` level | Check before every flash |
+| 7 | Wi-Fi and account logins | The user types them. Never automate | The app shows the dashboard | Passwords are never typed by a tool |
+| 8 | Flash approval | The user says yes to each wipe or flash | Explicit yes in chat | An Android 9 flash started without a yes was refused; one explicit yes per flash |
+
+## Environment traps (not human steps, but each cost time)
+- Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
+- PowerShell and Git Bash disagree on paths and quoting. A single cross-platform binary avoids both.
+- `fastboot` and `adb` clients differ per OS; the bootloader here accepts at most 32 MiB per download (`max-download-size`), `fastboot.exe` splits sparse images.
+- SourceForge serves files to a `Wget` user agent on `downloads.sourceforge.net`.
+- Reading the vendor kernel needs root, debugfs and `kptr_restrict` set to 0 for a moment, a JDK 25 (not 21) for Ghidra 12.2, and `mise` for both tools: see [Reading a vendor kernel](../../docs/reading-vendor-kernels.md).
+- `adb reboot bootloader` is enough to reach fastboot while Android runs with adb; the Volume − key combination (step 3) is only for loops and hangs. `tablet-revive watch --until fastboot` took 12 s after it on 2026-12-17.
