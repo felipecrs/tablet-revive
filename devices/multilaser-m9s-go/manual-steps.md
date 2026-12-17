@@ -23,4 +23,5 @@ Rule from the user (2026-12-17): never wait on a state that can be checked. Ask 
 - `fastboot` and `adb` clients differ per OS; the bootloader here accepts at most 32 MiB per download (`max-download-size`), `fastboot.exe` splits sparse images.
 - SourceForge serves files to a `Wget` user agent on `downloads.sourceforge.net`.
 - Reading the vendor kernel needs root, debugfs and `kptr_restrict` set to 0 for a moment, a JDK 25 (not 21) for Ghidra 12.2, and `mise` for both tools: see [Reading a vendor kernel](../../docs/reading-vendor-kernels.md).
+- `adb exec-out su 0 ...` turned every `\n` into `\r\n` on this build (2026-12-17), which corrupted a tar of app data without any error. Write the file on the tablet and `adb pull` it; `tablet-revive backup` does, and checks the archive is whole.
 - `adb reboot bootloader` is enough to reach fastboot while Android runs with adb; the Volume − key combination (step 3) is only for loops and hangs. `tablet-revive watch --until fastboot` took 12 s after it on 2026-12-17.

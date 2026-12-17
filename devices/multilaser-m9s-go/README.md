@@ -75,6 +75,24 @@ Flashed on 2026-12-17 as an experiment: AndyYan's `lineage-17.1-20210808-UNOFFIC
 - `netd` aborts once on every boot (SIGABRT, `avc: denied { sys_admin }`) and restarts; Wi-Fi works.
 - Boot after the first one: adb in about 40 s, Fully in front shortly after.
 
+## Android 11 and 12: not pursued
+
+The owner stopped at Android 10 on 2026-12-17, so nothing below was tested on it.
+
+- No ready Android 12 image fits: every Android 12 GSI needs a 64-bit-binder kernel and is A/B, while this tablet has a 32-bit-binder kernel and is A-only. The rebuilt kernel that would fix that boot-looped (see Quirks).
+- A self-build is possible locally in Docker, not only on a rented machine: the [TrebleDroid repository](https://github.com/TrebleDroid/treble_experimentations) ships a Docker recipe (read 2026-12-17). The limit is disk: AOSP asks for 400 GB free, 250 GB to check out and 150 GB to build, and 64 GB of RAM for a fast build ([requirements](https://source.android.com/docs/setup/start/requirements), read 2026-12-17). The PC used here had 32 GB of RAM and about 50 GB free on the drive holding WSL, so a shallow checkout and a long build would have been needed.
+- Not verified: that phh's `android-12.0` device tree (`phhgsi_arm_a` and `phhgsi_arm_ab` exist there) builds an Android 12 GSI with 32-bit binder, and that an Android 12 userspace runs on this 8.1 vendor. `build-dakkar.sh` on the repository's main branch lists AOSP 8.0 to 10 only.
+- Android 11 would be Lineage 18.1 `arm_avS` (A-only, 32-bit binder, 478 MB, January 2024); the kernel lacks several networking options Android 11's netd wants, so it may not get online. Not tested.
+
+## Handing the tablet over
+
+State on 2026-12-17, checked over adb:
+
+- Android 10 (LineageOS 17.1 GSI) with the fence-fix kernel, Fully Kiosk Browser as device owner and in front, logged in by the owner, Wi-Fi connected, battery 100%.
+- Left on purpose: USB debugging (the only way in for maintenance), root through `su 0` (it is a `userdebug` build), and Lineage's Trust alert about the public test-key signature, which the owner chose to keep.
+- Cleaned: every test file, Mali tuning, tracing and the old ANR and crash traces are gone; the original `libui.so` is back.
+- A backup of Fully's data, its apk and the Wi-Fi settings is in the owner's private backup folder (`tablet-revive backup`). It holds logins and is not in this repository.
+
 ## Restoring the original firmware
 
 [Multilaser Sync](https://multilasersync.com.br/) (free, Windows, admin rights, internet) downloads Multilaser's own image for "M9S-GO" (1.1 GB, Volume − at power-on to connect) and writes the whole system. Everything on the tablet is wiped, and the device owner is gone. See the [model page](https://multilasersync.com.br/tablet-m9s-go.html). The tool's own catalog (`Multisync.mdb`, read 2026-12-17) points to `https://driverseng.multilaser.com.br//Engenharia/Tablets/ML-JI09-M9S-GO/ML-JI09-M9S-GO.V5_20200817.rar` with MD5 `E92779B8415C24ADFC91C8CDCE01D168`: 1,182,682,781 bytes, holding one Allwinner image `ML-JI09-M9S-GO.V5_20200817.img` (2,008,521,728 bytes). Downloaded directly on 2026-12-17, the MD5 matched. So the reflash serves the build already installed. Never write another model's image or tick PhoenixSuit's partition checkboxes: A50 tablets were left with a white or gray screen that way ([sunxi-tools#195](https://github.com/linux-sunxi/sunxi-tools/issues/195)).

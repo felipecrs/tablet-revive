@@ -3,6 +3,7 @@
 //! while the tablet is really in fastboot (or in a boot loop). See
 //! devices/multilaser-m9s-go/manual-steps.md for the human steps each state maps to.
 
+mod backup;
 mod bootpatch;
 mod device;
 
@@ -71,6 +72,30 @@ enum Cmd {
         serial: Option<String>,
         #[arg(long, default_value = "screen.png")]
         out: PathBuf,
+    },
+    /// Save an app's data (settings, logins) and its apk so a reflash does not mean configuring again. Holds credentials
+    Backup {
+        out: PathBuf,
+        #[arg(long)]
+        serial: Option<String>,
+        #[arg(long, default_value = "com.fullykiosk.emm")]
+        package: String,
+        /// Also save the Wi-Fi settings (they hold the Wi-Fi password)
+        #[arg(long)]
+        wifi: bool,
+    },
+    /// Put a backup back after a reflash: install the app, make it device owner, restore its data
+    Restore {
+        from: PathBuf,
+        #[arg(long)]
+        serial: Option<String>,
+        #[arg(long)]
+        wifi: bool,
+        #[arg(long)]
+        dry_run: bool,
+        /// The user said yes in chat (restore overwrites the app's data)
+        #[arg(long)]
+        yes: bool,
     },
     /// Flash a boot image and wait until Android is back; checks the battery and both images first
     FlashBoot {
@@ -145,6 +170,30 @@ fn main() -> Result<()> {
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
+        Cmd::Backup {
+            out,
+            serial,
+            package,
+            wifi,
+        } => backup::backup(&backup::Backup {
+            serial: serial.as_deref(),
+            package: &package,
+            out: &out,
+            wifi,
+        }),
+        Cmd::Restore {
+            from,
+            serial,
+            wifi,
+            dry_run,
+            yes,
+        } => backup::restore(&backup::Restore {
+            serial: serial.as_deref(),
+            from: &from,
+            wifi,
+            dry_run,
+            yes,
+        }),
         Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
         Cmd::FlashBoot {
             image,

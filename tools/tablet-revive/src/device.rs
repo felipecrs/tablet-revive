@@ -30,7 +30,7 @@ fn run(prog: &str, args: &[String]) -> Result<String> {
     Ok(text)
 }
 
-fn adb_args(serial: Option<&str>, args: &[&str]) -> Vec<String> {
+pub(crate) fn adb_args(serial: Option<&str>, args: &[&str]) -> Vec<String> {
     serial
         .into_iter()
         .flat_map(|s| ["-s".to_string(), s.to_string()])
@@ -38,7 +38,7 @@ fn adb_args(serial: Option<&str>, args: &[&str]) -> Vec<String> {
         .collect()
 }
 
-fn adb(serial: Option<&str>, args: &[&str]) -> Result<String> {
+pub(crate) fn adb(serial: Option<&str>, args: &[&str]) -> Result<String> {
     run("adb", &adb_args(serial, args))
 }
 
