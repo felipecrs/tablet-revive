@@ -15,6 +15,8 @@ Rule from the user (2026-12-17): never wait on a state that can be checked. Ask 
 | 7 | Wi-Fi and account logins | The user types them. Never automate | The app shows the dashboard | Passwords are never typed by a tool |
 | 8 | Flash approval | The user says yes to each wipe or flash | Explicit yes in chat | An Android 9 flash started without a yes was refused; one explicit yes per flash |
 
+`tablet-revive flash-boot` (see its [README](../../tools/tablet-revive/README.md)) now automates rows 3 to 6 and 8 for a boot-image flash: it checks the battery, waits on the USB id and `fastboot getvar`, tells you when to hold the keys, prints the rollback command on every failure and refuses to flash without `--yes`. `tablet-revive screen` shows what the tablet's screen says (it wakes a dozing screen first), so nobody has to ask the user to read it out.
+
 ## Environment traps (not human steps, but each cost time)
 - Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
 - PowerShell and Git Bash disagree on paths and quoting. A single cross-platform binary avoids both.

@@ -4,6 +4,7 @@
 //! devices/multilaser-m9s-go/manual-steps.md for the human steps each state maps to.
 
 mod bootpatch;
+mod device;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -63,6 +64,32 @@ enum Cmd {
         #[arg(long = "patch", required = true)]
         patches: Vec<String>,
     },
+    /// Save a PNG of the tablet's screen (wakes it first if it is dozing). Can show private data
+    Screen {
+        /// adb serial; needed when more than one device is attached
+        #[arg(long)]
+        serial: Option<String>,
+        #[arg(long, default_value = "screen.png")]
+        out: PathBuf,
+    },
+    /// Flash a boot image and wait until Android is back; checks the battery and both images first
+    FlashBoot {
+        image: PathBuf,
+        /// The stock image to go back to; must differ from `image`
+        #[arg(long)]
+        rollback: PathBuf,
+        #[arg(long)]
+        serial: Option<String>,
+        /// Refuse to flash below this battery percentage
+        #[arg(long, default_value_t = 50)]
+        min_battery: u8,
+        /// Check everything and print the plan, change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The user said yes to this flash in chat (required unless --dry-run)
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn parse_hex(s: &str) -> Result<u64, std::num::ParseIntError> {
@@ -89,7 +116,7 @@ fn boot_patch(input: PathBuf, output: PathBuf, kernel_base: u64, specs: Vec<Stri
 }
 
 /// Names of the known states currently on USB; "none" if no known tablet is attached.
-fn current_states() -> Result<BTreeSet<String>> {
+pub(crate) fn current_states() -> Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     for dev in nusb::list_devices().wait()? {
         let (v, p) = (dev.vendor_id(), dev.product_id());
@@ -118,6 +145,22 @@ fn main() -> Result<()> {
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
+        Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
+        Cmd::FlashBoot {
+            image,
+            rollback,
+            serial,
+            min_battery,
+            dry_run,
+            yes,
+        } => device::flash_boot(&device::FlashBoot {
+            serial: serial.as_deref(),
+            image: &image,
+            rollback: &rollback,
+            min_battery,
+            dry_run,
+            yes,
+        }),
     }
 }
 
