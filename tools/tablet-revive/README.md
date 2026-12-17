@@ -8,6 +8,7 @@ cargo run --release -- watch --until fastboot      # follow the tablet's USB sta
 cargo run --release -- boot-patch in.img out.img --kernel-base 0xc0008000 --patch 0xADDR:OLD:NEW
 cargo run --release -- backup ./backup --wifi        # an app's data, apk and device-owner setup (holds logins)
 cargo run --release -- restore ./backup --wifi --dry-run   # add --yes to restore after a reflash
+cargo run --release -- load-url /settings    # Fully loads a page over adb, no password; no argument = its start URL
 cargo run --release -- screen --out screen.png     # wake the tablet if it is dozing, save a PNG (can show private data)
 cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run   # add --yes to flash
 ```
@@ -19,5 +20,7 @@ cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run  
 `screen` needs adb. `flash-boot` needs adb and fastboot on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes `boot`, continues, and waits for Android on USB and `sys.boot_completed`. It prints the rollback command at every failure. It refuses to flash without `--yes`, which an agent passes only after the user said yes to that flash in chat. Tested on the M9S-Go on 2026-12-17: the dry run, the refusals and `screen`; the flash path itself ran by hand the same day and is not yet exercised through this command.
 
 `backup` and `restore` need root (`su 0`, as on a userdebug image). `backup` stops the app for a few seconds, has `tar` write a file on the tablet and pulls it, then checks that the archive is complete and lists its contents; the default package is Fully Kiosk. `restore` installs the apk if it is missing, makes the app device owner again (`dpm set-device-owner`, which needs one user and no accounts), unpacks the data, hands it to the app's new uid, relabels it for SELinux and starts the app. `--wifi` also saves and restores the Wi-Fi settings, which hold the password. Tested on the M9S-Go on 2026-12-17: `backup` end to end (1,446 files, none missing against the tablet), the unpack, ownership and relabel steps on a scratch folder, and the dry run and refusals of `restore`. Not tested: a restore after a real reflash.
+
+`load-url` sends Fully Kiosk Browser an Android VIEW intent over adb, so it needs no Remote Admin password. A path (`/settings`) is added to the host of Fully's start URL, which it reads as root and never prints; a full URL needs no root; no argument loads the start URL again, which is how you go back to the kiosk dashboard. Tested on the M9S-Go on 2026-12-17 (Fully 1.61.4-emm, Android 10, kiosk mode off): a page on the host loaded, and bad input is refused. Not tested: the no-argument form on the device, and whether the intent gets past Fully's kiosk lock when kiosk mode is on.
 
 Add a row to `KNOWN` in `src/main.rs` for each new SoC's USB ids. Next candidates: the Ghidra preparation in `tools/kernel-reading` (`prep_kernel.py`, `ko_stubs.py`) as Rust commands, and a headless Ghidra runner.

@@ -49,11 +49,22 @@ Done when: the stock boot image and the partition table are saved, and the rollb
 6. **Bring the data back.** `tablet-revive restore <folder> --wifi --yes` installs the app, makes it device owner again and puts its data back, so nothing has to be configured twice. Verified on the M9S-Go only as far as unpacking and ownership on a scratch folder; the first real restore after a flash is the real test.
 7. **Hand it over.** The checklist is in the device page.
 
+## Maintenance access on a kiosk tablet
+
+A kiosk dashboard has no sidebar, so plan the way back in before you hand the tablet over:
+
+- **Fully's menu:** swipe in from the left edge (hold briefly at the edge with gesture navigation). With kiosk mode on, it asks for the PIN first. Fully's menu cannot take custom entries; its documented place for bookmarks is the Universal Launcher page (`fully://launcher`), which an action-bar button can open ([Fully docs](https://www.fully-kiosk.com/docs/en/faq/bookmarks), read 2026-12-17).
+- **Remote Admin:** `http://<tablet-ip>:2323` in a browser on the same network, with the Remote Admin password. It has a "Load Start URL or another URL" button; the same call is `/loadUrl` in the [REST API](https://www.fully-kiosk.com/docs/en/api/rest).
+- **adb, no password:** `tablet-revive load-url /some/page` opens a page on the start URL's host, and `tablet-revive load-url` goes back to the start URL.
+
+Turn off any setting in the web app that suspends its connections in the background.
+
 ## Commands
 
 | Command | Does |
 |---|---|
 | `states`, `watch --until <state>` | Show and follow the tablet's USB state, and warn on a boot loop |
+| `load-url [/path or URL]` | Make Fully Kiosk load a page over adb without its password; no argument returns to the start URL |
 | `screen --out file.png` | Wake the tablet and save a screenshot (can show private data: delete it) |
 | `backup <folder> [--wifi]` | Save an app's data, its apk and its device-owner setup |
 | `restore <folder> [--wifi] [--dry-run] --yes` | Put that back after a reflash |

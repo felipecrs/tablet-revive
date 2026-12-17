@@ -6,6 +6,7 @@
 mod backup;
 mod bootpatch;
 mod device;
+mod fully;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -64,6 +65,14 @@ enum Cmd {
         /// ADDR:OLD:NEW, repeatable; OLD is checked first, so another firmware build is refused
         #[arg(long = "patch", required = true)]
         patches: Vec<String>,
+    },
+    /// Make Fully Kiosk load a page over adb, no password: a path like /settings (on the start URL's host), a full URL, or nothing for the start URL
+    LoadUrl {
+        target: Option<String>,
+        #[arg(long)]
+        serial: Option<String>,
+        #[arg(long, default_value = "com.fullykiosk.emm")]
+        package: String,
     },
     /// Save a PNG of the tablet's screen (wakes it first if it is dozing). Can show private data
     Screen {
@@ -193,6 +202,15 @@ fn main() -> Result<()> {
             wifi,
             dry_run,
             yes,
+        }),
+        Cmd::LoadUrl {
+            target,
+            serial,
+            package,
+        } => fully::load_url(&fully::LoadUrl {
+            serial: serial.as_deref(),
+            package: &package,
+            target: target.as_deref(),
         }),
         Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
         Cmd::FlashBoot {

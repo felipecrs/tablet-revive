@@ -89,6 +89,7 @@ The owner stopped at Android 10 on 2026-12-17, so nothing below was tested on it
 State on 2026-12-17, checked over adb:
 
 - Android 10 (LineageOS 17.1 GSI) with the fence-fix kernel, Fully Kiosk Browser as device owner and in front, logged in by the owner, Wi-Fi connected, battery 100%.
+- Maintenance: the dashboard has no menu of its own. `tablet-revive load-url /some/page` opens another page on its host, and `tablet-revive load-url` returns to the start URL.
 - Left on purpose: USB debugging (the only way in for maintenance), root through `su 0` (it is a `userdebug` build), and Lineage's Trust alert about the public test-key signature, which the owner chose to keep.
 - Cleaned: every test file, Mali tuning, tracing and the old ANR and crash traces are gone; the original `libui.so` is back.
 - A backup of Fully's data, its apk and the Wi-Fi settings is in the owner's private backup folder (`tablet-revive backup`). It holds logins and is not in this repository.
