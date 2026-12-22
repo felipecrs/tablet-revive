@@ -10,6 +10,8 @@ mod device;
 mod fel;
 mod fully;
 mod kosym;
+mod serial;
+mod touch;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -129,6 +131,33 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Run a shell command on the test kernel's USB serial shell (1d6b:0104); exits with its status
+    Serial {
+        /// The command; or use --file, which no host shell can mangle
+        #[arg(required_unless_present = "file", conflicts_with = "file")]
+        command: Option<String>,
+        /// A script file to run on the tablet
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Serial port; found by USB id without it
+        #[arg(long)]
+        port: Option<String>,
+        /// Wait this long for the port to appear (after a reboot into the test kernel)
+        #[arg(long, default_value_t = 0)]
+        wait: u64,
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+    },
+    /// Test the touchscreen under the test kernel: says when to touch, then reports what arrived
+    TouchTest {
+        #[arg(long)]
+        port: Option<String>,
+        #[arg(long, default_value_t = 60)]
+        seconds: u64,
+        /// Keep the raw event dump here (default: a file in the temp folder)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Flash a boot image and wait until Android is back; checks the battery and both images first
     FlashBoot {
         image: PathBuf,
@@ -200,6 +229,35 @@ fn extract_symbol(elf: &std::path::Path, symbol: &str, output: &std::path::Path)
         bytes.len(),
         output.display()
     );
+    Ok(())
+}
+
+fn port_or_gadget(port: Option<String>, wait: Duration) -> Result<String> {
+    match port {
+        Some(p) => Ok(p),
+        None => serial::wait_port(wait),
+    }
+}
+
+fn serial_command(
+    command: Option<String>,
+    file: Option<PathBuf>,
+    port: Option<String>,
+    wait: u64,
+    timeout: u64,
+) -> Result<()> {
+    let script = match file {
+        Some(f) => {
+            std::fs::read_to_string(&f).with_context(|| format!("reading {}", f.display()))?
+        }
+        None => command.context("a command or --file")?,
+    };
+    let port = port_or_gadget(port, Duration::from_secs(wait))?;
+    let (out, status) = serial::Shell::open(&port)?.run(&script, Duration::from_secs(timeout))?;
+    print!("{out}");
+    if status != 0 {
+        std::process::exit(status);
+    }
     Ok(())
 }
 
@@ -279,6 +337,18 @@ fn main() -> Result<()> {
             target: target.as_deref(),
         }),
         Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
+        Cmd::Serial {
+            command,
+            file,
+            port,
+            wait,
+            timeout,
+        } => serial_command(command, file, port, wait, timeout),
+        Cmd::TouchTest { port, seconds, out } => touch::run(&touch::TouchTest {
+            port: port_or_gadget(port, Duration::ZERO)?,
+            seconds,
+            out: out.unwrap_or_else(|| std::env::temp_dir().join("tablet-revive-touch.od")),
+        }),
         Cmd::FlashBoot {
             image,
             rollback,

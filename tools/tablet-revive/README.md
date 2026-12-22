@@ -14,6 +14,8 @@ cargo run --release -- restore ./backup --wifi --dry-run   # add --yes to restor
 cargo run --release -- load-url /settings    # Fully loads a page over adb, no password; no argument = its start URL
 cargo run --release -- screen --out screen.png     # wake the tablet if it is dozing, save a PNG (can show private data)
 cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run   # add --yes to flash
+cargo run --release -- serial --wait 120 'uname -r'   # test kernel's USB serial shell; --file script.sh
+cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then reports the coordinates
 ```
 
 `watch` exists so nobody waits on `adb` while the tablet is really in fastboot or looping. Exit code 2 on timeout.
@@ -25,6 +27,8 @@ cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run  
 `extract-symbol` saves the bytes of one data symbol from a 32-bit little-endian ELF file (a stripped-of-nothing kernel module keeps its symbols). The M9S-Go use: the touchscreen firmware `GSL1680_7INCH_FW` in `gslX680new.ko` is the file mainline's `silead` driver loads. Unit-tested on a synthetic ELF; checked on the real module (38,544 bytes, 4,818 pairs, the first is the page select `0xf0`).
 
 `fel` speaks the Allwinner FEL protocol (the one `sunxi-fel` uses) over USB with `nusb`: `version`, `read ADDR LEN FILE`, `write ADDR FILE`, `exec ADDR` and `reset` (clears the bootloader flag in the RTC, then resets through the watchdog so the tablet boots from its flash). On Windows the FEL device needs a WinUSB driver once ([manual-steps.md](../../devices/multilaser-m9s-go/manual-steps.md) row 9). Only the packet layouts and the reset stub are unit-tested; nothing has talked to a real tablet yet.
+
+`serial` runs a command on the test kernel's USB serial shell (the port is found by USB id `1d6b:0104`) and exits with the command's status. `--file` sends a script, which avoids the host shell's quoting rules; output is what lies between two markers the tablet prints, so echo and prompts can't pollute it. `touch-test` waits for Enter (when run in a terminal), counts down, starts recording on the tablet, prints `TOUCH NOW` only once the tablet says it is recording, keeps the raw events in `/dev/ev.bin` there and a dump on this computer, and reports fingers, positions, ranges and the touch interrupt count. It was added because a hand-typed version lost a person's touches twice. Both are unit-tested on their parsing; `serial` was run on the M9S-Go on 2026-12-22.
 
 `screen` needs adb. `flash-boot` needs adb and fastboot on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes `boot`, continues, and waits for Android on USB and `sys.boot_completed`. It prints the rollback command at every failure. It refuses to flash without `--yes`, which an agent passes only after the user said yes to that flash in chat. Tested on the M9S-Go on 2026-12-17: the dry run, the refusals and `screen`; the flash path itself ran by hand the same day and is not yet exercised through this command.
 
