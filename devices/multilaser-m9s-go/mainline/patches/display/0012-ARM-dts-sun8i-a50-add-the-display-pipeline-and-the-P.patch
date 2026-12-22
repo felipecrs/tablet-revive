@@ -1,4 +1,4 @@
-From 53e1e62467f129043f87943e0266e894e10a5b8c Mon Sep 17 00:00:00 2001
+From aac2f100a9bc4861018e5963c576d5b97a478989 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:41 -0300
 Subject: [PATCH 12/13] ARM: dts: sun8i-a50: add the display pipeline and the
@@ -14,7 +14,7 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  1 file changed, 131 insertions(+), 2 deletions(-)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index 21864e59a..bf0069900 100644
+index 6d2931c8e..c3da9bc18 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 @@ -5,8 +5,8 @@

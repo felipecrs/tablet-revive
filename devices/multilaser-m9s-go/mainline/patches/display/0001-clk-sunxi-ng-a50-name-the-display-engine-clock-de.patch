@@ -1,4 +1,4 @@
-From 0d58d4cc8f3b4836f5145b6b44fc932f790989e8 Mon Sep 17 00:00:00 2001
+From 32a330ce51a8afa13476965030a6fe3a54c32824 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:36 -0300
 Subject: [PATCH 01/13] clk: sunxi-ng: a50: name the display engine clock "de"

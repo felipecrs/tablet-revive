@@ -1,4 +1,4 @@
-From 43dbf4d0ad0f7a3bdc44ef2bc2849ebae229bb0f Mon Sep 17 00:00:00 2001
+From 107b031c4e73f8a371f73bdaee301c2bd1102ad5 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:40 -0300
 Subject: [PATCH 10/13] drm/sun4i: add the Allwinner A50 display engine

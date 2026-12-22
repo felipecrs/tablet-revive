@@ -1,4 +1,4 @@
-From e3d9f79abfe9ba3030c0d4937ccb3b6fe5fc055e Mon Sep 17 00:00:00 2001
+From c58f117797ba527eb5d0ded80f42a26f818a2d43 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:40 -0300
 Subject: [PATCH 11/13] drm/panel: simple: add the Multilaser M9S-Go panel

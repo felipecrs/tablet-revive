@@ -1,4 +1,4 @@
-From 75552e81b0f5f36dbb30802304633a7933220066 Mon Sep 17 00:00:00 2001
+From f0e678dc6a86826012fd713881cfd038b9cc3980 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:37 -0300
 Subject: [PATCH 04/13] dt-bindings: clock: sunxi: add the Allwinner A50 DE2
