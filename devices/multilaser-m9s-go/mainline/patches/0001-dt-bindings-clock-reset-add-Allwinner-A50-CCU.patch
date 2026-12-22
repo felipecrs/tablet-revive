@@ -1,7 +1,7 @@
 From 006a0eb4f2a5fc2dc4807ea8883bf37c055b2887 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
-Subject: [PATCH 01/10] dt-bindings: clock, reset: add Allwinner A50 CCU
+Subject: [PATCH 01/12] dt-bindings: clock, reset: add Allwinner A50 CCU
 
 Clock and reset IDs of the A50 (sun8iw15p1) clock control unit, for a 32-bit ARM SoC in the A100 family.
 

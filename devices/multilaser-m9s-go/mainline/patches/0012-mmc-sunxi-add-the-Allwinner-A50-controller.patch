@@ -1,0 +1,45 @@
+From baa9177df684c46790f6ef4580a2c2fbb3c4493a Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:16:01 -0300
+Subject: [PATCH 12/12] mmc: sunxi: add the Allwinner A50 controller
+
+The A50's controller takes DMA addresses unshifted and has 15-bit
+descriptor sizes, as the vendor's sunxi-mmc-v4p1x does. With the A100
+configuration, which shifts addresses right by two, the first data
+command (ACMD51) on a card never completes.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/mmc/host/sunxi-mmc.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/mmc/host/sunxi-mmc.c b/drivers/mmc/host/sunxi-mmc.c
+index c2e84c22d..0623e1fbc 100644
+--- a/drivers/mmc/host/sunxi-mmc.c
++++ b/drivers/mmc/host/sunxi-mmc.c
+@@ -1210,6 +1210,17 @@ static const struct sunxi_mmc_cfg sun20i_d1_cfg = {
+ 	.needs_new_timings = true,
+ };
+ 
++/*
++ * The A50's controller takes the DMA addresses unshifted, unlike the A100's, and
++ * 15-bit descriptor sizes (the vendor kernel's sunxi-mmc-v4p1x).
++ */
++static const struct sunxi_mmc_cfg sun8i_a50_cfg = {
++	.idma_des_size_bits = 15,
++	.can_calibrate = true,
++	.mask_data0 = true,
++	.needs_new_timings = true,
++};
++
+ static const struct sunxi_mmc_cfg sun50i_a64_cfg = {
+ 	.idma_des_size_bits = 16,
+ 	.clk_delays = NULL,
+@@ -1248,6 +1259,7 @@ static const struct of_device_id sunxi_mmc_of_match[] = {
+ 	{ .compatible = "allwinner,sun8i-a83t-emmc", .data = &sun8i_a83t_emmc_cfg },
+ 	{ .compatible = "allwinner,sun9i-a80-mmc", .data = &sun9i_a80_cfg },
+ 	{ .compatible = "allwinner,sun20i-d1-mmc", .data = &sun20i_d1_cfg },
++	{ .compatible = "allwinner,sun8i-a50-mmc", .data = &sun8i_a50_cfg },
+ 	{ .compatible = "allwinner,sun50i-a64-mmc", .data = &sun50i_a64_cfg },
+ 	{ .compatible = "allwinner,sun50i-a64-emmc", .data = &sun50i_a64_emmc_cfg },
+ 	{ .compatible = "allwinner,sun50i-a100-mmc", .data = &sun20i_d1_cfg },

@@ -24,7 +24,7 @@ pub struct Kexec<'a> {
     pub session: u64,
 }
 
-fn arm(seconds: u64) -> String {
+pub(crate) fn arm(seconds: u64) -> String {
     format!(
         "devmem {:#x} 32 {seconds} && devmem {MAILBOX:#x} 32 {DEAD:#x}",
         MAILBOX + 4

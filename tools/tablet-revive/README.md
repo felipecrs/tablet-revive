@@ -17,7 +17,7 @@ cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run  
 cargo run --release -- shell --wait 120 'uname -r'    # test kernel's shell: USB network, else serial
 cargo run --release -- push x.ko /dev/x.ko             # copy over the USB network, SHA-1 checked
 cargo run --release -- kexec zImage board.dtb          # start another kernel on the running one
-cargo run --release -- boot MAINLINE_DIR --rollback recovery.img --yes   # build, flash recovery, start, wait
+cargo run --release -- boot MAINLINE_DIR               # build and run from RAM with fastboot boot
 cargo run --release -- dev MAINLINE_DIR                # rebuild in Docker and kexec
 cargo run --release -- check MAINLINE_DIR              # checkpatch and device tree schemas
 cargo run --release -- decompile driver.ko function    # zword, then Ghidra where zword has gaps
@@ -43,7 +43,7 @@ Timing is on by default: a command that takes a second or more ends with `[took 
 
 `touch-test` waits for Enter (in a terminal), shows the countdown and `TOUCH NOW` on the tablet's own screen, keeps the raw events in `/dev/ev.bin` there and a dump on this computer, and reports fingers, positions, ranges and the interrupt count. It was added because a hand-typed version lost a person's touches twice. Run on the M9S-Go with real fingers on 2026-12-22.
 
-`boot`, `dev` and `check` drive the mainline folder's `docker.sh`, and `decompile` runs its own images (`docker/`), so only Docker is needed: inside WSL on Windows. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` sends SourceForge links to `downloads.sourceforge.net` with a `Wget` user agent (browser-like agents get a web page), resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is (test kernel, Android or already there) and runs it from RAM; nothing is flashed. `boot`, `dev` and `check` drive the mainline folder's `docker.sh`, and `decompile` runs its own images (`docker/`), so only Docker is needed: inside WSL on Windows. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` sends SourceForge links to `downloads.sourceforge.net` with a `Wget` user agent (browser-like agents get a web page), resumes a `.part` file and refuses HTML in place of a file.
 
 `screen` needs adb. `flash-boot` needs adb and fastboot on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes `boot`, continues, and waits for Android on USB and `sys.boot_completed`. It prints the rollback command at every failure. It refuses to flash without `--yes`, which an agent passes only after the user said yes to that flash in chat. Tested on the M9S-Go on 2026-12-17: the dry run, the refusals and `screen`; the flash path itself ran by hand the same day and is not yet exercised through this command.
 

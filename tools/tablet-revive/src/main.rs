@@ -14,6 +14,7 @@ mod fully;
 mod kexec;
 mod kosym;
 mod lock;
+mod ramboot;
 mod shell;
 mod timing;
 mod touch;
@@ -189,19 +190,14 @@ enum Cmd {
         #[arg(long)]
         sha256: Option<String>,
     },
-    /// Build the test kernel in Docker, flash it into the recovery slot, start it and wait
+    /// Build the test kernel in Docker and run it from RAM with the bootloader (nothing is flashed)
     Boot {
         /// The device's mainline folder, with docker.sh and build.sh
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// The stock recovery image: the template, and the way back
-        #[arg(long)]
-        rollback: PathBuf,
+        /// adb serial, to leave Android when more than one device is attached
         #[arg(long)]
         serial: Option<String>,
-        /// The user said yes to flashing the recovery slot
-        #[arg(long)]
-        yes: bool,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
     Dev {
@@ -351,39 +347,18 @@ fn build(dir: &std::path::Path, env: &[&str], script: &str) -> Result<()> {
     Ok(())
 }
 
-fn boot(dir: &std::path::Path, rollback: PathBuf, serial: Option<String>, yes: bool) -> Result<()> {
+fn boot(dir: &std::path::Path, serial: Option<String>) -> Result<()> {
     timing::step("build", || build(dir, &["BOOT_SECONDS=100000"], "build.sh"))?;
     timing::step("start stub", || {
         build(dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
     })?;
-    let image = built("kernel-stub.bin")?;
-    let packed = std::env::temp_dir().join("tablet-revive-recovery.img");
-    pack_boot(
-        rollback.clone(),
-        image,
-        packed.clone(),
-        Some("probe".into()),
-    )?;
-    timing::step("flash recovery and boot Android", || {
-        device::flash_boot(&device::FlashBoot {
-            serial: serial.as_deref(),
-            image: &packed,
-            rollback: &rollback,
-            partition: "recovery",
-            min_battery: 50,
-            dry_run: false,
-            yes,
-        })
+    let kernel = built("kernel-stub.bin")?;
+    timing::step("to the bootloader", || {
+        ramboot::to_fastboot(serial.as_deref())
     })?;
-    let _ = std::fs::remove_file(&packed);
-    // old logs would be taken for this run's
-    device::adb(
-        serial.as_deref(),
-        &["shell", "su 0 sh -c 'rm -f /sys/fs/pstore/*'"],
-    )?;
-    let mut shell = timing::step("start the test kernel", || {
-        device::adb(serial.as_deref(), &["reboot", "recovery"])?;
-        shell::Shell::connect(None, Duration::from_secs(120))
+    let mut shell = timing::step("boot from RAM", || {
+        ramboot::boot(&kernel)?;
+        shell::Shell::connect(None, Duration::from_secs(90))
     })?;
     let (release, _) = shell.run("uname -r", Duration::from_secs(30))?;
     println!("test kernel {} is up", release.trim());
@@ -573,12 +548,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Download { url, out, sha256 } => {
             download::run(&url, out.as_deref(), sha256.as_deref())
         }
-        Cmd::Boot {
-            dir,
-            rollback,
-            serial,
-            yes,
-        } => boot(&dir, rollback, serial, yes),
+        Cmd::Boot { dir, serial } => boot(&dir, serial),
         Cmd::Dev { dir } => dev(&dir),
         Cmd::Check { dir } => {
             let status = in_build_container(&dir, &[], "check.sh")?;
