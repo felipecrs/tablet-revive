@@ -84,6 +84,14 @@ Three of the four times the link looked wedged it was my own bug. I had added `c
 
 Open: whether DRAM keeps its contents across the watchdog reset into FEL (needed to read the kernel log after a hang), and whether `fes1`'s own DRAM test overwrites memory that matters.
 
+### The log channel that works: ramoops, crash dump, pstore (2026-12-22)
+
+What did not work, so nobody repeats it: the RAM is lost across an ordinary watchdog reset (a pattern written from FEL was gone after the reset and a second `fes1`; a kernel panic on the stock kernel leaves nothing in pstore either), and boot0 does not stay in FEL after the crash-dump request (the arisc resets the tablet within 2 s, boot0 boots Android normally).
+
+What works: the crash-dump request (`smc 0x83000095`) does keep the RAM. A bare-metal probe in the `recovery` slot wrote a message into the ramoops console zone (`0x48126000`: the stock kernel's ramoops is `0x48106000`, size `0x60000`, `record-size`, `console-size` and `pmsg-size` each `0x20000`, so one dmesg zone, then console, then pmsg), made the call, and after the reset Android's `/sys/fs/pstore/console-ramoops-0` held exactly that text. The persistent-RAM header is `u32 0x43474244`, `u32 start`, `u32 size`, then the bytes. Loop: flash the image to `recovery` (`tablet-revive flash-boot --partition recovery`), `adb reboot recovery`, wait for Android, read the file over adb. Calling the same request from a module on the running Android kernel did not keep the RAM (pstore empty afterwards), probably because the arisc's own DRAM check fails while other CPUs are writing; not investigated.
+
+`tablet-revive fel` stays useful for what does not need the vendor firmware: loading a kernel into RAM without flashing (`fes1`, then `fel write 0x42000000` and a stub that arms the watchdog, `fel/kernelboot.S`). A kernel started that way has no secure monitor, so it needs the PSCI-free device tree (`sun8i-a50-multilaser-m9s-go-fel.dts`) and its only exit is the watchdog, which loses the RAM; the log channel above needs the recovery-slot path.
+
 ## Checked and not checked
 
 Checked on the PC:
