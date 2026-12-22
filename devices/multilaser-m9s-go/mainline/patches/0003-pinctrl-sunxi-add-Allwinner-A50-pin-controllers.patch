@@ -1,7 +1,7 @@
 From 1fb6cbb567ace285d6d94b806831e76f9edae6e6 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
-Subject: [PATCH 3/6] pinctrl: sunxi: add Allwinner A50 pin controllers
+Subject: [PATCH 3/8] pinctrl: sunxi: add Allwinner A50 pin controllers
 
 The pin tables are converted from the vendor 4.9 kernel (pinctrl-sun8iw15p1 and its R-bank file), with mainline function names (mmcN, i2cN). The register layout is the classic sunxi one (0x24 byte banks, interrupt registers at 0x200). Compile-tested only.
 

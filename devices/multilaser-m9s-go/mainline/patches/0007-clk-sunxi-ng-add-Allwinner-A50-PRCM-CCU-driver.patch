@@ -1,0 +1,358 @@
+From 2fcc76c1808781d47ef5f15ff42942626b0cde30 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 15:47:59 -0300
+Subject: [PATCH 7/8] clk: sunxi-ng: add Allwinner A50 PRCM CCU driver
+
+The R_PRCM clock unit at 0x07010000: CPUS, R_AHB, R_APB1 and R_APB2, and the bus gates and resets of the R-domain peripherals the vendor 4.9 tree lists (timer, watchdog, PWM, UART, two I2C, RSB, RTC). The offsets are the A100 R-CCU ones, so the file follows ccu-sun50i-a100-r.c, without the A100 PPU and IR gates the vendor A50 tree does not have, and with the RSB gate and reset at 0x1bc. Read back from the running tablet: the RSB gate and reset are already released there (0x1bc reads 0x00010001).
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/configs/a50.config                 |   1 +
+ drivers/clk/sunxi-ng/Kconfig                |   5 +
+ drivers/clk/sunxi-ng/Makefile               |   2 +
+ drivers/clk/sunxi-ng/ccu-sun8i-a50-r.c      | 205 ++++++++++++++++++++
+ drivers/clk/sunxi-ng/ccu-sun8i-a50-r.h      |  21 ++
+ include/dt-bindings/clock/sun8i-a50-r-ccu.h |  21 ++
+ include/dt-bindings/reset/sun8i-a50-r-ccu.h |  17 ++
+ 7 files changed, 272 insertions(+)
+ create mode 100644 drivers/clk/sunxi-ng/ccu-sun8i-a50-r.c
+ create mode 100644 drivers/clk/sunxi-ng/ccu-sun8i-a50-r.h
+ create mode 100644 include/dt-bindings/clock/sun8i-a50-r-ccu.h
+ create mode 100644 include/dt-bindings/reset/sun8i-a50-r-ccu.h
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index 4460a4fe8..d4b599626 100755
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -3,6 +3,7 @@
+ CONFIG_SUN8I_A50_CCU=y
+ CONFIG_PINCTRL_SUN8I_A50=y
+ CONFIG_PINCTRL_SUN8I_A50_R=y
++CONFIG_SUN8I_A50_R_CCU=y
+ 
+ # The stock bootloader hands over its own (vendor) device tree: use the one appended to the image.
+ CONFIG_ARM_APPENDED_DTB=y
+diff --git a/drivers/clk/sunxi-ng/Kconfig b/drivers/clk/sunxi-ng/Kconfig
+index 255af0bab..3a3729e39 100644
+--- a/drivers/clk/sunxi-ng/Kconfig
++++ b/drivers/clk/sunxi-ng/Kconfig
+@@ -93,6 +93,11 @@ config SUN8I_A50_CCU
+ 	default MACH_SUN8I
+ 	depends on MACH_SUN8I || COMPILE_TEST
+ 
++config SUN8I_A50_R_CCU
++	tristate "Support for the Allwinner A50 PRCM CCU"
++	default ARCH_SUNXI
++	depends on ARM || COMPILE_TEST
++
+ config SUN8I_A23_CCU
+ 	tristate "Support for the Allwinner A23 CCU"
+ 	default ARCH_SUNXI
+diff --git a/drivers/clk/sunxi-ng/Makefile b/drivers/clk/sunxi-ng/Makefile
+index aae06d77c..d0a84f6f3 100644
+--- a/drivers/clk/sunxi-ng/Makefile
++++ b/drivers/clk/sunxi-ng/Makefile
+@@ -41,6 +41,7 @@ obj-$(CONFIG_SUN5I_CCU)		+= sun5i-ccu.o
+ obj-$(CONFIG_SUN6I_A31_CCU)	+= sun6i-a31-ccu.o
+ obj-$(CONFIG_SUN6I_RTC_CCU)	+= sun6i-rtc-ccu.o
+ obj-$(CONFIG_SUN8I_A50_CCU)	+= sun8i-a50-ccu.o
++obj-$(CONFIG_SUN8I_A50_R_CCU)	+= sun8i-a50-r-ccu.o
+ obj-$(CONFIG_SUN8I_A23_CCU)	+= sun8i-a23-ccu.o
+ obj-$(CONFIG_SUN8I_A33_CCU)	+= sun8i-a33-ccu.o
+ obj-$(CONFIG_SUN8I_A83T_CCU)	+= sun8i-a83t-ccu.o
+@@ -70,6 +71,7 @@ sun5i-ccu-y			+= ccu-sun5i.o
+ sun6i-a31-ccu-y			+= ccu-sun6i-a31.o
+ sun6i-rtc-ccu-y			+= ccu-sun6i-rtc.o
+ sun8i-a50-ccu-y		+= ccu-sun8i-a50.o
++sun8i-a50-r-ccu-y		+= ccu-sun8i-a50-r.o
+ sun8i-a23-ccu-y			+= ccu-sun8i-a23.o
+ sun8i-a33-ccu-y			+= ccu-sun8i-a33.o
+ sun8i-a83t-ccu-y		+= ccu-sun8i-a83t.o
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.c b/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.c
+new file mode 100644
+index 000000000..4873ad4fa
+--- /dev/null
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.c
+@@ -0,0 +1,205 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (c) 2020 Yangtao Li <frank@allwinnertech.com>
++ *
++ * Derived from ccu-sun50i-a100-r.c: same register offsets, without the PPU and IR gates the
++ * vendor A50 tree does not list, plus the RSB gate at 0x1bc.
++ */
++
++#include <linux/clk-provider.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++
++#include "ccu_common.h"
++#include "ccu_reset.h"
++
++#include "ccu_div.h"
++#include "ccu_gate.h"
++#include "ccu_mp.h"
++#include "ccu_nm.h"
++
++#include "ccu-sun8i-a50-r.h"
++
++static const char * const cpus_r_apb2_parents[] = { "dcxo24M", "osc32k",
++						     "iosc", "pll-periph0" };
++static const struct ccu_mux_var_prediv cpus_r_apb2_predivs[] = {
++	{ .index = 3, .shift = 0, .width = 5 },
++};
++
++static struct ccu_div r_cpus_clk = {
++	.div		= _SUNXI_CCU_DIV_FLAGS(8, 2, CLK_DIVIDER_POWER_OF_TWO),
++
++	.mux		= {
++		.shift	= 24,
++		.width	= 2,
++
++		.var_predivs	= cpus_r_apb2_predivs,
++		.n_var_predivs	= ARRAY_SIZE(cpus_r_apb2_predivs),
++	},
++
++	.common		= {
++		.reg		= 0x000,
++		.features	= CCU_FEATURE_VARIABLE_PREDIV,
++		.hw.init	= CLK_HW_INIT_PARENTS("cpus",
++						      cpus_r_apb2_parents,
++						      &ccu_div_ops,
++						      0),
++	},
++};
++
++static CLK_FIXED_FACTOR_HW(r_ahb_clk, "r-ahb", &r_cpus_clk.common.hw, 1, 1, 0);
++
++static struct ccu_div r_apb1_clk = {
++	.div		= _SUNXI_CCU_DIV(0, 2),
++
++	.common		= {
++		.reg		= 0x00c,
++		.hw.init	= CLK_HW_INIT("r-apb1",
++					      "r-ahb",
++					      &ccu_div_ops,
++					      0),
++	},
++};
++
++static struct ccu_div r_apb2_clk = {
++	.div		= _SUNXI_CCU_DIV_FLAGS(8, 2, CLK_DIVIDER_POWER_OF_TWO),
++
++	.mux		= {
++		.shift	= 24,
++		.width	= 2,
++
++		.var_predivs	= cpus_r_apb2_predivs,
++		.n_var_predivs	= ARRAY_SIZE(cpus_r_apb2_predivs),
++	},
++
++	.common		= {
++		.reg		= 0x010,
++		.features	= CCU_FEATURE_VARIABLE_PREDIV,
++		.hw.init	= CLK_HW_INIT_PARENTS("r-apb2",
++						      cpus_r_apb2_parents,
++						      &ccu_div_ops,
++						      0),
++	},
++};
++
++static const struct clk_parent_data clk_parent_r_apb1[] = {
++	{ .hw = &r_apb1_clk.common.hw },
++};
++
++static const struct clk_parent_data clk_parent_r_apb2[] = {
++	{ .hw = &r_apb2_clk.common.hw },
++};
++
++static SUNXI_CCU_GATE_DATA(r_apb1_timer_clk, "r-apb1-timer", clk_parent_r_apb1,
++			   0x11c, BIT(0), 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb1_twd_clk, "r-apb1-twd", clk_parent_r_apb1,
++			   0x12c, BIT(0), 0);
++
++static const char * const r_apb1_pwm_clk_parents[] = { "dcxo24M", "osc32k",
++						       "iosc" };
++static SUNXI_CCU_MUX(r_apb1_pwm_clk, "r-apb1-pwm", r_apb1_pwm_clk_parents,
++		     0x130, 24, 2, 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb1_bus_pwm_clk, "r-apb1-bus-pwm",
++			   clk_parent_r_apb1, 0x13c, BIT(0), 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb2_uart_clk, "r-apb2-uart", clk_parent_r_apb2,
++			   0x18c, BIT(0), 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb2_i2c0_clk, "r-apb2-i2c0", clk_parent_r_apb2,
++			   0x19c, BIT(0), 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb2_i2c1_clk, "r-apb2-i2c1", clk_parent_r_apb2,
++			   0x19c, BIT(1), 0);
++
++static SUNXI_CCU_GATE_DATA(r_apb2_rsb_clk, "r-apb2-rsb", clk_parent_r_apb2,
++			   0x1bc, BIT(0), 0);
++
++static SUNXI_CCU_GATE(r_ahb_bus_rtc_clk, "r-ahb-rtc", "r-ahb",
++		      0x20c, BIT(0), 0);
++
++static struct ccu_common *sun8i_a50_r_ccu_clks[] = {
++	&r_cpus_clk.common,
++	&r_apb1_clk.common,
++	&r_apb2_clk.common,
++	&r_apb1_timer_clk.common,
++	&r_apb1_twd_clk.common,
++	&r_apb1_pwm_clk.common,
++	&r_apb1_bus_pwm_clk.common,
++	&r_apb2_uart_clk.common,
++	&r_apb2_i2c0_clk.common,
++	&r_apb2_i2c1_clk.common,
++	&r_apb2_rsb_clk.common,
++	&r_ahb_bus_rtc_clk.common,
++};
++
++static struct clk_hw_onecell_data sun8i_a50_r_hw_clks = {
++	.hws	= {
++		[CLK_R_CPUS]		= &r_cpus_clk.common.hw,
++		[CLK_R_AHB]		= &r_ahb_clk.hw,
++		[CLK_R_APB1]		= &r_apb1_clk.common.hw,
++		[CLK_R_APB2]		= &r_apb2_clk.common.hw,
++		[CLK_R_APB1_TIMER]	= &r_apb1_timer_clk.common.hw,
++		[CLK_R_APB1_TWD]	= &r_apb1_twd_clk.common.hw,
++		[CLK_R_APB1_PWM]	= &r_apb1_pwm_clk.common.hw,
++		[CLK_R_APB1_BUS_PWM]	= &r_apb1_bus_pwm_clk.common.hw,
++		[CLK_R_APB2_UART]	= &r_apb2_uart_clk.common.hw,
++		[CLK_R_APB2_I2C0]	= &r_apb2_i2c0_clk.common.hw,
++		[CLK_R_APB2_I2C1]	= &r_apb2_i2c1_clk.common.hw,
++		[CLK_R_APB2_RSB]	= &r_apb2_rsb_clk.common.hw,
++		[CLK_R_AHB_BUS_RTC]	= &r_ahb_bus_rtc_clk.common.hw,
++	},
++	.num	= CLK_NUMBER,
++};
++
++static const struct ccu_reset_map sun8i_a50_r_ccu_resets[] = {
++	[RST_R_APB1_TIMER]	=  { 0x11c, BIT(16) },
++	[RST_R_APB1_BUS_PWM]	=  { 0x13c, BIT(16) },
++	[RST_R_APB2_UART]	=  { 0x18c, BIT(16) },
++	[RST_R_APB2_I2C0]	=  { 0x19c, BIT(16) },
++	[RST_R_APB2_I2C1]	=  { 0x19c, BIT(17) },
++	[RST_R_APB2_RSB]	=  { 0x1bc, BIT(16) },
++	[RST_R_AHB_BUS_RTC]	=  { 0x20c, BIT(16) },
++};
++
++static const struct sunxi_ccu_desc sun8i_a50_r_ccu_desc = {
++	.ccu_clks	= sun8i_a50_r_ccu_clks,
++	.num_ccu_clks	= ARRAY_SIZE(sun8i_a50_r_ccu_clks),
++
++	.hw_clks	= &sun8i_a50_r_hw_clks,
++
++	.resets		= sun8i_a50_r_ccu_resets,
++	.num_resets	= ARRAY_SIZE(sun8i_a50_r_ccu_resets),
++};
++
++static int sun8i_a50_r_ccu_probe(struct platform_device *pdev)
++{
++	void __iomem *reg;
++
++	reg = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(reg))
++		return PTR_ERR(reg);
++
++	return devm_sunxi_ccu_probe(&pdev->dev, reg, &sun8i_a50_r_ccu_desc);
++}
++
++static const struct of_device_id sun8i_a50_r_ccu_ids[] = {
++	{ .compatible = "allwinner,sun8i-a50-r-ccu" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, sun8i_a50_r_ccu_ids);
++
++static struct platform_driver sun8i_a50_r_ccu_driver = {
++	.probe	= sun8i_a50_r_ccu_probe,
++	.driver	= {
++		.name	= "sun8i-a50-r-ccu",
++		.suppress_bind_attrs = true,
++		.of_match_table	= sun8i_a50_r_ccu_ids,
++	},
++};
++module_platform_driver(sun8i_a50_r_ccu_driver);
++
++MODULE_IMPORT_NS("SUNXI_CCU");
++MODULE_DESCRIPTION("Support for the Allwinner A50 PRCM CCU");
++MODULE_LICENSE("GPL");
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.h b/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.h
+new file mode 100644
+index 000000000..c5d1f281d
+--- /dev/null
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50-r.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2020 Yangtao Li <frank@allwinnertech.com>
++ */
++
++#ifndef _CCU_SUN8I_A50_R_H
++#define _CCU_SUN8I_A50_R_H
++
++#include <dt-bindings/clock/sun8i-a50-r-ccu.h>
++#include <dt-bindings/reset/sun8i-a50-r-ccu.h>
++
++#define CLK_R_CPUS		0
++#define CLK_R_AHB		1
++
++/* exported except APB1 for R_PIO */
++
++#define CLK_R_APB2		3
++
++#define CLK_NUMBER	(CLK_R_AHB_BUS_RTC + 1)
++
++#endif /* _CCU_SUN8I_A50_R_H */
+diff --git a/include/dt-bindings/clock/sun8i-a50-r-ccu.h b/include/dt-bindings/clock/sun8i-a50-r-ccu.h
+new file mode 100644
+index 000000000..52d5aa222
+--- /dev/null
++++ b/include/dt-bindings/clock/sun8i-a50-r-ccu.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2020 Yangtao Li <frank@allwinnertech.com>
++ */
++
++#ifndef _DT_BINDINGS_CLK_SUN8I_A50_R_CCU_H_
++#define _DT_BINDINGS_CLK_SUN8I_A50_R_CCU_H_
++
++#define CLK_R_APB1		2
++
++#define CLK_R_APB1_TIMER	4
++#define CLK_R_APB1_TWD		5
++#define CLK_R_APB1_PWM		6
++#define CLK_R_APB1_BUS_PWM	7
++#define CLK_R_APB2_UART		8
++#define CLK_R_APB2_I2C0		9
++#define CLK_R_APB2_I2C1		10
++#define CLK_R_APB2_RSB		11
++#define CLK_R_AHB_BUS_RTC	12
++
++#endif /* _DT_BINDINGS_CLK_SUN8I_A50_R_CCU_H_ */
+diff --git a/include/dt-bindings/reset/sun8i-a50-r-ccu.h b/include/dt-bindings/reset/sun8i-a50-r-ccu.h
+new file mode 100644
+index 000000000..8da52b55b
+--- /dev/null
++++ b/include/dt-bindings/reset/sun8i-a50-r-ccu.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * Copyright (c) 2020 Yangtao Li <frank@allwinnertech.com>
++ */
++
++#ifndef _DT_BINDINGS_RST_SUN8I_A50_R_CCU_H_
++#define _DT_BINDINGS_RST_SUN8I_A50_R_CCU_H_
++
++#define RST_R_APB1_TIMER	0
++#define RST_R_APB1_BUS_PWM	1
++#define RST_R_APB2_UART		2
++#define RST_R_APB2_I2C0		3
++#define RST_R_APB2_I2C1		4
++#define RST_R_APB2_RSB		5
++#define RST_R_AHB_BUS_RTC	6
++
++#endif /* _DT_BINDINGS_RST_SUN8I_A50_R_CCU_H_ */

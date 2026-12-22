@@ -1,0 +1,121 @@
+From d4313e9c351f393b64570554553aaa717befe7fa Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 15:48:21 -0300
+Subject: [PATCH 8/8] ARM: dts: sun8i-a50: add the PRCM clock unit, the PMIC
+ bus and the AXP223
+
+The R-domain clock unit (r_ccu) now feeds the R pin controller its APB clock, which was a stand-in oscillator before. The R_RSB controller at 0x07083000 is the A23 one: the arisc firmware drives the same registers (control at 0x00, clock at 0x04, status at 0x0c, command at 0x2c, addresses at 0x10 and 0x30), and reading the AXP223 from the mainline kernel shell through them returns the chip ID and status registers.
+
+The PMIC node has no interrupt and no regulator children yet: its interrupt line goes to the NMI, which the arisc owns on this SoC, so the MFD runs in its regulator-only mode, and a regulator without constraints is read-only for the kernel.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 15 ++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 46 +++++++++++++++++--
+ 2 files changed, 58 insertions(+), 3 deletions(-)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 7688ac172..8cbe90020 100755
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -74,6 +74,21 @@ reg_sd_vcc: regulator-sd-vcc {
+ 	};
+ };
+ 
++/*
++ * The AXP223 on the R_RSB bus. Its interrupt line goes to the NMI, which the
++ * arisc firmware owns on this SoC: not wired yet, so the PMIC driver runs in
++ * its regulator-only mode. No regulator nodes either until the rails are read
++ * back from the tablet; unconstrained regulators are read-only for the kernel.
++ */
++&r_rsb {
++	status = "okay";
++
++	axp223: pmic@3a3 {
++		compatible = "x-powers,axp223";
++		reg = <0x3a3>;
++	};
++};
++
+ &mmc0 {
+ 	vmmc-supply = <&reg_sd_vcc>;
+ 	bus-width = <4>;
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index d1c8a55e6..20652cc47 100755
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -6,13 +6,15 @@
+  * kernel's bootloader hands over (read from a running Multilaser M9S-Go) and
+  * from the vendor 4.9 tree; the peripheral layout matches the A100's. Nothing
+  * in here has been run on hardware yet. Peripherals not listed (display
+- * engine, GPU, video engine, audio, PMIC bus, thermal, RTC) have no mainline
++ * engine, GPU, video engine, audio, thermal, RTC) have no mainline
+  * driver or binding for this SoC yet.
+  */
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ #include <dt-bindings/clock/sun8i-a50-ccu.h>
+ #include <dt-bindings/reset/sun8i-a50-ccu.h>
++#include <dt-bindings/clock/sun8i-a50-r-ccu.h>
++#include <dt-bindings/reset/sun8i-a50-r-ccu.h>
+ 
+ / {
+ 	interrupt-parent = <&gic>;
+@@ -489,17 +491,55 @@ gpu: gpu@1800000 {
+ 			status = "disabled";
+ 		};
+ 
++		r_ccu: clock@7010000 {
++			compatible = "allwinner,sun8i-a50-r-ccu";
++			reg = <0x07010000 0x230>;
++			clocks = <&dcxo24M>, <&osc32k>, <&iosc>,
++				 <&ccu CLK_PLL_PERIPH0>;
++			clock-names = "hosc", "losc", "iosc", "pll-periph";
++			#clock-cells = <1>;
++			#reset-cells = <1>;
++		};
++
+ 		r_pio: pinctrl@7022000 {
+ 			compatible = "allwinner,sun8i-a50-r-pinctrl";
+ 			reg = <0x07022000 0x400>;
+ 			interrupts = <GIC_SPI 93 IRQ_TYPE_LEVEL_HIGH>;
+-			/* Unverified: the R-bank clocks are the PRCM clocks; the 24 MHz oscillator stands in until that unit has a driver. */
+-			clocks = <&dcxo24M>, <&osc32k>, <&iosc>;
++			clocks = <&r_ccu CLK_R_APB1>, <&dcxo24M>, <&osc32k>;
+ 			clock-names = "apb", "hosc", "losc";
+ 			gpio-controller;
+ 			#gpio-cells = <3>;
+ 			interrupt-controller;
+ 			#interrupt-cells = <3>;
++
++			r_rsb_pins: r-rsb-pins {
++				pins = "PL0", "PL1";
++				function = "s_rsb0";
++				drive-strength = <30>;
++				bias-pull-up;
++			};
++		};
++
++		/*
++		 * The bus of the PMIC. The vendor kernel never drives it from the
++		 * ARM side (the arisc does), but the controller is the A23 one:
++		 * same registers as the arisc firmware uses. The vendor tree lists
++		 * the interrupt as 140, which is a PMU interrupt here (and the
++		 * arisc's own numbering): with the controller's interrupt enabled,
++		 * a transaction sets the GIC pending bit of INTID 128, SPI 96.
++		 */
++		r_rsb: rsb@7083000 {
++			compatible = "allwinner,sun8i-a23-rsb";
++			reg = <0x07083000 0x400>;
++			interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&r_ccu CLK_R_APB2_RSB>;
++			clock-frequency = <3000000>;
++			resets = <&r_ccu RST_R_APB2_RSB>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&r_rsb_pins>;
++			status = "disabled";
++			#address-cells = <1>;
++			#size-cells = <0>;
+ 		};
+ 	};
+ };
