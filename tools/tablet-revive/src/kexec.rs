@@ -70,13 +70,19 @@ pub fn run(k: &Kexec) -> Result<()> {
         after < before,
         "the old kernel is still running: kexec did not jump"
     );
-    check(&mut shell, &arm(k.session))?;
+    // a system on the SD card armed its own day-long deadline: leave it
+    let (_, card) = shell.run("test -f /etc/a50-root", Duration::from_secs(20))?;
+    let session = if card == 0 {
+        "the card system's own".into()
+    } else {
+        check(&mut shell, &arm(k.session))?;
+        format!("{} s", k.session)
+    };
     let release = check(&mut shell, "uname -r")?;
     println!(
-        "new kernel {} is up, {} after the start; session {} s",
+        "new kernel {} is up, {} after the start; session: {session}",
         release.trim(),
-        timing::human(start.elapsed()),
-        k.session
+        timing::human(start.elapsed())
     );
     Ok(())
 }

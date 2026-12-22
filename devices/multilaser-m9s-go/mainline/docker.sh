@@ -19,7 +19,7 @@ mkdir -p "$work/out" "$cache"
 image=a50-build:$(sha256sum "$here/docker/Dockerfile" | cut -c1-12)
 docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$here/docker" >/dev/null
 args=(--rm --user "$(id -u):$(id -g)" -w "$here" -v "$here:$here:ro" -v "$work:$work" -v "$cache:$cache"
-	-e "HOME=$HOME" -e "CCACHE_DIR=$cache" -e A50 -e BOOT_SECONDS -e WATCH_SECONDS -e OUT
+	-e "HOME=$HOME" -e "CCACHE_DIR=$cache" -e A50 -e CARD_ROOT -e BOOT_SECONDS -e WATCH_SECONDS -e OUT
 	# the kernel records who built it; a new container hostname would relink it on every run
 	-e KBUILD_BUILD_USER=build -e KBUILD_BUILD_HOST=a50-build)
 if [ -f "$fw" ]; then

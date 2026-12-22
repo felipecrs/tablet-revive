@@ -193,27 +193,21 @@ impl Shell {
         self.read_until(&mut Vec::new(), timeout, seen, |s| parse_reply(s, n))
     }
 
-    /// Copy `data` to the file `remote` on the tablet and check its SHA-1 there.
-    pub fn push(&mut self, data: &[u8], remote: &str) -> Result<()> {
+    /// Streams exactly `data` into `head -c <len> <sink>` on the tablet.
+    fn send(&mut self, data: &[u8], sink: &str, timeout: Duration) -> Result<()> {
         ensure!(
             self.net,
             "files go over the network only (a serial tty would mangle them)"
         );
-        ensure!(!remote.contains('\''), "no quote in the remote path");
-        ensure!(
-            remote.starts_with('/'),
-            "{remote} is not a path on the tablet (Git Bash rewrites /paths: set MSYS_NO_PATHCONV=1)"
-        );
         self.nonce = self.nonce.wrapping_add(1);
         let n = self.nonce;
-        // the file is sent only once the shell has read this command, so it cannot swallow it
+        // the data is sent only once the shell has read this command, so it cannot swallow it
         let command = format!(
-            "printf '%s%s\\n' @@B {n}\nprintf '%s%s\\n' @@R {n}; head -c {} > '{remote}'\n\
+            "printf '%s%s\\n' @@B {n}\nprintf '%s%s\\n' @@R {n}; head -c {} {sink}\n\
              printf '%s%s %d\\n' @@E {n} $?\n",
             data.len()
         );
         self.link.write_all(command.as_bytes())?;
-        let timeout = Duration::from_secs(30 + data.len() as u64 / 1_000_000);
         let mut buf = Vec::new();
         let ready = format!("@@R{n}\n");
         self.read_until(
@@ -222,18 +216,65 @@ impl Shell {
             |_| {},
             |s| s.contains(&ready).then_some(()),
         )?;
-        self.link.write_all(data).context("sending the file")?;
-        let (_, status) = self.read_until(&mut buf, timeout, |_| {}, |s| parse_reply(s, n))?;
-        ensure!(status == 0, "writing {remote} failed on the tablet");
+        self.link.write_all(data).context("sending the data")?;
+        let (out, status) = self.read_until(&mut buf, timeout, |_| {}, |s| parse_reply(s, n))?;
+        ensure!(status == 0, "writing failed on the tablet: {out}");
+        Ok(())
+    }
+
+    /// Compares the SHA-1 of `data` with what `read` prints on the tablet (sha1sum's output).
+    fn verify(&mut self, data: &[u8], read: &str, timeout: Duration) -> Result<()> {
         let want: String = Sha1::digest(data)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        let (sum, status) = self.run(&format!("sha1sum '{remote}'"), timeout)?;
+        let (sum, status) = self.run(read, timeout)?;
         ensure!(
-            status == 0 && sum.starts_with(&want),
-            "{remote} arrived damaged: {sum}"
+            status == 0 && sum.contains(&want),
+            "it arrived damaged: {sum}"
         );
+        Ok(())
+    }
+
+    /// Copy `data` to the file `remote` on the tablet and check its SHA-1 there.
+    pub fn push(&mut self, data: &[u8], remote: &str) -> Result<()> {
+        ensure!(!remote.contains('\''), "no quote in the remote path");
+        ensure!(
+            remote.starts_with('/'),
+            "{remote} is not a path on the tablet (Git Bash rewrites /paths: set MSYS_NO_PATHCONV=1)"
+        );
+        let timeout = Duration::from_secs(30 + data.len() as u64 / 1_000_000);
+        self.send(data, &format!("> '{remote}'"), timeout)?;
+        self.verify(data, &format!("sha1sum '{remote}'"), timeout)
+    }
+
+    /// Write a disk image to the SD card (`/dev/mmcblk*`, never anything else), compressed on the
+    /// way, then read it back from the card itself and compare.
+    pub fn write_image(&mut self, image: &[u8], device: &str) -> Result<()> {
+        ensure!(
+            device.starts_with("/dev/mmcblk") && !device.contains('\''),
+            "only an SD card (/dev/mmcblk*), not {device}"
+        );
+        let (_, mounted) = self.run(
+            &format!("grep -q '^{device}' /proc/mounts"),
+            Duration::from_secs(20),
+        )?;
+        ensure!(mounted != 0, "{device} is in use (mounted) on the tablet");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(image)?;
+        let gz = gz.finish()?;
+        let timeout = Duration::from_secs(120 + image.len() as u64 / 2_000_000);
+        self.send(&gz, &format!("| gunzip -c > '{device}'"), timeout)?;
+        // read from the card, not the page cache
+        let read = format!(
+            "sync; echo 3 > /proc/sys/vm/drop_caches; head -c {} '{device}' | sha1sum",
+            image.len()
+        );
+        self.verify(image, &read, timeout)?;
+        self.run(
+            &format!("blockdev --rereadpt '{device}'"),
+            Duration::from_secs(30),
+        )?;
         Ok(())
     }
 }

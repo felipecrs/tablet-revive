@@ -28,6 +28,10 @@
 #define BOOT_SECONDS 40
 #endif
 #define PAGE_SECONDS 7
+// boot from the SD card when it has a root made by rootfs/build.sh (CARD_ROOT=0 stays here)
+#ifndef CARD_ROOT
+#define CARD_ROOT 1
+#endif
 
 static int pmsg = -1;
 
@@ -376,6 +380,35 @@ static void shell_on_gadget(void)
 	}
 }
 
+// Hand over to the root filesystem on the SD card, if it has one. Returns if there is none.
+static void card_root(void)
+{
+	struct stat st;
+
+	for (int i = 0; i < 30 && stat("/dev/mmcblk0p1", &st); i++)
+		usleep(100000); // the card is found a second or two into the boot
+	// after a kexec the first probe of the card sometimes fails (-110) and a second works
+	if (stat("/dev/mmcblk0p1", &st)) {
+		put("/sys/bus/platform/drivers/sunxi-mmc/unbind", "4020000.mmc");
+		put("/sys/bus/platform/drivers/sunxi-mmc/bind", "4020000.mmc");
+		for (int i = 0; i < 30 && stat("/dev/mmcblk0p1", &st); i++)
+			usleep(100000);
+	}
+	mkdir("/newroot", 0755);
+	if (mount("/dev/mmcblk0p1", "/newroot", "ext4", 0, NULL))
+		return;
+	if (stat("/newroot/etc/a50-root", &st)) {
+		umount("/newroot");
+		return;
+	}
+	say("switching to the root on the SD card");
+	mount("/dev", "/newroot/dev", NULL, MS_MOVE, NULL);
+	mount("/proc", "/newroot/proc", NULL, MS_MOVE, NULL);
+	mount("/sys", "/newroot/sys", NULL, MS_MOVE, NULL);
+	execl("/bin/busybox", "switch_root", "/newroot", "/sbin/init", (char *)NULL);
+	say("switch_root: %s", strerror(errno));
+}
+
 int main(void)
 {
 	void (*pages[])(void) = { page_system, page_devices, page_clocks, page_irq };
@@ -395,6 +428,8 @@ int main(void)
 	}
 	wait(NULL);
 	gadget_up();
+	if (CARD_ROOT)
+		card_root();
 	shell_on_gadget();
 	network_up();
 

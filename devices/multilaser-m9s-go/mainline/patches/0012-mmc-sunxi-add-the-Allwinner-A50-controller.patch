@@ -1,32 +1,35 @@
-From baa9177df684c46790f6ef4580a2c2fbb3c4493a Mon Sep 17 00:00:00 2001
+From 3711cb35392a3180d1801101132b12599e2f0a4f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:16:01 -0300
 Subject: [PATCH 12/12] mmc: sunxi: add the Allwinner A50 controller
 
-The A50's controller takes DMA addresses unshifted and has 15-bit
-descriptor sizes, as the vendor's sunxi-mmc-v4p1x does. With the A100
-configuration, which shifts addresses right by two, the first data
-command (ACMD51) on a card never completes.
+The A50's controller takes DMA addresses unshifted, unlike the A100's,
+which shifts them right by two: with the A100 configuration the first
+data command on a card (ACMD51) never completes. Its descriptor size
+field is 16 bits wide. With fewer bits configured, a full segment is
+written as 0, which the hardware reads as 64 KiB, and large reads fail
+with FIFO errors.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- drivers/mmc/host/sunxi-mmc.c | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ drivers/mmc/host/sunxi-mmc.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
 
 diff --git a/drivers/mmc/host/sunxi-mmc.c b/drivers/mmc/host/sunxi-mmc.c
-index c2e84c22d..0623e1fbc 100644
+index c2e84c22d..806589ab8 100644
 --- a/drivers/mmc/host/sunxi-mmc.c
 +++ b/drivers/mmc/host/sunxi-mmc.c
-@@ -1210,6 +1210,17 @@ static const struct sunxi_mmc_cfg sun20i_d1_cfg = {
+@@ -1210,6 +1210,18 @@ static const struct sunxi_mmc_cfg sun20i_d1_cfg = {
  	.needs_new_timings = true,
  };
  
 +/*
-+ * The A50's controller takes the DMA addresses unshifted, unlike the A100's, and
-+ * 15-bit descriptor sizes (the vendor kernel's sunxi-mmc-v4p1x).
++ * The A50's controller takes the DMA addresses unshifted, unlike the A100's. Its descriptor size
++ * field is 16 bits wide: the vendor's sunxi-mmc-v4p1x writes a full 32 KiB segment literally, so
++ * 0 means 64 KiB here, not 32 KiB.
 + */
 +static const struct sunxi_mmc_cfg sun8i_a50_cfg = {
-+	.idma_des_size_bits = 15,
++	.idma_des_size_bits = 16,
 +	.can_calibrate = true,
 +	.mask_data0 = true,
 +	.needs_new_timings = true,
@@ -35,7 +38,7 @@ index c2e84c22d..0623e1fbc 100644
  static const struct sunxi_mmc_cfg sun50i_a64_cfg = {
  	.idma_des_size_bits = 16,
  	.clk_delays = NULL,
-@@ -1248,6 +1259,7 @@ static const struct of_device_id sunxi_mmc_of_match[] = {
+@@ -1248,6 +1260,7 @@ static const struct of_device_id sunxi_mmc_of_match[] = {
  	{ .compatible = "allwinner,sun8i-a83t-emmc", .data = &sun8i_a83t_emmc_cfg },
  	{ .compatible = "allwinner,sun9i-a80-mmc", .data = &sun9i_a80_cfg },
  	{ .compatible = "allwinner,sun20i-d1-mmc", .data = &sun20i_d1_cfg },

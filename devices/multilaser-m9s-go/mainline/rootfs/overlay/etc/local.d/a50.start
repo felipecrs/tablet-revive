@@ -1,0 +1,16 @@
+#!/bin/sh
+# The start stub's watcher resets the tablet after the session; give this system a day.
+devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
+
+# Grow the root partition and its filesystem to the whole card, once. In the background: it takes
+# minutes on a slow card, and init starts the shells only after this script is done.
+disk=/dev/mmcblk0
+size=$(cat /sys/class/block/mmcblk0/size)
+end=$(($(cat /sys/class/block/mmcblk0p1/start) + $(cat /sys/class/block/mmcblk0p1/size)))
+if [ $((size - end)) -gt 4096 ]; then
+	{
+		echo ", +" | sfdisk --no-reread --force -q -N 1 $disk
+		partx -u $disk
+		resize2fs ${disk}p1
+	} >/var/log/a50-resize.log 2>&1 &
+fi

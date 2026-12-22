@@ -1,0 +1,2 @@
+# ssh root@172.16.42.1, without a password, on the USB cable only
+DROPBEAR_OPTS="-B -p 172.16.42.1:22"

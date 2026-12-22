@@ -133,3 +133,7 @@ A copy of the originals is in the owner's private backup folder (copied 2026-12-
 | Document | Covers | Copy | Source |
 |---|---|---|---|
 | Multilaser Sync user manual (PDF, 2026, document version 1.0) | Installing the tool, the recovery flow, supported models | Not saved | [multilasersync.com.br](https://multilasersync.com.br/manualMultilaserSync.pdf) (read 2026-12-17) |
+| Allwinner A50 datasheet V1.2, 912 pages | Memory map, clocks, interrupts, boot ROM, SD/MMC, pins, TWI, UART, SPI, TCON | Not saved | [linux-sunxi](https://dl.linux-sunxi.org/A50/Allwinner_A50_Datasheet_V1.2_cleaned.pdf) (read in parts 2026-12-22) |
+| Vendor U-Boot 2014 for sun8iw15 | Clocks, MMC, RSB, AXP, arisc messages | Not saved | [pocketbook/uboot-b300](https://github.com/pocketbook/uboot-b300) (read 2026-12-22) |
+| Vendor SDK for sun8iw15: U-Boot 2018, boot0 and fes source, display driver | Boot and DRAM entry, `lowlevel_v2x` display | Not saved | [CrealityTech/sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os) (listed 2026-12-22) |
+| Allwinner coprocessor (arisc) firmware source, `plat-sun8iw15p1` | The messages the secure side answers, NMI handling | Not saved | [radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc) (listed 2026-12-22) |

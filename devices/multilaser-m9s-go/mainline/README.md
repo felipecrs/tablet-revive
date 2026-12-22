@@ -53,6 +53,26 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, which caches the Rust builds here, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
+## The system on the SD card
+
+Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is built on) from its microSD slot, on the mainline kernel, and `ssh root@172.16.42.1` logs in over the USB cable (Cheip's porting goal).
+
+```
+tablet-revive card devices/multilaser-m9s-go/mainline --yes    # build the image and write it (erases the card)
+CARD_ROOT=0 tablet-revive dev devices/multilaser-m9s-go/mainline  # stay in the test environment, card or not
+```
+
+- `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).
+- The test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
+- At its first boot the root grows to the whole card, in the background (127 s on that card). `local.d` gives the start stub's watcher a day instead of the session.
+- `dev` works from the card system too (23.5 s).
+- After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
+- Unexplained: after the first write, the first boot found a bad journal checksum and 16 MB differing from the image, although the read-back right after writing had matched. Writing again fixed it; neither a 30 s wait nor an immediate restart reproduced it.
+
+## The A50's MMC controller
+
+The vendor tree's `sunxi-mmc-v4p1x`, not the A100's: DMA addresses unshifted, and a 16-bit descriptor size field (the vendor writes a full 32 KiB segment literally). With the A100 entry the first data command never finished; with 15 bits configured, a full segment is written as 0 and read as 64 KiB, and large reads failed with FIFO errors (`cmd 18, RD FE`, 1 MB/s). `patches/0012` has the fix: 128 MB reads in 9.6 s at 50 MHz, 4 bit, no errors.
+
 ## First mainline boot (2026-12-22)
 
 The kernel (7.4.0, the six patches plus `patches/test/`) runs to userspace on the tablet and starts `/init`. From the log it keeps in pstore:
@@ -66,9 +86,9 @@ The kernel (7.4.0, the six patches plus `patches/test/`) runs to userspace on th
 
 - **Touch (2026-12-22):** the GSL1680 loads its firmware and registers as an input device (`patches/0009`; the chip ID reads `0xB4820000`). Two things had to be fixed. The pin driver numbered its four external-interrupt banks 0 to 3, but the registers sit at `0x200 + port * 0x20` (hardware banks 1, 5, 6, 7 for PB, PF, PG, PH; the vendor driver's `irq_bank_base`), so the PH8 touch interrupt and the PF6 card-detect one were written to banks that don't exist: found by dumping the registers (PF6 showed as pending at `0x2b4` while its setup sat at `0x220`). Fixed in `patches/0003`; the touch interrupt now counts. And the first I2C transfer after boot ends in a bus error on this controller, which failed the probe; `patches/0010` lets the I2C core retry once (Armbian patches the FT5x06 driver for the same [symptom](https://github.com/armbian/build/pull/11294)). The vendor's firmware blob goes into the initramfs from the private backup (`TOUCH_FIRMWARE`), never into this repository. Verified with fingers: 8 touches gave 267 positions and 488 interrupts, X from left to right and Y from top to bottom. The raw space is 960 x 640, from the vendor's own config array in `gslX680new.ko` (`gsl_config_data_id_1680_7inch`: `drv_num` 15 and `sen_num` 10, each times 64, which the vendor driver scales to the 800 x 480 of the stock tree and then exchanges X and Y); the corner taps agreed. The vendor's smoothing and edge correction (`gsl_point_id.c`) is not in mainline.
 
-- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). The PMIC's own interrupt is not wired: its line goes to an NMI block the arisc owns (writes to both candidate NMI register blocks read back as zero, and a PMIC timer event moved nothing in the GIC), so the MFD runs in regulator-only mode: no power key, no plug events. The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
+- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). The PMIC's own interrupt is not wired: its line goes to an NMI block the arisc owns (writes to both candidate NMI register blocks read back as zero, and a PMIC timer event moved nothing in the GIC), so the MFD runs in regulator-only mode: no power key, no plug events. Worth trying next: the A50 datasheet puts the NMI registers at `0x07021000` (control `0x0c`, pending `0x10`, enable `0x40`, mask `0x50`) and its interrupt at SPI 84, an address never tried here. The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
 
-Not working yet, from the same logs: no block device (no card), no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; `/sys/class/drm` has only the framebuffer.
+Not working yet, from the same logs: no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; `/sys/class/drm` has only the framebuffer.
 
 ## First results (2026-12-22)
 
@@ -131,10 +151,10 @@ Checked on the PC:
 
 Not checked, and the places a first boot can disagree:
 
-1. The vendor driver lists `pll_24m` as parent 4 of the CPU and bus clock muxes; the driver here uses `pll-periph0` as the A100 does. It only matters when the CPU clock changes, and cpufreq is not enabled.
+1. (Settled 2026-12-22.) The CPU, PSI, AHB3 and APB muxes are two bits wide with four parents, as the A50 datasheet says; the driver had three bits and a fifth parent (the vendor driver lists `pll_24m` there). `patches/0002` now follows the datasheet, and the live registers agreed.
 2. The framebuffer's pixel order (`a8r8g8b8` assumed). Wrong colours would show it.
 3. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table); no serial adapter has been tried, so the log goes to the screen and ramoops only.
-4. The microSD slot: the tablet has one (user, 2026-12-22), the device tree wires card-detect PF6 and card power PH11 (both from the stock device tree) and the host probes, but no card has been tried.
+4. The microSD slot works (2026-12-22): card-detect PF6, card power PH11, both from the stock device tree. See [the system on the SD card](#the-system-on-the-sd-card).
 5. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled) and the USB PHY (A100-like, same addresses).
 6. Whether the PLL enable bit is 31 alone (the vendor driver) or also needs an output-enable bit 27 as on the A100.
 7. Whether the old kernel's ramoops layout and the mainline one agree, so the log can be read from Android.
@@ -145,8 +165,8 @@ Not checked, and the places a first boot can disagree:
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
-| 2 | Root filesystem | NAND is behind a closed vendor library; the SD controller is wired | put a card in the microSD slot and check it shows up as `mmcblk0`, or use USB; the postmarketOS initramfs mounts the root from there |
-| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`) | serial gadget works; ECM and RNDIS are in the kernel | a network function (`ecm` or `rndis`) next to the serial one, then `ssh` |
+| 2 | Root filesystem | Alpine on the microSD card (2026-12-22) | turn it into a postmarketOS install with Cheip on it |
+| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget works; ECM and RNDIS are in the kernel | a network function (`ecm` or `rndis`) next to the serial one, then `ssh` |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | works in regulator-only mode (2026-12-22) | the interrupt (power key, plug events) goes through the arisc; the battery and charger classes need that or polling |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | `simpledrm` on the bootloader framebuffer; Cheip's shell renders in software there | not needed for the first Cheip boot, but there is no screen-off and no brightness without it. The vendor code (`lowlevel_v2x`) describes a DE2-style engine: one display, 4 channels (1 video + 3 UI), scalers, LCD output only. That is the shape of the A64's mixer 0, which mainline's `sun8i-mixer` and `sun4i-tcon` already drive; the live device tree maps blocks at `0x01000000` (engine), `0x06510000` and `0x06511000` (TCON top and TCON LCD0, order not checked), `0x06504000` (DSI) and `0x01400000`. So the work looks like new compatible entries plus the clock and reset wiring, not a new driver. Not verified: nothing was run, and the register blocks were matched by address only. |

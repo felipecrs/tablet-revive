@@ -1,4 +1,4 @@
-From 6dd926dc594d88011c445e3e851dca30016e94af Mon Sep 17 00:00:00 2001
+From b839b39dc7eb69da262ae7264533f5c736767036 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
 Subject: [PATCH 02/12] clk: sunxi-ng: add Allwinner A50 CCU driver
@@ -9,9 +9,9 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  drivers/clk/sunxi-ng/Kconfig         |   5 +
  drivers/clk/sunxi-ng/Makefile        |   2 +
- drivers/clk/sunxi-ng/ccu-sun8i-a50.c | 974 +++++++++++++++++++++++++++
+ drivers/clk/sunxi-ng/ccu-sun8i-a50.c | 967 +++++++++++++++++++++++++++
  drivers/clk/sunxi-ng/ccu-sun8i-a50.h |  14 +
- 4 files changed, 995 insertions(+)
+ 4 files changed, 988 insertions(+)
  create mode 100644 drivers/clk/sunxi-ng/ccu-sun8i-a50.c
  create mode 100644 drivers/clk/sunxi-ng/ccu-sun8i-a50.h
 
@@ -53,10 +53,10 @@ index a1c4087d7..aae06d77c 100644
  sun8i-a83t-ccu-y		+= ccu-sun8i-a83t.o
 diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
 new file mode 100644
-index 000000000..4d2833929
+index 000000000..a4e54ddd7
 --- /dev/null
 +++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
-@@ -0,0 +1,974 @@
+@@ -0,0 +1,967 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Clock control unit driver for the Allwinner A50 (sun8iw15p1).
@@ -276,44 +276,37 @@ index 000000000..4d2833929
 + * muxes. The A100 manual has pll-periph0 there, and the bypass clock of the
 + * CPU notifier below relies on it.
 + */
-+static const char * const cpux_parents[] = { "dcxo24M", "osc32k",
-+					     "iosc", "pll-cpux",
-+					     "pll-periph0" };
++static const char * const cpux_parents[] = { "dcxo24M", "osc32k", "iosc", "pll-cpux" };
 +static SUNXI_CCU_MUX(cpux_clk, "cpux", cpux_parents,
-+		     0x500, 24, 3, CLK_SET_RATE_PARENT | CLK_IS_CRITICAL);
++		     0x500, 24, 2, CLK_SET_RATE_PARENT | CLK_IS_CRITICAL);
 +static SUNXI_CCU_M(axi_clk, "axi", "cpux", 0x500, 0, 2, 0);
 +static SUNXI_CCU_M(cpux_apb_clk, "cpux-apb", "cpux", 0x500, 8, 2, 0);
 +
-+static const char * const psi_ahb1_ahb2_parents[] = { "dcxo24M", "osc32k",
-+						      "iosc", "pll-periph0",
-+						      "pll-periph0-2x" };
++static const char * const psi_ahb1_ahb2_parents[] = { "dcxo24M", "osc32k", "iosc", "pll-periph0" };
 +static SUNXI_CCU_MP_WITH_MUX(psi_ahb1_ahb2_clk, "psi-ahb1-ahb2",
 +			     psi_ahb1_ahb2_parents, 0x510,
 +			     0, 2,	/* M */
 +			     8, 2,	/* P */
-+			     24, 3,	/* mux */
++			     24, 2,	/* mux */
 +			     0);
 +
-+static const char * const ahb3_apb1_apb2_parents[] = { "dcxo24M", "osc32k",
-+						       "psi-ahb1-ahb2",
-+						       "pll-periph0",
-+						       "pll-periph0-2x" };
++static const char * const ahb3_apb1_apb2_parents[] = { "dcxo24M", "osc32k", "psi-ahb1-ahb2", "pll-periph0" };
 +static SUNXI_CCU_MP_WITH_MUX(ahb3_clk, "ahb3", ahb3_apb1_apb2_parents, 0x51c,
 +			     0, 2,	/* M */
 +			     8, 2,	/* P */
-+			     24, 3,	/* mux */
++			     24, 2,	/* mux */
 +			     0);
 +
 +static SUNXI_CCU_MP_WITH_MUX(apb1_clk, "apb1", ahb3_apb1_apb2_parents, 0x520,
 +			     0, 2,	/* M */
 +			     8, 2,	/* P */
-+			     24, 3,	/* mux */
++			     24, 2,	/* mux */
 +			     0);
 +
 +static SUNXI_CCU_MP_WITH_MUX(apb2_clk, "apb2", ahb3_apb1_apb2_parents, 0x524,
 +			     0, 2,	/* M */
 +			     8, 2,	/* P */
-+			     24, 3,	/* mux */
++			     24, 2,	/* mux */
 +			     0);
 +
 +/* The vendor driver's order, which differs from the A100's. Unverified. */

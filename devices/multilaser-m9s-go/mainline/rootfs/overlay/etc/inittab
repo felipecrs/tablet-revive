@@ -1,0 +1,10 @@
+# openrc runlevels, a login on the screen, and the same shells the test initramfs offers
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+tty1::respawn:/sbin/getty 38400 tty1
+ttyGS0::respawn:/sbin/getty -n -l /bin/sh -L 115200 ttyGS0
+::respawn:/usr/bin/tcpsvd -E 172.16.42.1 2323 /bin/sh -c "exec /bin/sh 2>&1"
+::respawn:/usr/sbin/udhcpd -f /etc/udhcpd.conf
+::ctrlaltdel:/sbin/reboot
+::shutdown:/sbin/openrc shutdown

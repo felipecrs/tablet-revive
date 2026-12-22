@@ -19,6 +19,7 @@ cargo run --release -- push x.ko /dev/x.ko             # copy over the USB netwo
 cargo run --release -- kexec zImage board.dtb          # start another kernel on the running one
 cargo run --release -- boot MAINLINE_DIR               # build and run from RAM with fastboot boot
 cargo run --release -- dev MAINLINE_DIR                # rebuild in Docker and kexec
+cargo run --release -- card MAINLINE_DIR --yes         # build the SD card system and write it (erases the card)
 cargo run --release -- check MAINLINE_DIR              # checkpatch and device tree schemas
 cargo run --release -- decompile driver.ko function    # zword, then Ghidra where zword has gaps
 cargo run --release -- download URL --sha256 HEX       # resume and verify; SourceForge links work
@@ -40,6 +41,8 @@ With several agents on one tablet, `lock <name>` holds it (30 minutes, renewed b
 Timing is on by default: a command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` also report each step, all on stderr.
 
 `shell` runs a command on the test kernel and exits with its status: over TCP (`172.16.42.1:2323`) when the tablet's network adapter is up, else over its serial port (`1d6b:0104`). `--file` sends a script, which avoids the host shell's quoting rules. `push` copies a file over the network only and compares SHA-1 on both sides (a serial tty would mangle it); in Git Bash set `MSYS_NO_PATHCONV=1`, or the tool refuses the rewritten path. `kexec` pushes a zImage and device tree, arms the stub's watcher to reset the tablet if the new kernel stays silent, jumps, and waits for it.
+
+`card` builds the SD card's Alpine image (`rootfs/`), writes it over the network with gzip and reads it back from the card to compare; it refuses a mounted card and needs `--yes`.
 
 `touch-test` waits for Enter (in a terminal), shows the countdown and `TOUCH NOW` on the tablet's own screen, keeps the raw events in `/dev/ev.bin` there and a dump on this computer, and reports fingers, positions, ranges and the interrupt count. It was added because a hand-typed version lost a person's touches twice. Run on the M9S-Go with real fingers on 2026-12-22.
 

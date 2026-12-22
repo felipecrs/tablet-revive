@@ -205,6 +205,14 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Build the SD card's Alpine system and write it to the card (erases it)
+    Card {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The card gets erased: the user said so
+        #[arg(long)]
+        yes: bool,
+    },
     /// Run the kernel's own review checks on the patches (checkpatch, device tree schemas)
     Check {
         #[arg(default_value = ".")]
@@ -365,6 +373,35 @@ fn boot(dir: &std::path::Path, serial: Option<String>) -> Result<()> {
     Ok(())
 }
 
+fn card(dir: &std::path::Path, yes: bool) -> Result<()> {
+    if !yes {
+        bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
+    }
+    let script = dir.join("rootfs/build.sh");
+    timing::step("card image", || {
+        let status = container::linux("env")
+            .arg(format!("A50={}", a50()))
+            .args(["bash", &container::guest_path(&script)?])
+            .status()?;
+        if !status.success() {
+            bail!("rootfs/build.sh failed");
+        }
+        Ok(())
+    })?;
+    let path = built("card/disk.img")?;
+    let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    let mut shell = shell::Shell::net(Duration::from_secs(10))?;
+    let (_, on_card) = shell.run("test -f /etc/a50-root", Duration::from_secs(20))?;
+    if on_card == 0 {
+        bail!("the tablet runs from the card itself: start it with CARD_ROOT=0 first");
+    }
+    timing::step("write the card and check it", || {
+        shell.write_image(&image, "/dev/mmcblk0")
+    })?;
+    println!("{} MB on the card", image.len() / 1_000_000);
+    Ok(())
+}
+
 /// Runs a script of the mainline folder in the build container; returns its exit status.
 fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Result<i32> {
     let runner = dir.join("docker.sh");
@@ -374,8 +411,10 @@ fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Resu
             runner.display()
         );
     }
+    let card_root = std::env::var("CARD_ROOT").unwrap_or_else(|_| "1".into());
     let status = container::linux("env")
         .arg(format!("A50={}", a50()))
+        .arg(format!("CARD_ROOT={card_root}"))
         .args(env)
         .args(["bash", &container::guest_path(&runner)?, "bash", script])
         .status()?;
@@ -450,6 +489,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::TouchTest { .. }
             | Cmd::FlashBoot { .. }
             | Cmd::Restore { .. }
+            | Cmd::Card { .. }
     ) {
         lock::check()?;
     }
@@ -550,6 +590,7 @@ fn run(cli: Cli) -> Result<()> {
         }
         Cmd::Boot { dir, serial } => boot(&dir, serial),
         Cmd::Dev { dir } => dev(&dir),
+        Cmd::Card { dir, yes } => card(&dir, yes),
         Cmd::Check { dir } => {
             let status = in_build_container(&dir, &[], "check.sh")?;
             if status != 0 {
