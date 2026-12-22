@@ -3,6 +3,8 @@
 #
 #   build.sh [linux-dir]       default $HOME/a50/linux
 #
+# A50=<name> works in $HOME/<name> instead of $HOME/a50, so two agents can build apart.
+#
 # Run it in the build container, which has the compilers: docker.sh bash build.sh
 #
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
@@ -13,8 +15,9 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-linux=${1:-$HOME/a50/linux}
-out=${OUT:-$HOME/a50/out}
+a50=$HOME/${A50:-a50}
+linux=${1:-$a50/linux}
+out=${OUT:-$a50/out}
 # The mainline commit the patches in patches/ apply to (the kernel reported itself as 7.4.0).
 base=c912c0c963de8cfd561de2f7711a06eb3a623f6c
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-

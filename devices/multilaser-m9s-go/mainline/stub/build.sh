@@ -10,9 +10,10 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-linux=${1:-$HOME/a50/linux}
-image=${2:-$HOME/a50/out/zImage-dtb}
-out=${3:-$HOME/a50/out/kernel-stub.bin}
+a50=$HOME/${A50:-a50}
+linux=${1:-$a50/linux}
+image=${2:-$a50/out/zImage-dtb}
+out=${3:-$a50/out/kernel-stub.bin}
 
 virt=$(awk '$3 == "__log_buf" { print $1 }' "$linux/System.map")
 phys=$((0x$virt - 0xc0000000 + 0x40000000))

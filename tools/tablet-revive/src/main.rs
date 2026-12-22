@@ -13,6 +13,7 @@ mod fel;
 mod fully;
 mod kexec;
 mod kosym;
+mod lock;
 mod shell;
 mod timing;
 mod touch;
@@ -213,6 +214,14 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Hold the tablet (other TABLET_OWNERs' commands refuse); without a name, say who holds it
+    Lock {
+        owner: Option<String>,
+        #[arg(long, default_value_t = 30)]
+        minutes: u64,
+    },
+    /// Let go of the tablet
+    Unlock { owner: String },
     /// Test the touchscreen under the test kernel: says when to touch, then reports what arrived
     TouchTest {
         #[arg(long)]
@@ -319,10 +328,15 @@ fn shell_command(
     Ok(())
 }
 
+/// The folder under `$HOME` (Linux side) with this session's kernel tree and outputs.
+fn a50() -> String {
+    std::env::var("A50").unwrap_or_else(|_| "a50".into())
+}
+
 /// A file of the build's output folder (`$HOME/a50/out` on the Linux side), as a host path.
 fn built(name: &str) -> Result<PathBuf> {
     let home = container::linux_output("printenv", &["HOME"])?;
-    let path = format!("{home}/a50/out/{name}");
+    let path = format!("{home}/{}/out/{name}", a50());
     Ok(if cfg!(windows) {
         container::linux_output("wslpath", &["-w", &path])?.into()
     } else {
@@ -386,6 +400,7 @@ fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Resu
         );
     }
     let status = container::linux("env")
+        .arg(format!("A50={}", a50()))
         .args(env)
         .args(["bash", &container::guest_path(&runner)?, "bash", script])
         .status()?;
@@ -449,7 +464,23 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
+    // what these run changes what another agent sees on the tablet
+    if matches!(
+        cli.cmd,
+        Cmd::Shell { .. }
+            | Cmd::Push { .. }
+            | Cmd::Kexec { .. }
+            | Cmd::Boot { .. }
+            | Cmd::Dev { .. }
+            | Cmd::TouchTest { .. }
+            | Cmd::FlashBoot { .. }
+            | Cmd::Restore { .. }
+    ) {
+        lock::check()?;
+    }
     match cli.cmd {
+        Cmd::Lock { owner, minutes } => lock::lock(owner.as_deref(), minutes),
+        Cmd::Unlock { owner } => lock::unlock(&owner),
         Cmd::States => {
             for (v, p, name, what) in KNOWN {
                 println!("{v:04x}:{p:04x}  {name:<11} {what}");

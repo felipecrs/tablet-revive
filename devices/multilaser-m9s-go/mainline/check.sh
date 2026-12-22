@@ -6,7 +6,7 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-linux=${1:-$HOME/a50/linux}
+linux=${1:-$HOME/${A50:-a50}/linux}
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 cd "$linux"
 status=0
