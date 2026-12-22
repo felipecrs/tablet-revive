@@ -122,6 +122,22 @@ fn say(text: &str) {
     let _ = std::io::stdout().flush();
 }
 
+/// Seconds of "get ready" on the tablet before the recording counts.
+const LEAD: u64 = 5;
+
+/// The shell script that records `secs` seconds of events while the tablet's own screen
+/// (`/dev/tty0`, the framebuffer console) says when to touch. It prints `@@GO` when that starts.
+fn capture_script(event: &str, secs: u64) -> String {
+    format!(
+        "cue() {{ printf '\\033[2J\\033[H\\n\\n\\n\\n\\n        %s\\n' \"$1\" > /dev/tty0; }}\n\
+         rm -f {RAW}; cat /dev/input/{event} > {RAW} & P=$!\n\
+         i={LEAD}; while [ $i -gt 0 ]; do cue \"GET READY ... $i\"; sleep 1; i=$((i-1)); done\n\
+         printf '%s%s\\n' @@ GO\n\
+         i={secs}; while [ $i -gt 0 ]; do cue \">>>  TOUCH NOW  <<<   $i s left: corners, then drag across\"; sleep 1; i=$((i-1)); done\n\
+         kill $P; wait $P 2>/dev/null; cue \"STOP, thank you\"; true"
+    )
+}
+
 pub fn run(o: &TouchTest) -> Result<()> {
     let short = Duration::from_secs(20);
     let mut shell = Shell::open(&o.port)?;
@@ -135,18 +151,13 @@ pub fn run(o: &TouchTest) -> Result<()> {
         say("Press Enter when you are ready to touch the screen.");
         std::io::stdin().read_line(&mut String::new())?;
     }
-    for i in (1..=3).rev() {
-        say(&format!("get ready... {i}"));
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    say("watch the tablet: it counts down and says TOUCH NOW");
     let secs = o.seconds;
-    let script = format!(
-        "rm -f {RAW}; cat /dev/input/{event} > {RAW} & P=$!; sleep 1; printf '%s%s\\n' @@ GO\n\
-         sleep {secs}; kill $P; wait $P 2>/dev/null; true"
-    );
+    let script = capture_script(&event, secs);
     let mut started = None;
     let mut told = 0;
-    shell.run_watching(&script, Duration::from_secs(secs + 20), |so_far| {
+    let limit = Duration::from_secs(LEAD + secs + 20);
+    shell.run_watching(&script, limit, |so_far| {
         let now = std::time::Instant::now();
         let t0 = match started {
             Some(t0) => t0,
@@ -204,6 +215,15 @@ pub fn run(o: &TouchTest) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_script_shows_the_cue_without_echoing_the_marker() {
+        let s = capture_script("event0", 3);
+        assert!(s.contains("cat /dev/input/event0"));
+        assert!(s.contains("> /dev/tty0"));
+        // the typed script must not hold the marker the host waits for
+        assert!(!s.contains("@@GO"));
+    }
 
     #[test]
     fn picks_the_direct_touch_device() {
