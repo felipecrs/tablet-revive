@@ -143,11 +143,10 @@ impl Fel {
                 }
             }
         }
+        // No clear_halt here: it resets only the host side's data toggle, the boot ROM keeps its own,
+        // and the first transfer of the next process is then dropped (seen 2026-12-22).
         let mut out = interface.endpoint::<Bulk, Out>(ep_out.context("no bulk OUT endpoint")?)?;
         let mut inp = interface.endpoint::<Bulk, In>(ep_in.context("no bulk IN endpoint")?)?;
-        // a transfer cut short by an earlier run can leave an endpoint stalled
-        out.clear_halt().wait()?;
-        inp.clear_halt().wait()?;
         Ok(Self { out, inp })
     }
 
