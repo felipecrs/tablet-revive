@@ -70,6 +70,13 @@ First contact, 2026-12-22: `adb reboot efex` does enter FEL (`1f3a:efe8`; the bo
 
 **Do not write the 39,712-byte `fes1` to `0x20000` over FEL.** Free SRAM there ends at the scratch address `0x27e00` (about 31 KB); the write overwrote the boot ROM's own working memory, the transfer was cancelled, and the boot ROM stopped answering until the tablet was power-cycled. `sunxi-fel` avoids this for other SoCs with "swap buffers" (it parks the overlapping part elsewhere and moves it in with a thunk right before the jump); the A50's layout is not known yet. Another way in: `boot0` has a "crash dump mode, jump to FEL" path that comes after it has initialised the RAM, and its decisions read magic words (`0x5aa55aa5`, `0x5aa55aa6`, `0x5aa55aa7`, `0x5aa5a55a`) from the RTC registers at `0x07000100` to `0x07000108`. Which value selects it is not worked out.
 
+Second round, same day. What `boot0` does (read from its Thumb code; the boot flag it uses is the RTC register at `0x07000108`, not the `0x07000118` byte the bootloader uses):
+
+- `0x5aa5a55a`: "early jump to FEL", before any RAM setup. This is the state `adb reboot efex` leaves.
+- `0x5aa55aa5`: "crash dump mode". boot0 writes `0x5aa55aa6` back and then loops until the register reads `0x5aa55aa7`, set by something other than the main CPU (almost certainly the arisc co-processor, which the vendor kernel starts). Only then does it print "carshdump mode, jump fel" and return to the boot ROM. The RAM is meant to be alive in that path.
+- The vendor kernel enters it on a panic only if built with `CONFIG_SUNXI_DUMP` (this one is not), through the secure-monitor call `0x83000095` (`smc #0`). Issued from a bare-metal probe with no arisc running, the call does reset the tablet (a second reset appeared about 10 s after the first, before the 16 s watchdog), but boot0 then booted Android normally, so it set no flag.
+- **The `fes1` run address is `0x28000`** (header word 8), not `0x20000`. Even so, small test writes to `0x28000` and above made the boot ROM stop answering again (the status read of the write failed, then every read). So the boot ROM keeps working memory in SRAM above `0x27e00`, as `sunxi-fel`'s "swap buffers" imply. Reads are harmless; writes outside `0x20000..0x27e00` are not safe until the layout is known.
+
 Needs once: the Windows driver step in [manual-steps.md](manual-steps.md) row 9 (the admin prompt is the user's to accept). Open questions: whether `fes1` brings DRAM up and returns to FEL, whether DRAM keeps its contents across the watchdog reset, and the A50's boot-ROM scratch address (the version block reports it).
 
 ## Checked and not checked
