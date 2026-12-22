@@ -49,7 +49,9 @@ The kernel (7.4.0, the six patches plus `patches/test/`) runs to userspace on th
 - USB: the OTG controller probes as `musb-hdrc.1.auto` with the A100-style PHY driver. A configfs gadget (CDC ACM) enumerates on Windows as a COM port 14 s after `adb reboot recovery`, and busybox's shell on it runs `uname`, reads `/proc` and debugfs. `reboot -f` returns to Android with the log kept.
 - The first attempt panicked in `early_alloc`. The cause was in the SoC dtsi: `standby@40020000` (2 KiB) was `no-map`, which splits the first 2 MiB of RAM, and ARM needs the first section whole for its early page tables. A plain reservation is enough. Fixed in `patches/0004`.
 
-Not working yet, from the same log: `vcc-sd` (the regulator on PF7) defers with "can't get GPIO" and so does the MMC host behind it, so there is no block device; no input device, no power supply, no thermal zone (touch and PMIC not described); `/sys/class/drm` has only the framebuffer.
+- The SD power switch was on the wrong pin. The device tree said PF7, which the A50 doesn't have (PF stops at PF6), so gpiolib found no pin range and deferred forever ("setup of GPIO (default) failed: -517"). The stock tree's `card-pwr-gpios` is PH11 and the vendor driver drives it low to power the card (no `ctl-spec-caps` high-active flag); with that, `sunxi-mmc 4020000.mmc` probes ("Got CD GPIO") and `mmc0` exists. No card is detected: the tablet may have no slot, or nothing was inserted; unchecked.
+
+Not working yet, from the same logs: no block device (no card), no input device, no power supply, no thermal zone (touch and PMIC not described); `/sys/class/drm` has only the framebuffer.
 
 ## First results (2026-12-22)
 
@@ -115,7 +117,7 @@ Not checked, and the places a first boot can disagree:
 1. The vendor driver lists `pll_24m` as parent 4 of the CPU and bus clock muxes; the driver here uses `pll-periph0` as the A100 does. It only matters when the CPU clock changes, and cpufreq is not enabled.
 2. The framebuffer's pixel order (`a8r8g8b8` assumed). Wrong colours would show it.
 3. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table); no serial adapter has been tried, so the log goes to the screen and ramoops only.
-4. The microSD slot: the device tree wires card-detect PF6 and card power PF7, but nobody has looked for the slot. The power switch's polarity is a guess.
+4. The microSD slot: the device tree wires card-detect PF6 and card power PH11 (both from the stock device tree), the host probes, but nobody has looked for the slot or put a card in.
 5. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled) and the USB PHY (A100-like, same addresses).
 6. Whether the PLL enable bit is 31 alone (the vendor driver) or also needs an output-enable bit 27 as on the A100.
 7. Whether the old kernel's ramoops layout and the mainline one agree, so the log can be read from Android.
