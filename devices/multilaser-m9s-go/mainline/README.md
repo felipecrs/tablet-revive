@@ -2,7 +2,7 @@
 
 Goal: run [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (postmarketOS with a Rust shell) on this tablet. Cheip's [porting guide](https://github.com/cheipstudio-cmyk/cheip-os/blob/main/docs/PORTING.md) needs a mainline kernel with DRM/KMS; the stock 4.9.56 kernel has `# CONFIG_DRM is not set`. Mainline has no A50, so this folder adds it.
 
-Status on 2026-12-22: the first test kernel was flashed and did not show anything (see [First results](#first-results-2026-12-22)). A bare-metal probe in the `recovery` partition does run and report. The next step is a way to see what the kernel does without a person watching the screen.
+Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive shell runs on it over USB (see [First mainline boot](#first-mainline-boot-2026-12-22)). Everything below about the earlier silent failures is kept as history.
 
 ## What is here
 
@@ -12,34 +12,44 @@ Status on 2026-12-22: the first test kernel was flashed and did not show anythin
 | Pin controllers (`PB`..`PH` and the `PL` bank), 93 + 13 pins | `patches/0003` | compiles; tables converted mechanically from the vendor `pinctrl-sun8iw15p1` |
 | Device tree: SoC `sun8i-a50.dtsi` and the tablet `sun8i-a50-multilaser-m9s-go.dts` | `patches/0004`, `0006` | compiles without warnings |
 | Config fragment `a50.config` on top of `sunxi_defconfig` | `patches/0005` | builds a 6.5 MB `zImage` |
-| Test `init`: shows what the kernel found on the screen and in the kernel log, reboots by itself after 10 minutes | `initramfs/init.c` | boots to its pages under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
-| `build.sh`: fetches mainline at the base commit, applies the patches, builds `zImage-dtb` | `build.sh` | |
+| Test `init`: shows what the kernel found on the screen and in the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots to its pages under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
+| `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
+| Start stub: logs a breadcrumb, starts a CPU1 watcher that dumps the printk buffer and resets through the firmware after `WATCH_SECONDS` | `stub/start.S`, `stub/build.sh` | works |
+| One test cycle: pack, flash the `recovery` slot, reboot into it, read the log back from pstore | `test-run.sh` | works |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash build.sh` in Linux or WSL (needs `gcc-arm-linux-gnueabihf libc6-dev-armhf-cross` and the usual kernel build tools; the script lists them).
 
 ## How the first boot works
 
-- The stock bootloader loads the `boot` partition and jumps to the kernel at `0x40008000`. `fastboot boot` hangs it (see the device README), so a test means `fastboot flash boot`, with the stock image as the way back.
+- The stock bootloader jumps to the kernel at `0x40008000`. `fastboot boot` hangs it (see the device README). Tests go in the `recovery` partition (`adb reboot recovery` starts them) so the `boot` partition keeps the working Android, see [the test loop](#the-test-loop).
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
-- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). Reading the log from Android afterwards through `/sys/fs/pstore` was the plan; it does not work on this tablet (see First results).
-- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then loops over four pages, seven seconds each: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. Everything it prints is also written to `/dev/kmsg`. After 600 s it reboots, so a test image can't leave the tablet stuck.
+- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The kernel leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
+- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then loops over four pages, seven seconds each: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. Everything it prints is also written to `/dev/pmsg0` (the ramoops pmsg zone). It then reboots after `BOOT_SECONDS`, and the stub's watcher resets the tablet anyway, so a test image can't leave it stuck.
 - The page with the clocks is the most useful check of the new clock driver: the bootloader's register values go through it, and the rates can be compared with `devices/.../hardware-dump` `clk-summary.txt` from the running stock kernel.
 
-## Morning test plan
+## The test loop
 
-Needs the battery at 50 % or more and your yes for the flash. The tablet has to be out of any other adb session.
+Needs `tablet-revive` (`cargo build --release` in `tools/tablet-revive`), `adb`, root on the Android side (`su`), and WSL or Linux with the build dependencies. No one has to touch the tablet.
 
-1. Image: `a50-test-boot.img` is already built (the scratchpad and `D:\Backups\multilaser-m9s-go\mainline-test\`). To rebuild: `bash build.sh`, then `tablet-revive pack-boot D:\Backups\multilaser-m9s-go\boot-images\boot.img zImage-dtb a50-test-boot.img --cmdline "console=tty0 loglevel=7 clk_ignore_unused pd_ignore_unused"`.
-2. Plan only: `tablet-revive flash-boot a50-test-boot.img --rollback D:\Backups\multilaser-m9s-go\boot-images\boot_fencefix.img --dry-run`. It checks the battery and both images and prints what it will do.
-3. Flash with `--yes` instead of `--dry-run`. It flashes and then waits 150 s for Android. A test kernel never brings Android back, so the command ends with "Android did not appear" and exit 1 even when the flash worked; it does not roll back by itself. The tablet then leaves USB until it reboots.
-4. Look at the screen. Good: kernel text within a few seconds, then the four pages. Black screen or the stock boot logo: see below.
-5. After ten minutes the tablet reboots by itself. If it boots into the test kernel again, flash the stock image back: `tablet-revive flash-boot boot_fencefix.img --rollback boot.img --yes` (the roles swap), or the manual rows 3 to 6 in [manual-steps.md](../manual-steps.md).
-6. (pstore stays empty on this tablet; see First results.)
+1. `bash build.sh` builds `~/a50/out/zImage-dtb`. For a session on the USB serial port use `BOOT_SECONDS=100000 bash build.sh`.
+2. `bash stub/build.sh` prepends the 512-byte stub and writes `~/a50/out/kernel-stub.bin`; `WATCH_SECONDS=300` sets when the CPU1 watcher resets the tablet whatever the kernel does (default 45, and it must be longer than `BOOT_SECONDS`).
+3. A fixed-length test: `bash test-run.sh kernel-stub.bin` packs and flashes the `recovery` slot, runs `adb reboot recovery`, waits for Android and prints the saved kernel log and the init's pages. About 130 s.
+4. An interactive session: pack and flash the same way, `adb reboot recovery`, wait for the device `1d6b:0104` (the tablet shows up as a USB serial port; Windows binds its own `usbser` driver, so no driver step), talk to the port at any speed, and finish with `reboot -f`: the kernel resets through the firmware, which keeps the RAM, and Android is back in about 70 s with the log in pstore. The tablet appears on USB 14 s after `adb reboot recovery`.
+5. Rollback is `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes`; the stock `recovery` image is in the private backup. Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts the test image.
 
-If the screen stays black the likeliest causes, in this order: the bootloader doesn't accept a `zImage` where the stock image has a raw kernel; the kernel dies before the framebuffer comes up (no serial to tell); the framebuffer address or format is off (wrong colours, not black). The pstore log shows what ran.
+## First mainline boot (2026-12-22)
+
+The kernel (7.4.0, the six patches plus `patches/test/`) runs to userspace on the tablet and starts `/init`. From the log it keeps in pstore:
+
+- Memory: 1 GiB at `0x40000000`, the reserved regions from the SoC dtsi (secure monitor, arisc, ramoops, the bootloader's framebuffer) and the CPU at 1008 MHz (`pll-cpux`), DDR at 1056 MHz, PSCI 0.2 from the firmware.
+- `simpledrm` takes the bootloader's framebuffer (`fb0`, 128x37 text console), the sunXi pin controllers and the watchdog probe, the 16550 UART at `0x05000000` registers as `ttyS0`, and the PMU counters work.
+- USB: the OTG controller probes as `musb-hdrc.1.auto` with the A100-style PHY driver. A configfs gadget (CDC ACM) enumerates on Windows as a COM port 14 s after `adb reboot recovery`, and busybox's shell on it runs `uname`, reads `/proc` and debugfs. `reboot -f` returns to Android with the log kept.
+- The first attempt panicked in `early_alloc`. The cause was in the SoC dtsi: `standby@40020000` (2 KiB) was `no-map`, which splits the first 2 MiB of RAM, and ARM needs the first section whole for its early page tables. A plain reservation is enough. Fixed in `patches/0004`.
+
+Not working yet, from the same log: `vcc-sd` (the regulator on PF7) defers with "can't get GPIO" and so does the MMC host behind it, so there is no block device; no input device, no power supply, no thermal zone (touch and PMIC not described); `/sys/class/drm` has only the framebuffer.
 
 ## First results (2026-12-22)
 
@@ -115,9 +125,9 @@ Not checked, and the places a first boot can disagree:
 
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
-| 1 | First boot, text on the screen | this kit | the test above |
+| 1 | First boot, text on the screen | works (2026-12-22) | |
 | 2 | Root filesystem | NAND is behind a closed vendor library; the SD controller is wired | check for a microSD slot (open the case, or probe PF6 and PF7), or use USB; the postmarketOS initramfs mounts the root from there |
-| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`) | `usb_otg` and the PHY are in the device tree as a peripheral | check `/sys/class/udc` on the `init` page; then the configfs gadget |
+| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`) | serial gadget works; ECM and RNDIS are in the kernel | a network function (`ecm` or `rndis`) next to the serial one, then `ssh` |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Not tried: the chip needs its `vcc-ctp` supply, which comes from the PMIC in row 5, so touch waits for that. |
 | 5 | PMIC AXP223 on the R-bank RSB bus | mainline `axp20x-rsb` | needs the PRCM clock unit (the A100's `sun50i-a100-r-ccu` has the same offsets) and the RSB node; it also powers the touch and the SD card, and reports the battery |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | `simpledrm` on the bootloader framebuffer; Cheip's shell renders in software there | not needed for the first Cheip boot, but there is no screen-off and no brightness without it. The vendor code (`lowlevel_v2x`) describes a DE2-style engine: one display, 4 channels (1 video + 3 UI), scalers, LCD output only. That is the shape of the A64's mixer 0, which mainline's `sun8i-mixer` and `sun4i-tcon` already drive; the live device tree maps blocks at `0x01000000` (engine), `0x06510000` and `0x06511000` (TCON top and TCON LCD0, order not checked), `0x06504000` (DSI) and `0x01400000`. So the work looks like new compatible entries plus the clock and reset wiring, not a new driver. Not verified: nothing was run, and the register blocks were matched by address only. |

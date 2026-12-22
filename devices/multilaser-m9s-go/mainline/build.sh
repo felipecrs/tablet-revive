@@ -10,6 +10,8 @@
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
 # appended and a test init as built-in initramfs. Pack it into a boot image with
 #   tablet-revive pack-boot stock-boot.img zImage-dtb test-boot.img
+# or, with the stub that runs a watcher on CPU1 (stub/build.sh) and the whole test cycle
+# (test-run.sh: flash the recovery slot, boot it, read the kernel log back from pstore).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,17 +27,29 @@ if [ ! -d "$linux/.git" ]; then
 	git -C "$linux" fetch -q --depth 1 origin "$base"
 	git -C "$linux" checkout -q FETCH_HEAD
 fi
-if ! git -C "$linux" log --format=%s | grep -q 'add Allwinner A50 CCU driver'; then
+applied() { [ -n "$(git -C "$linux" log -1 --format=%h --grep="$1")" ]; }
+if ! applied 'add Allwinner A50 CCU driver'; then
 	git -C "$linux" am -q "$here"/patches/*.patch
+fi
+# patches/test/ is not for mainline: it makes the kernel leave the tablet through the firmware's
+# crash dump request, which keeps the RAM, so stub/start.S and test-run.sh can read the log back.
+if ! applied 'TEST ONLY: ARM: sunxi: leave the A50'; then
+	git -C "$linux" am -q "$here"/patches/test/*.patch
 fi
 
 mkdir -p "$out/initramfs"
-"${CROSS_COMPILE}gcc" -O2 -Wall -static -o "$out/initramfs/init" "$here/initramfs/init.c"
+[ -f "$out/busybox-armhf" ] || bash "$here/initramfs/busybox.sh" "$out/busybox-armhf"
+# BOOT_SECONDS: how long the test init runs before it reboots the tablet (default 40); the stub's
+# WATCH_SECONDS must be longer. A large value leaves the kernel up for a session on the USB serial port.
+"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -o "$out/initramfs/init" "$here/initramfs/init.c"
 cat >"$out/initramfs/list" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
 dir /proc 0755 0 0
 dir /sys 0755 0 0
+dir /bin 0755 0 0
+dir /sbin 0755 0 0
+file /bin/busybox $out/busybox-armhf 0755 0 0
 file /init $out/initramfs/init 0755 0 0
 EOF
 

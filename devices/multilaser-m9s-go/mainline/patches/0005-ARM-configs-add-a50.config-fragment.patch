@@ -1,4 +1,4 @@
-From 80cf6bef8ce137af5851f5e56cf4ae8774817405 Mon Sep 17 00:00:00 2001
+From b35dfc918df99c1bccf8d656f1cfd17c2e37944d Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:03 -0300
 Subject: [PATCH 5/6] ARM: configs: add a50.config fragment

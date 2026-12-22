@@ -1,6 +1,6 @@
 // First-boot test init for the mainline A50 kernel. Static, no libraries beyond libc.
 //
-// It shows on the screen (and copies to the kernel log, so ramoops keeps it) what the
+// It shows on the screen (and copies to the ramoops pmsg zone, so Android can read it) what the
 // kernel found, in pages that repeat, then reboots by itself after BOOT_SECONDS so a
 // test image never leaves the tablet stuck.
 //
@@ -14,18 +14,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/klog.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#define BOOT_SECONDS 600
+#ifndef BOOT_SECONDS
+#define BOOT_SECONDS 40
+#endif
 #define PAGE_SECONDS 7
 
-static int kmsg = -1;
+static int pmsg = -1;
 
 static void say(const char *fmt, ...)
 {
@@ -37,12 +41,10 @@ static void say(const char *fmt, ...)
 	va_end(ap);
 	printf("%s\n", line);
 	fflush(stdout);
-	if (kmsg >= 0) {
-		char k[560];
-		int n = snprintf(k, sizeof(k), "<5>a50-init: %s\n", line);
-		if (write(kmsg, k, n) < 0)
-			kmsg = -1;
-	}
+	// /dev/pmsg0 is the ramoops pmsg zone: it survives the reset and shows up in Android as
+	// /sys/fs/pstore/pmsg-ramoops-0, without going through the console (which the pages use).
+	if (pmsg >= 0 && write(pmsg, line, strlen(line)) >= 0)
+		write(pmsg, "\n", 1);
 }
 
 // Print the first `max` lines of a file, each cut to 126 columns; `grep` (if set) keeps matching lines only.
@@ -193,6 +195,114 @@ static void page_irq(void)
 	show_file("/proc/interrupts", 30, NULL);
 }
 
+// Write a string to a file (configfs attributes take one value each).
+static int put(const char *path, const char *value)
+{
+	int fd = open(path, O_WRONLY);
+	ssize_t n;
+
+	if (fd < 0)
+		return -1;
+	n = write(fd, value, strlen(value));
+	close(fd);
+	return n < 0 ? -1 : 0;
+}
+
+// A USB serial gadget (CDC ACM) on the first device controller: the PC sees a COM port (Windows
+// binds its inbox usbser driver to device class 2) and /dev/ttyGS0 is the tablet's end of it.
+static void gadget_up(void)
+{
+	static const char g[] = "/sys/kernel/config/usb_gadget/g1";
+	char path[160], udc[256] = "";
+	DIR *d;
+
+	mount("configfs", "/sys/kernel/config", "configfs", 0, NULL);
+	if (mkdir(g, 0755) && errno != EEXIST) {
+		say("gadget: mkdir %s: %s", g, strerror(errno));
+		return;
+	}
+	snprintf(path, sizeof(path), "%s/strings/0x409", g);
+	mkdir(path, 0755);
+	{
+		static const struct { const char *name, *value; } attrs[] = {
+			{ "idVendor", "0x1d6b" }, { "idProduct", "0x0104" },
+			{ "bDeviceClass", "0x02" },
+			{ "strings/0x409/manufacturer", "A50 mainline" },
+			{ "strings/0x409/product", "M9S-Go test kernel" },
+			{ "strings/0x409/serialnumber", "a50-1" },
+		};
+		for (size_t i = 0; i < sizeof(attrs) / sizeof(*attrs); i++) {
+			snprintf(path, sizeof(path), "%s/%s", g, attrs[i].name);
+			if (put(path, attrs[i].value))
+				say("gadget: %s: %s", path, strerror(errno));
+		}
+	}
+	snprintf(path, sizeof(path), "%s/functions/acm.usb0", g);
+	if (mkdir(path, 0755) && errno != EEXIST)
+		say("gadget: acm function: %s", strerror(errno));
+	snprintf(path, sizeof(path), "%s/configs/c.1", g);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/configs/c.1/strings/0x409", g);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/configs/c.1/strings/0x409/configuration", g);
+	put(path, "serial");
+	{
+		char to[160];
+
+		snprintf(path, sizeof(path), "%s/functions/acm.usb0", g);
+		snprintf(to, sizeof(to), "%s/configs/c.1/acm.usb0", g);
+		if (symlink(path, to) && errno != EEXIST)
+			say("gadget: link: %s", strerror(errno));
+	}
+	d = opendir("/sys/class/udc");
+	while (d) {
+		struct dirent *e = readdir(d);
+
+		if (!e)
+			break;
+		if (e->d_name[0] != '.') {
+			snprintf(udc, sizeof(udc), "%s", e->d_name);
+			break;
+		}
+	}
+	if (d)
+		closedir(d);
+	snprintf(path, sizeof(path), "%s/UDC", g);
+	if (!udc[0] || put(path, udc))
+		say("gadget: no UDC bound (%s)", udc[0] ? strerror(errno) : "none found");
+	else
+		say("gadget: bound to %s, serial port is /dev/ttyGS0", udc);
+}
+
+// Keep a shell on the gadget's serial port: the tty hangs up when the PC closes the port, so
+// start a new one each time.
+static void shell_on_gadget(void)
+{
+	if (fork())
+		return;
+	for (;;) {
+		pid_t pid = fork();
+
+		if (pid == 0) {
+			int fd;
+
+			setsid();
+			fd = open("/dev/ttyGS0", O_RDWR);
+			if (fd < 0)
+				_exit(1);
+			ioctl(fd, TIOCSCTTY, 0);
+			dup2(fd, 0);
+			dup2(fd, 1);
+			dup2(fd, 2);
+			execl("/bin/busybox", "sh", (char *)NULL);
+			_exit(1);
+		}
+		if (pid > 0)
+			waitpid(pid, NULL, 0);
+		sleep(1);
+	}
+}
+
 int main(void)
 {
 	void (*pages[])(void) = { page_system, page_devices, page_clocks, page_irq };
@@ -203,8 +313,16 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
 	mount("pstore", "/sys/fs/pstore", "pstore", 0, NULL);
-	kmsg = open("/dev/kmsg", O_WRONLY);
+	pmsg = open("/dev/pmsg0", O_WRONLY);
 	klogctl(8, NULL, 4); // console loglevel: keep later kernel messages off the pages
+	setenv("PATH", "/bin:/sbin", 1);
+	if (!fork()) {
+		execl("/bin/busybox", "busybox", "--install", "-s", "/bin", (char *)NULL);
+		_exit(1);
+	}
+	wait(NULL);
+	gadget_up();
+	shell_on_gadget();
 
 	for (;;) {
 		for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {

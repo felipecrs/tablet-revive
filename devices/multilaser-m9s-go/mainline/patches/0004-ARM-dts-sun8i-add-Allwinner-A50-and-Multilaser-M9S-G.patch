@@ -1,4 +1,4 @@
-From f93e4c13cbf5eaf313a58b888f467bd306ef248e Mon Sep 17 00:00:00 2001
+From 64587051f7ee1952764a99f6b88cebceecd31cd1 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
 Subject: [PATCH 4/6] ARM: dts: sun8i: add Allwinner A50 and Multilaser M9S-Go
@@ -9,8 +9,8 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  arch/arm/boot/dts/allwinner/Makefile          |   1 +
  .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 112 ++++
- arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 480 ++++++++++++++++++
- 3 files changed, 593 insertions(+)
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 483 ++++++++++++++++++
+ 3 files changed, 596 insertions(+)
  create mode 100755 arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
  create mode 100755 arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 
@@ -146,10 +146,10 @@ index 000000000..674d993c1
 +};
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 new file mode 100755
-index 000000000..d3d9ac4e1
+index 000000000..31fb7c14a
 --- /dev/null
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,483 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Allwinner A50 (sun8iw15p1): four Cortex-A7, GIC-400, Mali-400.
@@ -232,10 +232,13 @@ index 000000000..d3d9ac4e1
 +		#size-cells = <1>;
 +		ranges;
 +
-+		/* super standby code */
++		/*
++		 * super standby code. Reserved but still mapped: no-map would split the
++		 * first 2 MiB of RAM, and arm needs the first section whole for the
++		 * early page-table allocator ("early_alloc: Failed to allocate").
++		 */
 +		standby@40020000 {
 +			reg = <0x40020000 0x800>;
-+			no-map;
 +		};
 +
 +		/* ATF / OP-TEE */
