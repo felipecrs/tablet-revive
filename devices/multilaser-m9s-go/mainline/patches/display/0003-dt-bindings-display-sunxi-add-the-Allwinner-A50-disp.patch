@@ -1,0 +1,155 @@
+From 0b1bfe57bb936b8b4051e282bc77b9783b7e80d3 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:37 -0300
+Subject: [PATCH 03/13] dt-bindings: display: sunxi: add the Allwinner A50
+ display pipeline
+
+The A50 has a DE2 display engine with one mixer, a TCON TOP and one
+TCON for a parallel RGB or LVDS panel. Its TCON TOP has no TV or HDMI
+side: it takes the bus clock only, provides no clocks and has no ports
+past the mixer 0 pair.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner,sun4i-a10-display-engine.yaml   |  1 +
+ .../display/allwinner,sun4i-a10-tcon.yaml     |  3 ++
+ .../allwinner,sun8i-a83t-de2-mixer.yaml       |  1 +
+ .../display/allwinner,sun8i-r40-tcon-top.yaml | 43 ++++++++++++++++---
+ 4 files changed, 43 insertions(+), 5 deletions(-)
+
+diff --git a/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-display-engine.yaml b/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-display-engine.yaml
+index e6088f379..d2a8ac420 100644
+--- a/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-display-engine.yaml
++++ b/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-display-engine.yaml
+@@ -57,6 +57,7 @@ properties:
+       - allwinner,sun7i-a20-display-engine
+       - allwinner,sun8i-a23-display-engine
+       - allwinner,sun8i-a33-display-engine
++      - allwinner,sun8i-a50-display-engine
+       - allwinner,sun8i-a83t-display-engine
+       - allwinner,sun8i-h3-display-engine
+       - allwinner,sun8i-r40-display-engine
+diff --git a/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-tcon.yaml b/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-tcon.yaml
+index 724d93b91..fd4977293 100644
+--- a/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-tcon.yaml
++++ b/Documentation/devicetree/bindings/display/allwinner,sun4i-a10-tcon.yaml
+@@ -27,6 +27,7 @@ properties:
+       - const: allwinner,sun7i-a20-tcon
+       - const: allwinner,sun8i-a23-tcon
+       - const: allwinner,sun8i-a33-tcon
++      - const: allwinner,sun8i-a50-tcon-lcd
+       - const: allwinner,sun8i-a83t-tcon-lcd
+       - const: allwinner,sun8i-a83t-tcon-tv
+       - const: allwinner,sun8i-r40-tcon-tv
+@@ -230,6 +231,7 @@ allOf:
+         compatible:
+           contains:
+             enum:
++              - allwinner,sun8i-a50-tcon-lcd
+               - allwinner,sun8i-a83t-tcon-lcd
+               - allwinner,sun8i-v3s-tcon
+               - allwinner,sun9i-a80-tcon-lcd
+@@ -276,6 +278,7 @@ allOf:
+               - allwinner,sun7i-a20-tcon
+               - allwinner,sun8i-a23-tcon
+               - allwinner,sun8i-a33-tcon
++              - allwinner,sun8i-a50-tcon-lcd
+               - allwinner,sun8i-v3s-tcon
+               - allwinner,sun9i-a80-tcon-lcd
+               - allwinner,sun4i-a10-tcon
+diff --git a/Documentation/devicetree/bindings/display/allwinner,sun8i-a83t-de2-mixer.yaml b/Documentation/devicetree/bindings/display/allwinner,sun8i-a83t-de2-mixer.yaml
+index cbd18fd83..a536903e9 100644
+--- a/Documentation/devicetree/bindings/display/allwinner,sun8i-a83t-de2-mixer.yaml
++++ b/Documentation/devicetree/bindings/display/allwinner,sun8i-a83t-de2-mixer.yaml
+@@ -13,6 +13,7 @@ maintainers:
+ properties:
+   compatible:
+     enum:
++      - allwinner,sun8i-a50-de2-mixer-0
+       - allwinner,sun8i-a83t-de2-mixer-0
+       - allwinner,sun8i-a83t-de2-mixer-1
+       - allwinner,sun8i-h3-de2-mixer-0
+diff --git a/Documentation/devicetree/bindings/display/allwinner,sun8i-r40-tcon-top.yaml b/Documentation/devicetree/bindings/display/allwinner,sun8i-r40-tcon-top.yaml
+index 7d849c409..0aa4655f0 100644
+--- a/Documentation/devicetree/bindings/display/allwinner,sun8i-r40-tcon-top.yaml
++++ b/Documentation/devicetree/bindings/display/allwinner,sun8i-r40-tcon-top.yaml
+@@ -40,6 +40,7 @@ properties:
+ 
+   compatible:
+     enum:
++      - allwinner,sun8i-a50-tcon-top
+       - allwinner,sun8i-r40-tcon-top
+       - allwinner,sun20i-d1-tcon-top
+       - allwinner,sun50i-h6-tcon-top
+@@ -48,11 +49,11 @@ properties:
+     maxItems: 1
+ 
+   clocks:
+-    minItems: 2
++    minItems: 1
+     maxItems: 6
+ 
+   clock-names:
+-    minItems: 2
++    minItems: 1
+     maxItems: 6
+ 
+   clock-output-names:
+@@ -99,8 +100,6 @@ properties:
+     required:
+       - port@0
+       - port@1
+-      - port@4
+-      - port@5
+ 
+ required:
+   - "#clock-cells"
+@@ -108,13 +107,47 @@ required:
+   - reg
+   - clocks
+   - clock-names
+-  - clock-output-names
+   - resets
+   - ports
+ 
+ additionalProperties: false
+ 
+ allOf:
++  # The A50 has one TCON, for a parallel or LVDS panel, and nothing for TV.
++  - if:
++      properties:
++        compatible:
++          contains:
++            const: allwinner,sun8i-a50-tcon-top
++
++    then:
++      properties:
++        clocks:
++          items:
++            - description: The TCON TOP interface clock
++
++        clock-names:
++          items:
++            - const: bus
++
++        clock-output-names: false
++
++    else:
++      properties:
++        clocks:
++          minItems: 2
++
++        clock-names:
++          minItems: 2
++
++        ports:
++          required:
++            - port@4
++            - port@5
++
++      required:
++        - clock-output-names
++
+   - if:
+       properties:
+         compatible:

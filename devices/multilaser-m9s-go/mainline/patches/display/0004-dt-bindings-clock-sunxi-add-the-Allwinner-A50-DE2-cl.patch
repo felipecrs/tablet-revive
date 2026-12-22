@@ -1,0 +1,27 @@
+From 75552e81b0f5f36dbb30802304633a7933220066 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:37 -0300
+Subject: [PATCH 04/13] dt-bindings: clock: sunxi: add the Allwinner A50 DE2
+ clock unit
+
+It is compatible with the H3 one as far as mixer 0 goes.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../bindings/clock/allwinner,sun8i-a83t-de2-clk.yaml           | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/clock/allwinner,sun8i-a83t-de2-clk.yaml b/Documentation/devicetree/bindings/clock/allwinner,sun8i-a83t-de2-clk.yaml
+index 7fcd55d46..0f9996b46 100644
+--- a/Documentation/devicetree/bindings/clock/allwinner,sun8i-a83t-de2-clk.yaml
++++ b/Documentation/devicetree/bindings/clock/allwinner,sun8i-a83t-de2-clk.yaml
+@@ -26,6 +26,9 @@ properties:
+       - const: allwinner,sun50i-h5-de2-clk
+       - const: allwinner,sun50i-h6-de3-clk
+       - const: allwinner,sun50i-h616-de33-clk
++      - items:
++          - const: allwinner,sun8i-a50-de2-clk
++          - const: allwinner,sun8i-h3-de2-clk
+       - items:
+           - const: allwinner,sun8i-r40-de2-clk
+           - const: allwinner,sun8i-h3-de2-clk

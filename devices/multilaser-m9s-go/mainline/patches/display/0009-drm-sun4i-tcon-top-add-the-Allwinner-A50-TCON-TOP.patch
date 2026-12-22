@@ -1,0 +1,64 @@
+From f45584e996f54bdf525677d7ec9c26ccc51bbe3d Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:39 -0300
+Subject: [PATCH 09/13] drm/sun4i: tcon-top: add the Allwinner A50 TCON TOP
+
+It only muxes the mixer to the one TCON, so there is no TCON TV0 gate
+clock to register.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/gpu/drm/sun4i/sun8i_tcon_top.c | 19 +++++++++++++++----
+ 1 file changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+index 86e1e8fed..e1a356915 100644
+--- a/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
++++ b/drivers/gpu/drm/sun4i/sun8i_tcon_top.c
+@@ -18,6 +18,7 @@
+ struct sun8i_tcon_top_quirks {
+ 	bool has_tcon_tv1;
+ 	bool has_dsi;
++	bool no_tcon_tv0;
+ };
+ 
+ static bool sun8i_tcon_top_node_is_tcon_top(struct device_node *node)
+@@ -237,10 +238,11 @@ static int sun8i_tcon_top_bind(struct device *dev, struct device *master,
+ 	 * to TVE clock parent.
+ 	 */
+ 	i = 0;
+-	clk_data->hws[CLK_TCON_TOP_TV0] =
+-		sun8i_tcon_top_register_gate(dev, "tcon-tv0", regs,
+-					     &tcon_top->reg_lock,
+-					     TCON_TOP_TCON_TV0_GATE, i++);
++	if (!quirks->no_tcon_tv0)
++		clk_data->hws[CLK_TCON_TOP_TV0] =
++			sun8i_tcon_top_register_gate(dev, "tcon-tv0", regs,
++						     &tcon_top->reg_lock,
++						     TCON_TOP_TCON_TV0_GATE, i++);
+ 
+ 	if (quirks->has_tcon_tv1)
+ 		clk_data->hws[CLK_TCON_TOP_TV1] =
+@@ -311,6 +313,11 @@ static void sun8i_tcon_top_remove(struct platform_device *pdev)
+ 	component_del(&pdev->dev, &sun8i_tcon_top_ops);
+ }
+ 
++static const struct sun8i_tcon_top_quirks sun8i_a50_tcon_top_quirks = {
++	/* one TCON, for parallel RGB or LVDS: no TV encoder clocks */
++	.no_tcon_tv0	= true,
++};
++
+ static const struct sun8i_tcon_top_quirks sun8i_r40_tcon_top_quirks = {
+ 	.has_tcon_tv1	= true,
+ 	.has_dsi	= true,
+@@ -326,6 +333,10 @@ static const struct sun8i_tcon_top_quirks sun50i_h6_tcon_top_quirks = {
+ 
+ /* sun4i_drv uses this list to check if a device node is a TCON TOP */
+ const struct of_device_id sun8i_tcon_top_of_table[] = {
++	{
++		.compatible = "allwinner,sun8i-a50-tcon-top",
++		.data = &sun8i_a50_tcon_top_quirks
++	},
+ 	{
+ 		.compatible = "allwinner,sun8i-r40-tcon-top",
+ 		.data = &sun8i_r40_tcon_top_quirks

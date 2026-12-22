@@ -1,0 +1,26 @@
+From 20978837d83d1426a0ab303204df88a24960a0a7 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:37 -0300
+Subject: [PATCH 02/13] dt-bindings: vendor-prefixes: add Multilaser
+
+Multilaser Industrial S.A. is a Brazilian maker of consumer
+electronics, the M9S-Go tablet among them.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ Documentation/devicetree/bindings/vendor-prefixes.yaml | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/vendor-prefixes.yaml b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+index c27d9198b..3ffcdfb59 100644
+--- a/Documentation/devicetree/bindings/vendor-prefixes.yaml
++++ b/Documentation/devicetree/bindings/vendor-prefixes.yaml
+@@ -1165,6 +1165,8 @@ patternProperties:
+     description: Imagination Technologies Ltd. (formerly MIPS Technologies Inc.)
+   "^multi-inno,.*":
+     description: Multi-Inno Technology Co.,Ltd
++  "^multilaser,.*":
++    description: Multilaser Industrial S.A.
+   "^mundoreader,.*":
+     description: Mundo Reader S.L.
+   "^murata,.*":

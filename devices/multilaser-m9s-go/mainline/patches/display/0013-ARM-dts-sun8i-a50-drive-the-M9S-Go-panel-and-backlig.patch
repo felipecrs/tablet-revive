@@ -1,0 +1,105 @@
+From c04069894e474d43f5ffd0db7062e3bdaacb4eb0 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:41 -0300
+Subject: [PATCH 13/13] ARM: dts: sun8i-a50: drive the M9S-Go panel and
+ backlight
+
+The panel is powered by DC1SW of the AXP223 ("vcc-lcd" in the stock
+tree) and the backlight is PWM0 with an enable line on PB8. The
+bootloader framebuffer stays as the console until sun4i-drm takes over.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 61 +++++++++++++++++--
+ 1 file changed, 56 insertions(+), 5 deletions(-)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 77096b102..6862a4717 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -2,11 +2,9 @@
+ /*
+  * Multilaser M9S-Go (Brazilian 7" tablet, Allwinner A50, 1 GiB RAM).
+  *
+- * First-boot device tree: it only describes what a boot needs to show text on
+- * the screen and reach an initramfs. The display is the framebuffer the
+- * stock bootloader already set up, so the vendor display engine is never
+- * touched. Boot with clk_ignore_unused: the display clocks and the PLLs behind
+- * them are enabled by the bootloader and nothing here owns them yet.
++ * The console starts on the framebuffer the stock bootloader set up
++ * (simple-framebuffer) and moves to sun4i-drm once that has probed. Boot with
++ * clk_ignore_unused: not every clock the bootloader enabled has an owner here.
+  */
+ 
+ /dts-v1/;
+@@ -80,6 +78,32 @@ watcher@7fffe000 {
+ 		};
+ 	};
+ 
++	/*
++	 * The panel's backlight: PWM channel 0 at 10 kHz and an enable line, as
++	 * the stock tree has them. The vendor driver's duty cycle is linear in the
++	 * brightness, and 50 is the level its bootloader starts at.
++	 */
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm 0 100000 0>;
++		brightness-levels = <0 255>;
++		num-interpolated-steps = <255>;
++		default-brightness-level = <50>;
++		enable-gpios = <&pio 1 8 GPIO_ACTIVE_HIGH>; /* PB8 */
++	};
++
++	panel {
++		compatible = "multilaser,fx070";
++		backlight = <&backlight>;
++		power-supply = <&reg_dc1sw>;
++
++		port {
++			panel_in: endpoint {
++				remote-endpoint = <&tcon_lcd0_out_panel>;
++			};
++		};
++	};
++
+ 	/*
+ 	 * Card power switch of the first MMC host: card-pwr-gpios of the stock device tree is PH11,
+ 	 * and the vendor driver drives it low to power the card (no ctl-spec-caps high-active flag).
+@@ -120,10 +144,37 @@ reg_ldo_io0: ldo_io0 {
+ 				regulator-max-microvolt = <3300000>;
+ 				regulator-enable-ramp-delay = <200000>;
+ 			};
++
++			/* vcc-lcd in the stock tree: the panel's supply */
++			reg_dc1sw: dc1sw {
++				regulator-name = "vcc-lcd";
++			};
+ 		};
+ 	};
+ };
+ 
++&de {
++	status = "okay";
++};
++
++&pwm {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pwm0_pin>;
++	status = "okay";
++};
++
++&tcon_lcd0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&lcd_rgb666_pins>;
++};
++
++&tcon_lcd0_out {
++	tcon_lcd0_out_panel: endpoint@0 {
++		reg = <0>;
++		remote-endpoint = <&panel_in>;
++	};
++};
++
+ /*
+  * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
+  * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware.

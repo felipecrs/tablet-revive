@@ -1,0 +1,27 @@
+From 6c5ab1195a9e3eeed806c15770fec8f745a3b9b7 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:38 -0300
+Subject: [PATCH 06/13] dt-bindings: display: panel-simple: add the Multilaser
+ M9S-Go panel
+
+The 7" 1024x600 parallel RGB panel of the tablet, "fx070" to its vendor
+driver. Its maker and part number are unknown.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../devicetree/bindings/display/panel/panel-simple.yaml         | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/display/panel/panel-simple.yaml b/Documentation/devicetree/bindings/display/panel/panel-simple.yaml
+index eb49832b2..82ce03c10 100644
+--- a/Documentation/devicetree/bindings/display/panel/panel-simple.yaml
++++ b/Documentation/devicetree/bindings/display/panel/panel-simple.yaml
+@@ -226,6 +226,8 @@ properties:
+       - mitsubishi,aa084xe01
+         # Multi-Inno Technology Co.,Ltd MI0700A2T-30 7" 800x480 TFT Resistive Touch Module
+       - multi-inno,mi0700a2t-30
++        # Multilaser M9S-Go tablet 7" WSVGA (1024x600) TFT LCD panel
++      - multilaser,fx070
+         # Multi-Inno Technology Co.,Ltd MI0700S4T-6 7" 800x480 TFT Resistive Touch Module
+       - multi-inno,mi0700s4t-6
+         # Multi-Inno Technology Co.,Ltd MI0800FT-9 8" 800x600 TFT Resistive Touch Module
