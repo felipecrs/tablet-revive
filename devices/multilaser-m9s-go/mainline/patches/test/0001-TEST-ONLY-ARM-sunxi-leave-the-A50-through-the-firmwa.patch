@@ -1,4 +1,4 @@
-From 6cbc9e29aa7711924b34a27805946232dc829ef1 Mon Sep 17 00:00:00 2001
+From d471ed5a2ada29b99383b4e06fcda8c6975f946b Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 12:22:31 -0300
 Subject: [PATCH] TEST ONLY: ARM: sunxi: leave the A50 through the firmware
@@ -72,7 +72,7 @@ index 000000000..88299d68b
 +	status = "disabled";
 +};
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index 9dafbb1fa..2cafc3caf 100755
+index 0e9234d00..77096b102 100755
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 @@ -30,7 +30,7 @@ chosen {

@@ -1,4 +1,4 @@
-From b399abf5a64de4061512e87f7071a89b0fa13179 Mon Sep 17 00:00:00 2001
+From 3c8a434158515d260a881476663e641d4a7b509a Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 16:12:36 -0300
 Subject: [PATCH 09/10] ARM: dts: sun8i-a50: add I2C0 and the M9S-Go
@@ -8,16 +8,16 @@ The stock tree's ctp node: a Silead GSL1680 at 0x40 on the first I2C bus, interr
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 41 +++++++++++++++++++
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 44 +++++++++++++++++++
  arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    |  8 ++++
  arch/arm/configs/a50.config                   |  4 ++
- 3 files changed, 53 insertions(+)
+ 3 files changed, 56 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index 8cbe90020..9dafbb1fa 100755
+index 8cbe90020..0e9234d00 100755
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-@@ -86,6 +86,47 @@ &r_rsb {
+@@ -86,6 +86,50 @@ &r_rsb {
  	axp223: pmic@3a3 {
  		compatible = "x-powers,axp223";
  		reg = <0x3a3>;
@@ -41,9 +41,13 @@ index 8cbe90020..9dafbb1fa 100755
 +
 +/*
 + * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
-+ * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware
-+ * (800 x 480, X and Y exchanged). The firmware file is the vendor's
-+ * GSL1680_7INCH_FW array, extracted from gslX680new.ko; it is not in this tree.
++ * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware.
++ * The chip's own space is 960 x 640: the vendor module's config array for this
++ * panel (gsl_config_data_id_1680_7inch) has drv_num 15 and sen_num 10, and its
++ * driver scales 15*64 x 10*64 to the stock tree's 800 x 480 (and then exchanges
++ * X and Y for Android). Read raw, X runs left to right and Y top to bottom
++ * (checked by tapping the corners). The firmware file is the vendor's
++ * GSL1680_7INCH_FW array from gslX680new.ko; it is not in this tree.
 + */
 +&i2c0 {
 +	clock-frequency = <400000>;
@@ -58,9 +62,8 @@ index 8cbe90020..9dafbb1fa 100755
 +		avdd-supply = <&reg_ldo_io0>;
 +		vddio-supply = <&reg_ldo_io0>;
 +		firmware-name = "gsl1680-multilaser-m9s-go.fw";
-+		touchscreen-size-x = <800>;
-+		touchscreen-size-y = <480>;
-+		touchscreen-swapped-x-y;
++		touchscreen-size-x = <960>;
++		touchscreen-size-y = <640>;
 +		silead,max-fingers = <5>;
  	};
  };

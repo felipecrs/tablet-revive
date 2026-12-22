@@ -1,4 +1,4 @@
-From 1114d1ab2ef1b77479b300190e5fa186b4fb3d03 Mon Sep 17 00:00:00 2001
+From b372704965ff66821017c2166634a7909bd0529e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 17:11:34 -0300
 Subject: [PATCH 10/10] i2c: mv64xxx: retry a transfer once after a bus error
