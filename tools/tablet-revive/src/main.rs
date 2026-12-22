@@ -8,6 +8,7 @@ mod bootpack;
 mod bootpatch;
 mod device;
 mod fully;
+mod kosym;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -75,6 +76,12 @@ enum Cmd {
         /// Kernel command line; the stock one is kept without this
         #[arg(long)]
         cmdline: Option<String>,
+    },
+    /// Save a data symbol (a firmware array such as GSL1680_7INCH_FW) from a 32-bit ELF file, e.g. a kernel module, as a file
+    ExtractSymbol {
+        elf: PathBuf,
+        symbol: String,
+        output: PathBuf,
     },
     /// Make Fully Kiosk load a page over adb, no password: a path like /settings (on the start URL's host), a full URL, or nothing for the start URL
     LoadUrl {
@@ -175,6 +182,18 @@ fn pack_boot(
     Ok(())
 }
 
+fn extract_symbol(elf: &std::path::Path, symbol: &str, output: &std::path::Path) -> Result<()> {
+    let data = std::fs::read(elf).with_context(|| format!("reading {}", elf.display()))?;
+    let bytes = kosym::symbol_bytes(&data, symbol)?;
+    std::fs::write(output, bytes).with_context(|| format!("writing {}", output.display()))?;
+    println!(
+        "{} bytes of {symbol} written: {}",
+        bytes.len(),
+        output.display()
+    );
+    Ok(())
+}
+
 /// Names of the known states currently on USB; "none" if no known tablet is attached.
 pub(crate) fn current_states() -> Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
@@ -205,6 +224,11 @@ fn main() -> Result<()> {
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
+        Cmd::ExtractSymbol {
+            elf,
+            symbol,
+            output,
+        } => extract_symbol(&elf, &symbol, &output),
         Cmd::PackBoot {
             stock,
             kernel,

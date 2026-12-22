@@ -7,6 +7,7 @@ cargo run --release -- states                      # USB ids it knows (Allwinner
 cargo run --release -- watch --until fastboot      # follow the tablet's USB state; warns on a boot loop
 cargo run --release -- boot-patch in.img out.img --kernel-base 0xc0008000 --patch 0xADDR:OLD:NEW
 cargo run --release -- pack-boot stock-boot.img zImage-dtb out.img --cmdline "console=tty0"   # new kernel, same ramdisk and addresses
+cargo run --release -- extract-symbol driver.ko FW_ARRAY out.fw   # a firmware array from a kernel module, as a file
 cargo run --release -- backup ./backup --wifi        # an app's data, apk and device-owner setup (holds logins)
 cargo run --release -- restore ./backup --wifi --dry-run   # add --yes to restore after a reflash
 cargo run --release -- load-url /settings    # Fully loads a page over adb, no password; no argument = its start URL
@@ -19,6 +20,8 @@ cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run  
 `boot-patch` writes a new boot image with instruction words replaced inside its kernel (header v0 with a raw kernel, as on Allwinner tablets) and the `id` hash rewritten. `OLD` and `NEW` are 8 hex digits (a 32-bit word as the disassembler prints it) or 4; `OLD` must match the image or nothing is written. The M9S-Go example is in [its README](../../devices/multilaser-m9s-go/README.md); the method that found the patch is in [Reading a vendor kernel](../../docs/reading-vendor-kernels.md).
 
 `pack-boot` builds a boot image from a stock one: the kernel is replaced (for a 32-bit ARM kernel, a `zImage` with its device tree appended), the command line optionally, and the ramdisk, load addresses, page size and OS version stay. The `id` hash is recomputed. It writes a new file and refuses a stock image that is not a plain v0 header. Unit-tested; its output for the M9S-Go test kernel was also checked with a separate parser (ramdisk and addresses equal to stock, hash right). Not flashed: see [mainline/](../../devices/multilaser-m9s-go/mainline/README.md).
+
+`extract-symbol` saves the bytes of one data symbol from a 32-bit little-endian ELF file (a stripped-of-nothing kernel module keeps its symbols). The M9S-Go use: the touchscreen firmware `GSL1680_7INCH_FW` in `gslX680new.ko` is the file mainline's `silead` driver loads. Unit-tested on a synthetic ELF; checked on the real module (38,544 bytes, 4,818 pairs, the first is the page select `0xf0`).
 
 `screen` needs adb. `flash-boot` needs adb and fastboot on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes `boot`, continues, and waits for Android on USB and `sys.boot_completed`. It prints the rollback command at every failure. It refuses to flash without `--yes`, which an agent passes only after the user said yes to that flash in chat. Tested on the M9S-Go on 2026-12-17: the dry run, the refusals and `screen`; the flash path itself ran by hand the same day and is not yet exercised through this command.
 
