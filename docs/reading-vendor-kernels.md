@@ -22,9 +22,19 @@ For when a device freezes or crashes inside its vendor's closed kernel or kernel
    ```
 
    On Windows use `analyzeHeadless.bat` through PowerShell's `Start-Process -ArgumentList`; a quoted command line through `cmd /c` failed.
-5. **A `.ko` needs linking first.** It is a relocatable object, which Ghidra and zword don't lay out. [ko_stubs.py](../tools/kernel-reading/ko_stubs.py) writes a one-instruction stub for every undefined symbol; link them with the module as an ARM ELF: `zig cc -target arm-linux-musleabihf -nostdlib -static -Wl,--image-base=0x10000,--no-gc-sections,-z,norelro,-e,0 mali.o stubs.o -o mali_linked.elf` (copy the `.ko` to `.o`; I used the `ziglang` Python package). Ghidra then applies the module's DWARF types and parameter names (importing the `.ko` object directly was not tried).
+5. **A `.ko` needs no linking.** Ghidra 12.2 imports the relocatable object directly and applies its DWARF types (checked 2026-12-22 on `gslX680new.ko`), and zword reads `.ko` files since 0.2.4. An earlier stub-linking workaround is gone.
 6. **Check the bytes before you trust the decompile.** Disassemble the function with capstone and read the instructions around the suspect line. The M9S-Go bug was a `ldr r3, [r5]; cmp r5, r3; bne` the decompiler showed as `if (param_2 == *param_2)`; the disassembly confirmed it and gave the exact words to patch.
 
-## zword
+## Never rely on one decompiler
 
-[zword](https://github.com/sai2fast/zword) 0.2.3 (Rust, no JVM, Apache-2.0) decompiled the linked module in 3 s, but on ARM32 only 217 of 1,043 functions came out complete (checked 2026-12-17, Windows x64 release, hash checked against its `SHA256SUMS`). Every partial function failed on the same two things: the APCS frame prologue `push {..., fp, ip, lr, pc}` and the return `ldm sp, {..., sp, pc}`, which its lifter reports as "stack register list is unsupported" and "control or predication effect is unsupported"; it also treats `__gnu_mcount_nc` as a normal call. Ghidra 12.2 decompiled the same functions cleanly. Check zword's changelog before choosing: those forms may be supported by now.
+`tablet-revive decompile <file> <function>` asks [zword](https://github.com/sai2fast/zword) first and runs Ghidra as well whenever zword's answer has gaps (`__opaque`, lost registers, ARM32 arguments without their types). Both run in Docker with no network and the input read-only; their images are pinned by the releases' checksums. Compare the two, and check the instructions when they disagree: each gets things wrong that the other does not.
+
+On the M9S-Go touch driver (2026-12-22, zword 0.2.4, Ghidra 12.2):
+
+| | zword | Ghidra |
+| --- | --- | --- |
+| `process_gslX680_data` | 0.4 s; the `__gnu_mcount_nc` hook handled right; 18 `__opaque` gaps, raw registers | 29 s; debug-info types (`gsl_ts *ts`); shows the hook as a call, so the first pointer is wrong |
+
+zword's gaps, reported upstream with a small reproducer: conditional compares and `ands` with a shifted register lose every later register ([sai2fast/zword#126](https://github.com/sai2fast/zword/issues/126)), and ARM32 output ignores DWARF parameter types ([sai2fast/zword#127](https://github.com/sai2fast/zword/issues/127)). Predicated loads and stores are [#107](https://github.com/sai2fast/zword/issues/107).
+
+TODO: drop the ARM32 types rule in `has_gaps` (`tools/tablet-revive/src/container.rs`) once zword#127 is fixed and the pinned release has it.
