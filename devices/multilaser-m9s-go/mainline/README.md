@@ -66,6 +66,10 @@ The loop it allows, all from the PC and all untested:
 4. `tablet-revive fel read` pulls the kernel's log buffer (its address comes from `System.map`; `CONFIG_LOG_BUF_SHIFT` sets the size) out of DRAM, if DRAM survives the reset. That is the main unknown.
 5. `tablet-revive fel reset` returns to Android.
 
+First contact, 2026-12-22: `adb reboot efex` does enter FEL (`1f3a:efe8`; the bootloader flag is already cleared, so the next reset boots normally). With WinUSB bound by Zadig, `tablet-revive fel version` answered `AWUSBFEX soc_id 0x1755 protocol 1 scratchpad 0x27e00`, and reads of SRAM, the boot ROM and registers worked. In this entry path the RAM is **not** initialised (the RAM PLL's enable bit, `0x03001010` bit 31, was clear).
+
+**Do not write the 39,712-byte `fes1` to `0x20000` over FEL.** Free SRAM there ends at the scratch address `0x27e00` (about 31 KB); the write overwrote the boot ROM's own working memory, the transfer was cancelled, and the boot ROM stopped answering until the tablet was power-cycled. `sunxi-fel` avoids this for other SoCs with "swap buffers" (it parks the overlapping part elsewhere and moves it in with a thunk right before the jump); the A50's layout is not known yet. Another way in: `boot0` has a "crash dump mode, jump to FEL" path that comes after it has initialised the RAM, and its decisions read magic words (`0x5aa55aa5`, `0x5aa55aa6`, `0x5aa55aa7`, `0x5aa5a55a`) from the RTC registers at `0x07000100` to `0x07000108`. Which value selects it is not worked out.
+
 Needs once: the Windows driver step in [manual-steps.md](manual-steps.md) row 9 (the admin prompt is the user's to accept). Open questions: whether `fes1` brings DRAM up and returns to FEL, whether DRAM keeps its contents across the watchdog reset, and the A50's boot-ROM scratch address (the version block reports it).
 
 ## Checked and not checked
