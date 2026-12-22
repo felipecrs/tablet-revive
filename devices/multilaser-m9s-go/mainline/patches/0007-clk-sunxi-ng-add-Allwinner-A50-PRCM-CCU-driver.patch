@@ -1,7 +1,7 @@
-From 2fcc76c1808781d47ef5f15ff42942626b0cde30 Mon Sep 17 00:00:00 2001
+From 8a79807da61ffa033e249a5164c457e2b5be5e0f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 15:47:59 -0300
-Subject: [PATCH 7/8] clk: sunxi-ng: add Allwinner A50 PRCM CCU driver
+Subject: [PATCH 07/10] clk: sunxi-ng: add Allwinner A50 PRCM CCU driver
 
 The R_PRCM clock unit at 0x07010000: CPUS, R_AHB, R_APB1 and R_APB2, and the bus gates and resets of the R-domain peripherals the vendor 4.9 tree lists (timer, watchdog, PWM, UART, two I2C, RSB, RTC). The offsets are the A100 R-CCU ones, so the file follows ccu-sun50i-a100-r.c, without the A100 PPU and IR gates the vendor A50 tree does not have, and with the RSB gate and reset at 0x1bc. Read back from the running tablet: the RSB gate and reset are already released there (0x1bc reads 0x00010001).
 

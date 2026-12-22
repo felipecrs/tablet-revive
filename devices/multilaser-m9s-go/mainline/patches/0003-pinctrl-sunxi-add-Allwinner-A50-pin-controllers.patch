@@ -1,7 +1,7 @@
-From 1fb6cbb567ace285d6d94b806831e76f9edae6e6 Mon Sep 17 00:00:00 2001
+From ae05d2c0b78bcc758f3eb28374a77bc350f1c48e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
-Subject: [PATCH 3/8] pinctrl: sunxi: add Allwinner A50 pin controllers
+Subject: [PATCH 03/10] pinctrl: sunxi: add Allwinner A50 pin controllers
 
 The pin tables are converted from the vendor 4.9 kernel (pinctrl-sun8iw15p1 and its R-bank file), with mainline function names (mmcN, i2cN). The register layout is the classic sunxi one (0x24 byte banks, interrupt registers at 0x200). Compile-tested only.
 
@@ -10,8 +10,8 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  drivers/pinctrl/sunxi/Kconfig               |  10 +
  drivers/pinctrl/sunxi/Makefile              |   2 +
  drivers/pinctrl/sunxi/pinctrl-sun8i-a50-r.c | 125 ++++
- drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c   | 623 ++++++++++++++++++++
- 4 files changed, 760 insertions(+)
+ drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c   | 630 ++++++++++++++++++++
+ 4 files changed, 767 insertions(+)
  create mode 100644 drivers/pinctrl/sunxi/pinctrl-sun8i-a50-r.c
  create mode 100644 drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c
 
@@ -182,10 +182,10 @@ index 000000000..6aeec6a0a
 +builtin_platform_driver(a50_r_pinctrl_driver);
 diff --git a/drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c b/drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c
 new file mode 100644
-index 000000000..1e22de559
+index 000000000..a565386f6
 --- /dev/null
 +++ b/drivers/pinctrl/sunxi/pinctrl-sun8i-a50.c
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,630 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Allwinner A50 (sun8iw15p1) SoC pinctrl driver.
@@ -784,10 +784,17 @@ index 000000000..1e22de559
 +		  SUNXI_FUNCTION_IRQ_BANK(0x6, 3, 12)),
 +};
 +
++/*
++ * The interrupt banks sit at 0x200 + port * 0x20 (PB = 1, PF = 5, PG = 6,
++ * PH = 7), the same as the vendor driver's irq_bank_base, not 0..3.
++ */
++static const unsigned int a50_irq_bank_map[] = { 1, 5, 6, 7 };
++
 +static const struct sunxi_pinctrl_desc a50_pinctrl_data = {
 +	.pins = a50_pins,
 +	.npins = ARRAY_SIZE(a50_pins),
 +	.irq_banks = 4,
++	.irq_bank_map = a50_irq_bank_map,
 +};
 +
 +static int a50_pinctrl_probe(struct platform_device *pdev)

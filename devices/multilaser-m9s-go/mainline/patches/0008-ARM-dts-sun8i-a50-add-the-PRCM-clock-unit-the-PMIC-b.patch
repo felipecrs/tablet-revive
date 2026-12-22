@@ -1,7 +1,7 @@
-From d4313e9c351f393b64570554553aaa717befe7fa Mon Sep 17 00:00:00 2001
+From 842664ff57486a899893a4fca9e6bde609be948b Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 15:48:21 -0300
-Subject: [PATCH 8/8] ARM: dts: sun8i-a50: add the PRCM clock unit, the PMIC
+Subject: [PATCH 08/10] ARM: dts: sun8i-a50: add the PRCM clock unit, the PMIC
  bus and the AXP223
 
 The R-domain clock unit (r_ccu) now feeds the R pin controller its APB clock, which was a stand-in oscillator before. The R_RSB controller at 0x07083000 is the A23 one: the arisc firmware drives the same registers (control at 0x00, clock at 0x04, status at 0x0c, command at 0x2c, addresses at 0x10 and 0x30), and reading the AXP223 from the mainline kernel shell through them returns the chip ID and status registers.

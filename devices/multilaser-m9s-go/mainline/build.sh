@@ -52,6 +52,17 @@ dir /sbin 0755 0 0
 file /bin/busybox $out/busybox-armhf 0755 0 0
 file /init $out/initramfs/init 0755 0 0
 EOF
+# The touchscreen firmware is the vendor's data and stays out of this repository: it comes from the
+# private backup (see README) and goes into the image only, never into git.
+fw=${TOUCH_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/mainline-test/firmware/gsl1680-multilaser-m9s-go.fw}
+if [ -f "$fw" ]; then
+	cat >>"$out/initramfs/list" <<EOF
+dir /lib 0755 0 0
+dir /lib/firmware 0755 0 0
+dir /lib/firmware/silead 0755 0 0
+file /lib/firmware/silead/gsl1680-multilaser-m9s-go.fw $fw 0644 0 0
+EOF
+fi
 
 cd "$linux"
 make -s sunxi_defconfig

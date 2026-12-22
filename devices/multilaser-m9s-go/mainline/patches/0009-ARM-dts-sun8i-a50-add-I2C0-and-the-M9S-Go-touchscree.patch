@@ -1,0 +1,108 @@
+From b399abf5a64de4061512e87f7071a89b0fa13179 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 16:12:36 -0300
+Subject: [PATCH 09/10] ARM: dts: sun8i-a50: add I2C0 and the M9S-Go
+ touchscreen
+
+The stock tree's ctp node: a Silead GSL1680 at 0x40 on the first I2C bus, interrupt on PH8, shutdown on PH9, supplied by the AXP223's ldo_io0 (vcc-ctp) at 3.3 V, with the 7-inch firmware (800 x 480, X and Y exchanged). The firmware blob is the vendor driver's array and is not part of this patch.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 41 +++++++++++++++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    |  8 ++++
+ arch/arm/configs/a50.config                   |  4 ++
+ 3 files changed, 53 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 8cbe90020..9dafbb1fa 100755
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -86,6 +86,47 @@ &r_rsb {
+ 	axp223: pmic@3a3 {
+ 		compatible = "x-powers,axp223";
+ 		reg = <0x3a3>;
++
++		regulators {
++			/*
++			 * vcc-ctp in the stock tree: the touchscreen's supply, 3.3 V. The
++			 * chip is not ready 90 ms after the rail comes up (the first
++			 * I2C read failed with a bus error); the delay is a round value
++			 * above that, not a measured one.
++			 */
++			reg_ldo_io0: ldo_io0 {
++				regulator-name = "vcc-ctp";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-enable-ramp-delay = <200000>;
++			};
++		};
++	};
++};
++
++/*
++ * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
++ * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware
++ * (800 x 480, X and Y exchanged). The firmware file is the vendor's
++ * GSL1680_7INCH_FW array, extracted from gslX680new.ko; it is not in this tree.
++ */
++&i2c0 {
++	clock-frequency = <400000>;
++	status = "okay";
++
++	touchscreen@40 {
++		compatible = "silead,gsl1680";
++		reg = <0x40>;
++		interrupt-parent = <&pio>;
++		interrupts = <7 8 IRQ_TYPE_EDGE_FALLING>; /* PH8 */
++		power-gpios = <&pio 7 9 GPIO_ACTIVE_HIGH>; /* PH9 */
++		avdd-supply = <&reg_ldo_io0>;
++		vddio-supply = <&reg_ldo_io0>;
++		firmware-name = "gsl1680-multilaser-m9s-go.fw";
++		touchscreen-size-x = <800>;
++		touchscreen-size-y = <480>;
++		touchscreen-swapped-x-y;
++		silead,max-fingers = <5>;
+ 	};
+ };
+ 
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 20652cc47..21864e59a 100755
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -229,6 +229,12 @@ mmc1_pins: mmc1-pins {
+ 				bias-pull-up;
+ 			};
+ 
++			i2c0_pins: i2c0-pins {
++				pins = "PH0", "PH1";
++				function = "i2c0";
++				bias-pull-up;
++			};
++
+ 			uart0_pb_pins: uart0-pb-pins {
+ 				pins = "PB9", "PB10";
+ 				function = "uart0";
+@@ -348,6 +354,8 @@ i2c0: i2c@5002000 {
+ 			interrupts = <GIC_SPI 34 IRQ_TYPE_LEVEL_HIGH>;
+ 			clocks = <&ccu CLK_BUS_I2C0>;
+ 			resets = <&ccu RST_BUS_I2C0>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&i2c0_pins>;
+ 			status = "disabled";
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index d4b599626..c2002776c 100755
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -25,6 +25,10 @@ CONFIG_PSTORE_CONSOLE=y
+ CONFIG_PSTORE_PMSG=y
+ CONFIG_PSTORE_RAM=y
+ 
++# Touchscreen (Silead GSL1680 on I2C0).
++CONFIG_TOUCHSCREEN_SILEAD=y
++CONFIG_I2C_MV64XXX=y
++
+ CONFIG_SERIAL_8250=y
+ CONFIG_SERIAL_8250_CONSOLE=y
+ CONFIG_SERIAL_8250_DW=y
