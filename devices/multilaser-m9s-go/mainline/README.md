@@ -2,7 +2,7 @@
 
 Goal: run [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (postmarketOS with a Rust shell) on this tablet. Cheip's [porting guide](https://github.com/cheipstudio-cmyk/cheip-os/blob/main/docs/PORTING.md) needs a mainline kernel with DRM/KMS; the stock 4.9.56 kernel has `# CONFIG_DRM is not set`. Mainline has no A50, so this folder adds it.
 
-Status on 2026-12-22: a first-boot kit, built and checked on the PC only. **Nothing has run on the tablet.** The battery was at 0 % while this was written, and every flash needs a yes.
+Status on 2026-12-22: the first test kernel was flashed and did not show anything (see [First results](#first-results-2026-12-22)). A bare-metal probe in the `recovery` partition does run and report. The next step is a way to see what the kernel does without a person watching the screen.
 
 ## What is here
 
@@ -24,7 +24,7 @@ The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-1
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
-- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The log of a crashed or finished test should be readable from Android afterwards: `su 0 cat /sys/fs/pstore/console-ramoops-0` (the stock kernel has `PSTORE_RAM` and `PSTORE_CONSOLE`). That only works if the bootloader leaves DRAM alone on reset; not checked.
+- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). Reading the log from Android afterwards through `/sys/fs/pstore` was the plan; it does not work on this tablet (see First results).
 - `init` mounts proc, sys, devtmpfs, debugfs and pstore, then loops over four pages, seven seconds each: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. Everything it prints is also written to `/dev/kmsg`. After 600 s it reboots, so a test image can't leave the tablet stuck.
 - The page with the clocks is the most useful check of the new clock driver: the bootloader's register values go through it, and the rates can be compared with `devices/.../hardware-dump` `clk-summary.txt` from the running stock kernel.
 
@@ -34,12 +34,25 @@ Needs the battery at 50 % or more and your yes for the flash. The tablet has to 
 
 1. Image: `a50-test-boot.img` is already built (the scratchpad and `D:\Backups\multilaser-m9s-go\mainline-test\`). To rebuild: `bash build.sh`, then `tablet-revive pack-boot D:\Backups\multilaser-m9s-go\boot-images\boot.img zImage-dtb a50-test-boot.img --cmdline "console=tty0 loglevel=7 clk_ignore_unused pd_ignore_unused"`.
 2. Plan only: `tablet-revive flash-boot a50-test-boot.img --rollback D:\Backups\multilaser-m9s-go\boot-images\boot_fencefix.img --dry-run`. It checks the battery and both images and prints what it will do.
-3. Flash with `--yes` instead of `--dry-run`. It flashes, waits on the USB id and returns to Android if the test image never shows up.
+3. Flash with `--yes` instead of `--dry-run`. It flashes and then waits 150 s for Android. A test kernel never brings Android back, so the command ends with "Android did not appear" and exit 1 even when the flash worked; it does not roll back by itself. The tablet then leaves USB until it reboots.
 4. Look at the screen. Good: kernel text within a few seconds, then the four pages. Black screen or the stock boot logo: see below.
 5. After ten minutes the tablet reboots by itself. If it boots into the test kernel again, flash the stock image back: `tablet-revive flash-boot boot_fencefix.img --rollback boot.img --yes` (the roles swap), or the manual rows 3 to 6 in [manual-steps.md](../manual-steps.md).
-6. In Android, read the pstore log and save it next to the photo of the screen.
+6. (pstore stays empty on this tablet; see First results.)
 
 If the screen stays black the likeliest causes, in this order: the bootloader doesn't accept a `zImage` where the stock image has a raw kernel; the kernel dies before the framebuffer comes up (no serial to tell); the framebuffer address or format is off (wrong colours, not black). The pstore log shows what ran.
+
+## First results (2026-12-22)
+
+On the tablet, with the battery above 90 %:
+
+- **Test kernel in `boot` (zImage + device tree):** the tablet stays on the Multilaser logo and never appears on USB, not even after a power cycle. Nothing from the kernel reached the screen. Getting back needed the fastboot key combination and `fastboot flash boot`. The bootloader did get past its own fastboot and started something; whether the kernel ran at all is unknown.
+- **Probe in `recovery` (`probe/`):** `adb reboot recovery` makes the bootloader run it. The bootloader jumps to `0x40008000` in SVC mode with the MMU and caches off, `r0 = 0`, `r1 = 0xffffffff` and `r2` pointing at a valid device tree (first word reads `0xedfe0dd0` little-endian, the `d00dfeed` magic). Read from a photo of the screen, so the digits are best readings: MIDR `410FC075` (Cortex-A7 r0p5), SCTLR `00C5087A`, CNTFRQ `016E3600` (24 MHz, set by the bootloader), ID_PFR1 `00011011`, ID_MMFR0 `10101105`, stack `40FFFF48`.
+- **The framebuffer is not plain ARGB.** The probe painted red, green and blue bands and black digits; the screen showed cyan, lime green and yellow bands, with the digits in green. The pixel words behave as if the layer is not `a8r8g8b8` as the device tree says (a byte-pattern chart and a read of the display engine's layer registers are what settles it; see the next point). The first kernel's `simple-framebuffer` node needs the right format and may also be writing to the page that is not scanned out (the buffer is two screens tall).
+- **Reading the display engine's registers from the probe hangs the bus:** two versions that did it were reset by the watchdog after 16 s. The base used was `0x01100000` (mixer 0, as on the A64).
+- **A watchdog-armed probe brings Android back by itself.** Armed at entry (16 s) and held for 45 s: Android was back 99 s after `adb reboot recovery`, with nobody touching the tablet. The probe must arm the watchdog first; a kernel image needs the same stub.
+- **pstore is no way to read results.** It was empty after the probe's watchdog reset and after a plain `adb reboot`, even with marker lines written to `/dev/kmsg` first; `ro.recovery_id` did change when `recovery` was reflashed, so the flash itself works. `/dev/mem` does not exist in the stock kernel (`# CONFIG_DEVMEM is not set`). The earlier plan to read the boot log back from `/sys/fs/pstore` does not work here.
+- **The bootloader's choices come from an RTC register.** The vendor kernel's reboot hook (`rtc-sunxi.c`) writes one byte there before resetting: `0x5C` boots `recovery`, `0x5F` fastboot, `0x5A` `efex` (the boot ROM's USB mode, `1f3a:efe8`), `0x59` debug. The bootloader's saved environment boots `boot` normally and `recovery` for `0x5C`; the key range for fastboot is 2 to 8 and for recovery 16 to 19 on its ADC input (Volume − is fastboot; the recovery key was not tried).
+- **Safe experiment loop:** put the image in `recovery`, keep `boot` stock, start it with `adb reboot recovery`. If it hangs, the watchdog (armed by the image) resets into Android.
 
 ## Checked and not checked
 

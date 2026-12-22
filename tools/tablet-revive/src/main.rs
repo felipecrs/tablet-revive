@@ -129,6 +129,9 @@ enum Cmd {
         /// The stock image to go back to; must differ from `image`
         #[arg(long)]
         rollback: PathBuf,
+        /// Partition to flash: `boot`, or `recovery` to leave the boot image alone
+        #[arg(long, default_value = "boot")]
+        partition: String,
         #[arg(long)]
         serial: Option<String>,
         /// Refuse to flash below this battery percentage
@@ -272,6 +275,7 @@ fn main() -> Result<()> {
         Cmd::FlashBoot {
             image,
             rollback,
+            partition,
             serial,
             min_battery,
             dry_run,
@@ -280,6 +284,7 @@ fn main() -> Result<()> {
             serial: serial.as_deref(),
             image: &image,
             rollback: &rollback,
+            partition: &partition,
             min_battery,
             dry_run,
             yes,

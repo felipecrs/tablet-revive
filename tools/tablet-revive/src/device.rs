@@ -86,6 +86,8 @@ pub struct FlashBoot<'a> {
     pub serial: Option<&'a str>,
     pub image: &'a Path,
     pub rollback: &'a Path,
+    /// `boot` normally; `recovery` keeps Android's own boot image untouched
+    pub partition: &'a str,
     pub min_battery: u8,
     pub dry_run: bool,
     pub yes: bool,
@@ -138,8 +140,9 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         o.min_battery
     );
     println!(
-        "ready: flash {} ({new_id}) to boot, rollback {} ({old_id}), battery {level}%",
+        "ready: flash {} ({new_id}) to {}, rollback {} ({old_id}), battery {level}%",
         o.image.display(),
+        o.partition,
         o.rollback.display()
     );
     if o.dry_run {
@@ -175,13 +178,18 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
 
     run(
         "fastboot",
-        &["flash".into(), "boot".into(), o.image.display().to_string()],
+        &[
+            "flash".into(),
+            o.partition.into(),
+            o.image.display().to_string(),
+        ],
     )?;
     println!("flash reported OKAY");
     run("fastboot", &["continue".into()])?;
     if !wait_state("android", Duration::from_secs(150))? {
         bail!(
-            "Android did not appear on USB within 150 s: suspect a boot loop (manual-steps.md #5). Roll back: fastboot flash boot {}",
+            "Android did not appear on USB within 150 s: suspect a boot loop (manual-steps.md #5). Roll back: fastboot flash {} {}",
+            o.partition,
             o.rollback.display()
         );
     }
@@ -197,12 +205,14 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     });
     ensure!(
         booted,
-        "adb is up but sys.boot_completed never became 1; roll back: fastboot flash boot {}",
+        "adb is up but sys.boot_completed never became 1; roll back: fastboot flash {} {}",
+        o.partition,
         o.rollback.display()
     );
     println!(
-        "booted at +{:.0}s. Rollback if needed: fastboot flash boot {}",
+        "booted at +{:.0}s. Rollback if needed: fastboot flash {} {}",
         start.elapsed().as_secs_f32(),
+        o.partition,
         o.rollback.display()
     );
     Ok(())
