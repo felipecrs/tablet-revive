@@ -7,6 +7,7 @@ mod backup;
 mod bootpack;
 mod bootpatch;
 mod device;
+mod fel;
 mod fully;
 mod kosym;
 
@@ -76,6 +77,11 @@ enum Cmd {
         /// Kernel command line; the stock one is kept without this
         #[arg(long)]
         cmdline: Option<String>,
+    },
+    /// Talk to the boot ROM over USB (FEL mode): read and write memory, run code
+    Fel {
+        #[command(subcommand)]
+        cmd: fel::FelCmd,
     },
     /// Save a data symbol (a firmware array such as GSL1680_7INCH_FW) from a 32-bit ELF file, e.g. a kernel module, as a file
     ExtractSymbol {
@@ -227,6 +233,7 @@ fn main() -> Result<()> {
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
+        Cmd::Fel { cmd } => fel::run(cmd),
         Cmd::ExtractSymbol {
             elf,
             symbol,

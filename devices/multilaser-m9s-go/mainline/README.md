@@ -54,6 +54,20 @@ On the tablet, with the battery above 90 %:
 - **The bootloader's choices come from an RTC register.** The vendor kernel's reboot hook (`rtc-sunxi.c`) writes one byte there before resetting: `0x5C` boots `recovery`, `0x5F` fastboot, `0x5A` `efex` (the boot ROM's USB mode, `1f3a:efe8`), `0x59` debug. The bootloader's saved environment boots `boot` normally and `recovery` for `0x5C`; the key range for fastboot is 2 to 8 and for recovery 16 to 19 on its ADC input (Volume − is fastboot; the recovery key was not tried).
 - **Safe experiment loop:** put the image in `recovery`, keep `boot` stock, start it with `adb reboot recovery`. If it hangs, the watchdog (armed by the image) resets into Android.
 
+## Debug channel: FEL (decided 2026-12-22)
+
+Photos of the screen and the watchdog's return time are too slow and need a person. The chosen replacement is FEL, the boot ROM's USB mode, which the vendor kernel's reboot hook can request in software (`adb reboot efex` writes `0x5A` to the RTC register at `0x07000118`; the boot0 image has the strings "jump fel" and prints the RTC value it reads).
+
+The loop it allows, all from the PC and all untested:
+
+1. `adb reboot efex`; the tablet shows `1f3a:efe8`.
+2. Run the stock `fes1` (the `eGON.BT0` image in the firmware pack, `10_FES_1-...fes1.fex`) from SRAM to bring up DRAM, then `tablet-revive fel write` the kernel, device tree and a small start stub into it and `exec`.
+3. The start stub arms the watchdog (16 s) and sets the `efex` flag first, so a hung kernel resets straight back into FEL.
+4. `tablet-revive fel read` pulls the kernel's log buffer (its address comes from `System.map`; `CONFIG_LOG_BUF_SHIFT` sets the size) out of DRAM, if DRAM survives the reset. That is the main unknown.
+5. `tablet-revive fel reset` returns to Android.
+
+Needs once: the Windows driver step in [manual-steps.md](manual-steps.md) row 9 (the admin prompt is the user's to accept). Open questions: whether `fes1` brings DRAM up and returns to FEL, whether DRAM keeps its contents across the watchdog reset, and the A50's boot-ROM scratch address (the version block reports it).
+
 ## Checked and not checked
 
 Checked on the PC:
