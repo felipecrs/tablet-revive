@@ -3,9 +3,7 @@
 #
 #   build.sh [linux-dir]       default $HOME/a50/linux
 #
-# Needs: git, make, gcc, bc, flex, bison, libssl-dev, libelf-dev, device-tree-compiler, cpio and
-# the 32-bit ARM cross compiler with its C library
-#   sudo apt install gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+# Run it in the build container, which has the compilers: docker.sh bash build.sh
 #
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
 # appended and a test init as built-in initramfs. Pack it into a boot image with
@@ -39,10 +37,15 @@ fi
 
 mkdir -p "$out/initramfs"
 [ -f "$out/busybox-armhf" ] || bash "$here/initramfs/busybox.sh" "$out/busybox-armhf"
+[ -f "$out/kexec-armhf" ] || bash "$here/initramfs/kexec.sh" "$out/kexec-armhf"
 # BOOT_SECONDS: how long the test init runs before it reboots the tablet (default 40); the stub's
 # WATCH_SECONDS must be longer. A large value leaves the kernel up for a session on the USB serial port.
-"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -o "$out/initramfs/init" "$here/initramfs/init.c"
-cat >"$out/initramfs/list" <<EOF
+# Files the kernel build reads are replaced only when their content changes: a new timestamp alone
+# makes it pack the initramfs and link the kernel again.
+keep() { cmp -s "$1" "$2" 2>/dev/null && rm "$1" || mv "$1" "$2"; }
+"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
+keep "$out/initramfs/init.new" "$out/initramfs/init"
+cat >"$out/initramfs/list.new" <<EOF
 dir /dev 0755 0 0
 nod /dev/console 0600 0 0 c 5 1
 dir /proc 0755 0 0
@@ -50,13 +53,16 @@ dir /sys 0755 0 0
 dir /bin 0755 0 0
 dir /sbin 0755 0 0
 file /bin/busybox $out/busybox-armhf 0755 0 0
+file /sbin/kexec $out/kexec-armhf 0755 0 0
+dir /etc 0755 0 0
+file /etc/udhcpd.conf $here/initramfs/udhcpd.conf 0644 0 0
 file /init $out/initramfs/init 0755 0 0
 EOF
 # The touchscreen firmware is the vendor's data and stays out of this repository: it comes from the
 # private backup (see README) and goes into the image only, never into git.
 fw=${TOUCH_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/mainline-test/firmware/gsl1680-multilaser-m9s-go.fw}
 if [ -f "$fw" ]; then
-	cat >>"$out/initramfs/list" <<EOF
+	cat >>"$out/initramfs/list.new" <<EOF
 dir /lib 0755 0 0
 dir /lib/firmware 0755 0 0
 dir /lib/firmware/silead 0755 0 0
@@ -64,11 +70,27 @@ file /lib/firmware/silead/gsl1680-multilaser-m9s-go.fw $fw 0644 0 0
 EOF
 fi
 
+keep "$out/initramfs/list.new" "$out/initramfs/list"
+
 cd "$linux"
-make -s sunxi_defconfig
-scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config >/dev/null
-scripts/config --set-str INITRAMFS_SOURCE "$out/initramfs/list"
-make -s olddefconfig
-make -j"$(nproc)" zImage allwinner/sun8i-a50-multilaser-m9s-go.dtb
+# ccache, when present (the build container has it), so a full rebuild reuses earlier objects.
+# mr-boxington cannot: it skips every compile with the -Wp, flag that the kernel passes.
+cc=${CROSS_COMPILE}gcc
+command -v ccache >/dev/null && cc="ccache $cc"
+kmake() { make CC="$cc" "$@"; }
+# Configure only when an input changed: it costs more than a small incremental build.
+stamp=$out/config.stamp
+if [ ! -f .config ] || [ ! -f "$stamp" ] || [ arch/arm/configs/a50.config -nt "$stamp" ] ||
+	[ arch/arm/configs/sunxi_defconfig -nt "$stamp" ] || [ "$here/build.sh" -nt "$stamp" ]; then
+	kmake -s sunxi_defconfig
+	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config >/dev/null
+	scripts/config --set-str INITRAMFS_SOURCE "$out/initramfs/list"
+	kmake -s olddefconfig
+	touch "$stamp"
+fi
+# modules: so a driver being worked on can be built with =m or out of tree, pushed and insmod-ed
+kmake -j"$(nproc)" zImage modules allwinner/sun8i-a50-multilaser-m9s-go.dtb
+# separately as well, for `tablet-revive kexec`
+cp arch/arm/boot/zImage arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dtb "$out/"
 cat arch/arm/boot/zImage arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dtb >"$out/zImage-dtb"
 ls -l "$out/zImage-dtb"

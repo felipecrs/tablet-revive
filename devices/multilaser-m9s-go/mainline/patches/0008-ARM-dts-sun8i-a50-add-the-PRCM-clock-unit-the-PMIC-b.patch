@@ -1,4 +1,4 @@
-From 842664ff57486a899893a4fca9e6bde609be948b Mon Sep 17 00:00:00 2001
+From 666e2a37e38191fac1eedaca4577f3dcd2dc1c67 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 15:48:21 -0300
 Subject: [PATCH 08/10] ARM: dts: sun8i-a50: add the PRCM clock unit, the PMIC
@@ -15,7 +15,7 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  2 files changed, 58 insertions(+), 3 deletions(-)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index 7688ac172..8cbe90020 100755
+index 7688ac172..8cbe90020 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 @@ -74,6 +74,21 @@ reg_sd_vcc: regulator-sd-vcc {
@@ -41,7 +41,7 @@ index 7688ac172..8cbe90020 100755
  	vmmc-supply = <&reg_sd_vcc>;
  	bus-width = <4>;
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index d1c8a55e6..20652cc47 100755
+index d1c8a55e6..20652cc47 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 @@ -6,13 +6,15 @@

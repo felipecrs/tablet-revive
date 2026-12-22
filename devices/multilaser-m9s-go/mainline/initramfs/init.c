@@ -208,8 +208,16 @@ static int put(const char *path, const char *value)
 	return n < 0 ? -1 : 0;
 }
 
-// A USB serial gadget (CDC ACM) on the first device controller: the PC sees a COM port (Windows
-// binds its inbox usbser driver to device class 2) and /dev/ttyGS0 is the tablet's end of it.
+// Symlink one configfs directory into another (how a function joins a configuration).
+static void link_into(const char *from, const char *to)
+{
+	if (symlink(from, to) && errno != EEXIST)
+		say("gadget: link %s: %s", to, strerror(errno));
+}
+
+// A USB gadget on the first device controller with two functions. CDC ACM: the PC sees a COM port
+// (inbox usbser on Windows) and /dev/ttyGS0 is the tablet's end. CDC NCM: a USB network adapter
+// (inbox UsbNcm on Windows 11; the WINNCM compatible id also covers Windows 10), usb0 here.
 static void gadget_up(void)
 {
 	static const char g[] = "/sys/kernel/config/usb_gadget/g1";
@@ -226,7 +234,10 @@ static void gadget_up(void)
 	{
 		static const struct { const char *name, *value; } attrs[] = {
 			{ "idVendor", "0x1d6b" }, { "idProduct", "0x0104" },
-			{ "bDeviceClass", "0x02" },
+			// a composite device with interface associations; bcdDevice tells Windows
+			// this is not the serial-only gadget it has cached under the same ids
+			{ "bDeviceClass", "0xef" }, { "bDeviceSubClass", "0x02" },
+			{ "bDeviceProtocol", "0x01" }, { "bcdDevice", "0x0200" },
 			{ "strings/0x409/manufacturer", "A50 mainline" },
 			{ "strings/0x409/product", "M9S-Go test kernel" },
 			{ "strings/0x409/serialnumber", "a50-1" },
@@ -240,6 +251,24 @@ static void gadget_up(void)
 	snprintf(path, sizeof(path), "%s/functions/acm.usb0", g);
 	if (mkdir(path, 0755) && errno != EEXIST)
 		say("gadget: acm function: %s", strerror(errno));
+	snprintf(path, sizeof(path), "%s/functions/ncm.usb0", g);
+	if (mkdir(path, 0755) && errno != EEXIST)
+		say("gadget: ncm function: %s", strerror(errno));
+	{
+		// made-up, locally administered addresses: fixed, so the PC keeps one adapter
+		static const struct { const char *name, *value; } attrs[] = {
+			{ "functions/ncm.usb0/dev_addr", "02:a5:00:00:00:01" },
+			{ "functions/ncm.usb0/host_addr", "02:a5:00:00:00:02" },
+			{ "functions/ncm.usb0/os_desc/interface.ncm/compatible_id", "WINNCM" },
+			{ "os_desc/use", "1" }, { "os_desc/b_vendor_code", "0xcd" },
+			{ "os_desc/qw_sign", "MSFT100" },
+		};
+		for (size_t i = 0; i < sizeof(attrs) / sizeof(*attrs); i++) {
+			snprintf(path, sizeof(path), "%s/%s", g, attrs[i].name);
+			if (put(path, attrs[i].value))
+				say("gadget: %s: %s", path, strerror(errno));
+		}
+	}
 	snprintf(path, sizeof(path), "%s/configs/c.1", g);
 	mkdir(path, 0755);
 	snprintf(path, sizeof(path), "%s/configs/c.1/strings/0x409", g);
@@ -251,8 +280,13 @@ static void gadget_up(void)
 
 		snprintf(path, sizeof(path), "%s/functions/acm.usb0", g);
 		snprintf(to, sizeof(to), "%s/configs/c.1/acm.usb0", g);
-		if (symlink(path, to) && errno != EEXIST)
-			say("gadget: link: %s", strerror(errno));
+		link_into(path, to);
+		snprintf(path, sizeof(path), "%s/functions/ncm.usb0", g);
+		snprintf(to, sizeof(to), "%s/configs/c.1/ncm.usb0", g);
+		link_into(path, to);
+		snprintf(path, sizeof(path), "%s/configs/c.1", g);
+		snprintf(to, sizeof(to), "%s/os_desc/c.1", g);
+		link_into(path, to);
 	}
 	d = opendir("/sys/class/udc");
 	while (d) {
@@ -272,6 +306,45 @@ static void gadget_up(void)
 		say("gadget: no UDC bound (%s)", udc[0] ? strerror(errno) : "none found");
 	else
 		say("gadget: bound to %s, serial port is /dev/ttyGS0", udc);
+}
+
+// Run a command again whenever it ends.
+static void supervise(char *const argv[])
+{
+	if (fork())
+		return;
+	for (;;) {
+		pid_t pid = fork();
+
+		if (pid == 0) {
+			execv("/bin/busybox", argv);
+			_exit(1);
+		}
+		if (pid > 0)
+			waitpid(pid, NULL, 0);
+		sleep(1);
+	}
+}
+
+// The network side: 172.16.42.1 (the postmarketOS convention), a DHCP server that hands the PC
+// 172.16.42.2 with no router or DNS, and a root shell per TCP connection on port 2323. Only the
+// cable reaches it; the serial port is an equally open root shell.
+static void network_up(void)
+{
+	static char *const ifup[] = { "ifconfig", "usb0", "172.16.42.1", "netmask",
+		"255.255.255.0", "up", NULL };
+	static char *const dhcp[] = { "udhcpd", "-f", "/etc/udhcpd.conf", NULL };
+	static char *const shell[] = { "tcpsvd", "-E", "172.16.42.1", "2323", "/bin/sh", "-c",
+		"exec /bin/sh 2>&1", NULL };
+	pid_t pid = fork();
+
+	if (pid == 0) {
+		execv("/bin/busybox", ifup);
+		_exit(1);
+	}
+	waitpid(pid, NULL, 0);
+	supervise(dhcp);
+	supervise(shell);
 }
 
 // Keep a shell on the gadget's serial port: the tty hangs up when the PC closes the port, so
@@ -323,6 +396,7 @@ int main(void)
 	wait(NULL);
 	gadget_up();
 	shell_on_gadget();
+	network_up();
 
 	for (;;) {
 		for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {

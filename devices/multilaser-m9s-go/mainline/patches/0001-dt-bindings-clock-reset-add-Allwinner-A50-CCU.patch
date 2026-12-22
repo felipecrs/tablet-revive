@@ -1,4 +1,4 @@
-From a45c8825f6d35dd23cb91fe8e00cb9c03fcf01f5 Mon Sep 17 00:00:00 2001
+From 006a0eb4f2a5fc2dc4807ea8883bf37c055b2887 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
 Subject: [PATCH 01/10] dt-bindings: clock, reset: add Allwinner A50 CCU
@@ -10,11 +10,11 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  include/dt-bindings/clock/sun8i-a50-ccu.h | 110 ++++++++++++++++++++++
  include/dt-bindings/reset/sun8i-a50-ccu.h |  55 +++++++++++
  2 files changed, 165 insertions(+)
- create mode 100755 include/dt-bindings/clock/sun8i-a50-ccu.h
- create mode 100755 include/dt-bindings/reset/sun8i-a50-ccu.h
+ create mode 100644 include/dt-bindings/clock/sun8i-a50-ccu.h
+ create mode 100644 include/dt-bindings/reset/sun8i-a50-ccu.h
 
 diff --git a/include/dt-bindings/clock/sun8i-a50-ccu.h b/include/dt-bindings/clock/sun8i-a50-ccu.h
-new file mode 100755
+new file mode 100644
 index 000000000..39bd7a63a
 --- /dev/null
 +++ b/include/dt-bindings/clock/sun8i-a50-ccu.h
@@ -130,7 +130,7 @@ index 000000000..39bd7a63a
 +
 +#endif /* _DT_BINDINGS_CLK_SUN8I_A50_H_ */
 diff --git a/include/dt-bindings/reset/sun8i-a50-ccu.h b/include/dt-bindings/reset/sun8i-a50-ccu.h
-new file mode 100755
+new file mode 100644
 index 000000000..986a15fa2
 --- /dev/null
 +++ b/include/dt-bindings/reset/sun8i-a50-ccu.h

@@ -1,4 +1,4 @@
-From ae05d2c0b78bcc758f3eb28374a77bc350f1c48e Mon Sep 17 00:00:00 2001
+From 4cb142d6493896c1b511e48bfbd5c176e738ab0d Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:52:02 -0300
 Subject: [PATCH 03/10] pinctrl: sunxi: add Allwinner A50 pin controllers

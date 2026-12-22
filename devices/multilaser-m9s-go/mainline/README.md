@@ -6,6 +6,8 @@ Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive sh
 
 ## What is here
 
+Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting the interrupt that is not wired).
+
 | Part | Where | State |
 | --- | --- | --- |
 | Clock driver `ccu-sun8i-a50` (PLLs, buses, MMC, UART, I2C, SPI, USB, DE/TCON, GPU, VE, audio gates and resets) | `patches/0001`, `0002` | compiles (kernel 7.4.0, gcc 15.2); 70 of the vendor's 109 registers sit at the same offset as the A100's CCU |
@@ -32,13 +34,24 @@ The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-1
 
 ## The test loop
 
-Needs `tablet-revive` (`cargo build --release` in `tools/tablet-revive`), `adb`, root on the Android side (`su`), and WSL or Linux with the build dependencies. No one has to touch the tablet.
+Needs `tablet-revive` (`cargo build --release` in `tools/tablet-revive`), `adb` and `fastboot`, root on the Android side (`su`), and Docker (in WSL on Windows). The compilers, `ccache` and the schema checker live in the build container (`docker/`, run by `docker.sh`), so nothing else is installed. Run from the repository root; no one has to touch the tablet.
 
-1. `bash build.sh` builds `~/a50/out/zImage-dtb`. For a session on the USB serial port use `BOOT_SECONDS=100000 bash build.sh`.
-2. `bash stub/build.sh` prepends the 512-byte stub and writes `~/a50/out/kernel-stub.bin`; `WATCH_SECONDS=300` sets when the CPU1 watcher resets the tablet whatever the kernel does (default 45, and it must be longer than `BOOT_SECONDS`).
-3. A fixed-length test: `bash test-run.sh kernel-stub.bin` packs and flashes the `recovery` slot, runs `adb reboot recovery`, waits for Android and prints the saved kernel log and the init's pages. About 130 s.
-4. An interactive session: pack and flash the same way, `adb reboot recovery`, wait for the device `1d6b:0104` (the tablet shows up as a USB serial port; Windows binds its own `usbser` driver, so no driver step), talk to it with `tablet-revive serial 'uname -r'` (`--wait 120` waits for the port; `--file script.sh` sends a script that no host shell can mangle), test the touchscreen with `tablet-revive touch-test`, and finish with `serial 'reboot -f'`: the kernel resets through the firmware, which keeps the RAM, and Android is back in about 70 s with the log in pstore. The tablet appears on USB 14 s after `adb reboot recovery`.
-5. Rollback is `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes`; the stock `recovery` image is in the private backup. Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts the test image.
+```
+tablet-revive boot devices/multilaser-m9s-go/mainline --rollback <stock recovery> --serial <serial> --yes
+tablet-revive dev devices/multilaser-m9s-go/mainline        # rebuild and kexec: the loop
+tablet-revive check devices/multilaser-m9s-go/mainline      # checkpatch and the device tree schema check
+tablet-revive shell 'dmesg | tail'                           # also: push <file> <path>, kexec <zImage> <dtb>
+```
+
+- `boot` builds the kernel and the start stub, flashes the `recovery` slot, starts it and waits (1 min 47 s, 2026-12-22). The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
+- The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
+- `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it tells the watcher to reset the tablet in 90 s unless the new kernel answers (tested by arming 20 s: the tablet was back in Android 91 s later, the log kept).
+- A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
+- `bash test-run.sh kernel-stub.bin` is the fixed-length test that prints the saved kernel log, about 130 s.
+- `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
+- Rollback is `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes`; the stock `recovery` image is in the private backup. Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts the test image.
+
+Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, which caches the Rust builds here, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
 ## First mainline boot (2026-12-22)
 

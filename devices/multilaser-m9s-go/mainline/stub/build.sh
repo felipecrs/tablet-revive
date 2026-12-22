@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the 512-byte bring-up stub and prepend it to the kernel image.
+# Build the 1 KiB bring-up stub and prepend it to the kernel image.
 #
 #   stub/build.sh [linux-dir] [zImage-dtb] [out]
 #
@@ -20,7 +20,7 @@ tmp=$(mktemp -d)
 arm-linux-gnueabihf-gcc -nostdlib -static -Wl,-Ttext=0 -Wl,--build-id=none \
 	-DLOG_BUF_PHYS="$(printf '0x%x' "$phys")" -DWATCH_SECONDS="${WATCH_SECONDS:-45}" -o "$tmp/start.elf" "$here/start.S"
 arm-linux-gnueabihf-objcopy -O binary "$tmp/start.elf" "$tmp/start.bin"
-[ "$(stat -c %s "$tmp/start.bin")" -eq 512 ] || { echo "stub is not 512 bytes" >&2; exit 1; }
+[ "$(stat -c %s "$tmp/start.bin")" -eq 1024 ] || { echo "stub is not 1024 bytes" >&2; exit 1; }
 cat "$tmp/start.bin" "$image" >"$out"
 rm -r "$tmp"
 printf 'printk buffer at %#x; wrote %s\n' "$phys" "$out"
