@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        package="me.phh.treble.overlay.multilaser.m9sgo"
+        android:versionCode="1"
+        android:versionName="1.0">
+        <!-- Android 10 compares this value for equality. The only firmware this tablet ever had is V5_20200817. -->
+        <overlay android:targetPackage="android"
+                android:requiredSystemPropertyName="ro.vendor.build.fingerprint"
+                android:requiredSystemPropertyValue="Multilaser/M9S-Go/ML-JI09-M9S-GO:8.1.0/V5_20200817/main_4:user/release-keys"
+                android:priority="817"
+                android:isStatic="true" />
+</manifest>
