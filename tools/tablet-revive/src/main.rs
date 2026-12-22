@@ -6,11 +6,15 @@
 mod backup;
 mod bootpack;
 mod bootpatch;
+mod container;
 mod device;
+mod download;
 mod fel;
 mod fully;
+mod kexec;
 mod kosym;
-mod serial;
+mod shell;
+mod timing;
 mod touch;
 
 use std::collections::BTreeSet;
@@ -131,22 +135,83 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Run a shell command on the test kernel's USB serial shell (1d6b:0104); exits with its status
-    Serial {
+    /// Run a shell command on the test kernel (USB network, else USB serial); exits with its status
+    Shell {
         /// The command; or use --file, which no host shell can mangle
         #[arg(required_unless_present = "file", conflicts_with = "file")]
         command: Option<String>,
         /// A script file to run on the tablet
         #[arg(long)]
         file: Option<PathBuf>,
-        /// Serial port; found by USB id without it
+        /// Use this serial port instead of looking for the tablet
         #[arg(long)]
         port: Option<String>,
-        /// Wait this long for the port to appear (after a reboot into the test kernel)
+        /// Wait this long for the tablet (after a reboot into the test kernel)
         #[arg(long, default_value_t = 0)]
         wait: u64,
         #[arg(long, default_value_t = 30)]
         timeout: u64,
+    },
+    /// Copy a file to the test kernel over the USB network and check it arrived whole
+    Push {
+        file: PathBuf,
+        /// Path on the tablet, such as /dev/x.ko
+        remote: String,
+        #[arg(long, default_value_t = 0)]
+        wait: u64,
+    },
+    /// Start another kernel on the running test kernel (no flash); a hung one resets itself
+    Kexec {
+        zimage: PathBuf,
+        dtb: PathBuf,
+        /// Seconds the new kernel has to answer before the tablet resets to Android
+        #[arg(long, default_value_t = 90)]
+        safety: u64,
+        /// Seconds the session lasts once it answers
+        #[arg(long, default_value_t = 2700)]
+        session: u64,
+    },
+    /// Print a function of a binary (ELF, .ko, .o) as C: zword, then Ghidra where zword has gaps
+    Decompile {
+        file: PathBuf,
+        /// Function name, or an address written with 0x
+        function: String,
+        #[arg(long, value_enum, default_value_t = container::Decompiler::Auto)]
+        with: container::Decompiler,
+    },
+    /// Download a ROM or tool: resumes, checks a SHA-256, handles SourceForge
+    Download {
+        url: String,
+        /// Where to save it (default: the URL's file name, here)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        sha256: Option<String>,
+    },
+    /// Build the test kernel in Docker, flash it into the recovery slot, start it and wait
+    Boot {
+        /// The device's mainline folder, with docker.sh and build.sh
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// The stock recovery image: the template, and the way back
+        #[arg(long)]
+        rollback: PathBuf,
+        #[arg(long)]
+        serial: Option<String>,
+        /// The user said yes to flashing the recovery slot
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Rebuild the test kernel in Docker and start it on the running one (kexec)
+    Dev {
+        /// The device's mainline folder, with docker.sh and build.sh
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Run the kernel's own review checks on the patches (checkpatch, device tree schemas)
+    Check {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
     },
     /// Test the touchscreen under the test kernel: says when to touch, then reports what arrived
     TouchTest {
@@ -232,14 +297,7 @@ fn extract_symbol(elf: &std::path::Path, symbol: &str, output: &std::path::Path)
     Ok(())
 }
 
-fn port_or_gadget(port: Option<String>, wait: Duration) -> Result<String> {
-    match port {
-        Some(p) => Ok(p),
-        None => serial::wait_port(wait),
-    }
-}
-
-fn serial_command(
+fn shell_command(
     command: Option<String>,
     file: Option<PathBuf>,
     port: Option<String>,
@@ -252,13 +310,96 @@ fn serial_command(
         }
         None => command.context("a command or --file")?,
     };
-    let port = port_or_gadget(port, Duration::from_secs(wait))?;
-    let (out, status) = serial::Shell::open(&port)?.run(&script, Duration::from_secs(timeout))?;
+    let mut shell = shell::Shell::connect(port.as_deref(), Duration::from_secs(wait))?;
+    let (out, status) = shell.run(&script, Duration::from_secs(timeout))?;
     print!("{out}");
     if status != 0 {
-        std::process::exit(status);
+        return Err(Exit(status).into());
     }
     Ok(())
+}
+
+/// A file of the build's output folder (`$HOME/a50/out` on the Linux side), as a host path.
+fn built(name: &str) -> Result<PathBuf> {
+    let home = container::linux_output("printenv", &["HOME"])?;
+    let path = format!("{home}/a50/out/{name}");
+    Ok(if cfg!(windows) {
+        container::linux_output("wslpath", &["-w", &path])?.into()
+    } else {
+        path.into()
+    })
+}
+
+fn build(dir: &std::path::Path, env: &[&str], script: &str) -> Result<()> {
+    if in_build_container(dir, env, script)? != 0 {
+        bail!("{script} failed");
+    }
+    Ok(())
+}
+
+fn boot(dir: &std::path::Path, rollback: PathBuf, serial: Option<String>, yes: bool) -> Result<()> {
+    timing::step("build", || build(dir, &["BOOT_SECONDS=100000"], "build.sh"))?;
+    timing::step("start stub", || {
+        build(dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
+    })?;
+    let image = built("kernel-stub.bin")?;
+    let packed = std::env::temp_dir().join("tablet-revive-recovery.img");
+    pack_boot(
+        rollback.clone(),
+        image,
+        packed.clone(),
+        Some("probe".into()),
+    )?;
+    timing::step("flash recovery and boot Android", || {
+        device::flash_boot(&device::FlashBoot {
+            serial: serial.as_deref(),
+            image: &packed,
+            rollback: &rollback,
+            partition: "recovery",
+            min_battery: 50,
+            dry_run: false,
+            yes,
+        })
+    })?;
+    let _ = std::fs::remove_file(&packed);
+    // old logs would be taken for this run's
+    device::adb(
+        serial.as_deref(),
+        &["shell", "su 0 sh -c 'rm -f /sys/fs/pstore/*'"],
+    )?;
+    let mut shell = timing::step("start the test kernel", || {
+        device::adb(serial.as_deref(), &["reboot", "recovery"])?;
+        shell::Shell::connect(None, Duration::from_secs(120))
+    })?;
+    let (release, _) = shell.run("uname -r", Duration::from_secs(30))?;
+    println!("test kernel {} is up", release.trim());
+    Ok(())
+}
+
+/// Runs a script of the mainline folder in the build container; returns its exit status.
+fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Result<i32> {
+    let runner = dir.join("docker.sh");
+    if !runner.is_file() {
+        bail!(
+            "{} is not there: give the device's mainline folder",
+            runner.display()
+        );
+    }
+    let status = container::linux("env")
+        .args(env)
+        .args(["bash", &container::guest_path(&runner)?, "bash", script])
+        .status()?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn dev(dir: &std::path::Path) -> Result<()> {
+    timing::step("build", || build(dir, &["BOOT_SECONDS=100000"], "build.sh"))?;
+    kexec::run(&kexec::Kexec {
+        zimage: &built("zImage")?,
+        dtb: &built("sun8i-a50-multilaser-m9s-go.dtb")?,
+        safety: 90,
+        session: 2700,
+    })
 }
 
 /// Names of the known states currently on USB; "none" if no known tablet is attached.
@@ -276,8 +417,39 @@ pub(crate) fn current_states() -> Result<BTreeSet<String>> {
     Ok(found)
 }
 
-fn main() -> Result<()> {
-    match Cli::parse().cmd {
+/// A command that ran but must end with this exit status (the tablet's command, a failed check).
+#[derive(Debug)]
+struct Exit(i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit status {}", self.0)
+    }
+}
+
+impl std::error::Error for Exit {}
+
+fn main() {
+    let cli = Cli::parse();
+    let start = Instant::now();
+    let code = match run(cli) {
+        Ok(()) => 0,
+        Err(e) => match e.downcast_ref::<Exit>() {
+            Some(exit) => exit.0,
+            None => {
+                eprintln!("Error: {e:?}");
+                1
+            }
+        },
+    };
+    if start.elapsed() >= Duration::from_secs(1) {
+        eprintln!("[took {}]", timing::human(start.elapsed()));
+    }
+    std::process::exit(code);
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.cmd {
         Cmd::States => {
             for (v, p, name, what) in KNOWN {
                 println!("{v:04x}:{p:04x}  {name:<11} {what}");
@@ -337,15 +509,55 @@ fn main() -> Result<()> {
             target: target.as_deref(),
         }),
         Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
-        Cmd::Serial {
+        Cmd::Shell {
             command,
             file,
             port,
             wait,
             timeout,
-        } => serial_command(command, file, port, wait, timeout),
+        } => shell_command(command, file, port, wait, timeout),
+        Cmd::Push { file, remote, wait } => {
+            let data =
+                std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+            shell::Shell::net(Duration::from_secs(wait))?.push(&data, &remote)?;
+            println!("{} bytes to {remote}", data.len());
+            Ok(())
+        }
+        Cmd::Kexec {
+            zimage,
+            dtb,
+            safety,
+            session,
+        } => kexec::run(&kexec::Kexec {
+            zimage: &zimage,
+            dtb: &dtb,
+            safety,
+            session,
+        }),
+        Cmd::Decompile {
+            file,
+            function,
+            with,
+        } => container::decompile(&file, &function, with),
+        Cmd::Download { url, out, sha256 } => {
+            download::run(&url, out.as_deref(), sha256.as_deref())
+        }
+        Cmd::Boot {
+            dir,
+            rollback,
+            serial,
+            yes,
+        } => boot(&dir, rollback, serial, yes),
+        Cmd::Dev { dir } => dev(&dir),
+        Cmd::Check { dir } => {
+            let status = in_build_container(&dir, &[], "check.sh")?;
+            if status != 0 {
+                return Err(Exit(status).into());
+            }
+            Ok(())
+        }
         Cmd::TouchTest { port, seconds, out } => touch::run(&touch::TouchTest {
-            port: port_or_gadget(port, Duration::ZERO)?,
+            port,
             seconds,
             out: out.unwrap_or_else(|| std::env::temp_dir().join("tablet-revive-touch.od")),
         }),
@@ -436,7 +648,7 @@ fn watch(until: Option<String>, timeout: u64) -> Result<()> {
         "timeout after {timeout} s without reaching {}",
         until.as_deref().unwrap_or("any target")
     );
-    std::process::exit(2);
+    Err(Exit(2).into())
 }
 
 #[cfg(test)]

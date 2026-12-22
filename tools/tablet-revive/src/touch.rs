@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 
-use crate::serial::Shell;
+use crate::shell::Shell;
 
 const EV_SYN: u16 = 0;
 const EV_ABS: u16 = 3;
@@ -21,7 +21,8 @@ const ABS_MT_TRACKING_ID: u16 = 0x39;
 const RAW: &str = "/dev/ev.bin";
 
 pub struct TouchTest {
-    pub port: String,
+    /// A serial port to use instead of the network or the one found by USB id
+    pub port: Option<String>,
     pub seconds: u64,
     /// Where to keep the `od` dump of the events on this computer
     pub out: PathBuf,
@@ -140,7 +141,7 @@ fn capture_script(event: &str, secs: u64) -> String {
 
 pub fn run(o: &TouchTest) -> Result<()> {
     let short = Duration::from_secs(20);
-    let mut shell = Shell::open(&o.port)?;
+    let mut shell = Shell::connect(o.port.as_deref(), Duration::ZERO)?;
     let (devices, _) = shell.run("cat /proc/bus/input/devices", short)?;
     let event = direct_event(&devices)
         .context("no touchscreen: no input device has the direct-touch property")?;
@@ -171,7 +172,7 @@ pub fn run(o: &TouchTest) -> Result<()> {
             None => return,
         };
         let left = secs.saturating_sub(now.duration_since(t0).as_secs());
-        if left > 0 && left % 5 == 0 && told != left {
+        if left > 0 && left.is_multiple_of(5) && told != left {
             told = left;
             say(&format!("  {left} s left"));
         }

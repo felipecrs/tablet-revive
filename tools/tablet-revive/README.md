@@ -14,7 +14,14 @@ cargo run --release -- restore ./backup --wifi --dry-run   # add --yes to restor
 cargo run --release -- load-url /settings    # Fully loads a page over adb, no password; no argument = its start URL
 cargo run --release -- screen --out screen.png     # wake the tablet if it is dozing, save a PNG (can show private data)
 cargo run --release -- flash-boot boot.img --rollback stock-boot.img --dry-run   # add --yes to flash
-cargo run --release -- serial --wait 120 'uname -r'   # test kernel's USB serial shell; --file script.sh
+cargo run --release -- shell --wait 120 'uname -r'    # test kernel's shell: USB network, else serial
+cargo run --release -- push x.ko /dev/x.ko             # copy over the USB network, SHA-1 checked
+cargo run --release -- kexec zImage board.dtb          # start another kernel on the running one
+cargo run --release -- boot MAINLINE_DIR --rollback recovery.img --yes   # build, flash recovery, start, wait
+cargo run --release -- dev MAINLINE_DIR                # rebuild in Docker and kexec
+cargo run --release -- check MAINLINE_DIR              # checkpatch and device tree schemas
+cargo run --release -- decompile driver.ko function    # zword, then Ghidra where zword has gaps
+cargo run --release -- download URL --sha256 HEX       # resume and verify; SourceForge links work
 cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then reports the coordinates
 ```
 
@@ -28,7 +35,13 @@ cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then rep
 
 `fel` speaks the Allwinner FEL protocol (the one `sunxi-fel` uses) over USB with `nusb`: `version`, `read ADDR LEN FILE`, `write ADDR FILE`, `exec ADDR` and `reset` (clears the bootloader flag in the RTC, then resets through the watchdog so the tablet boots from its flash). On Windows the FEL device needs a WinUSB driver once ([manual-steps.md](../../devices/multilaser-m9s-go/manual-steps.md) row 9). Only the packet layouts and the reset stub are unit-tested; nothing has talked to a real tablet yet.
 
-`serial` runs a command on the test kernel's USB serial shell (the port is found by USB id `1d6b:0104`) and exits with the command's status. `--file` sends a script, which avoids the host shell's quoting rules; output is what lies between two markers the tablet prints, so echo and prompts can't pollute it. `touch-test` waits for Enter (when run in a terminal), shows the countdown and `TOUCH NOW` on the tablet's own screen (`/dev/tty0`), where the person is looking, and in the terminal once the tablet says it is recording, keeps the raw events in `/dev/ev.bin` there and a dump on this computer, and reports fingers, positions, ranges and the touch interrupt count. It was added because a hand-typed version lost a person's touches twice. Both are unit-tested on their parsing; both were run on the M9S-Go on 2026-12-22, `touch-test` with real fingers.
+Timing is on by default: a command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` also report each step, all on stderr.
+
+`shell` runs a command on the test kernel and exits with its status: over TCP (`172.16.42.1:2323`) when the tablet's network adapter is up, else over its serial port (`1d6b:0104`). `--file` sends a script, which avoids the host shell's quoting rules. `push` copies a file over the network only and compares SHA-1 on both sides (a serial tty would mangle it); in Git Bash set `MSYS_NO_PATHCONV=1`, or the tool refuses the rewritten path. `kexec` pushes a zImage and device tree, arms the stub's watcher to reset the tablet if the new kernel stays silent, jumps, and waits for it.
+
+`touch-test` waits for Enter (in a terminal), shows the countdown and `TOUCH NOW` on the tablet's own screen, keeps the raw events in `/dev/ev.bin` there and a dump on this computer, and reports fingers, positions, ranges and the interrupt count. It was added because a hand-typed version lost a person's touches twice. Run on the M9S-Go with real fingers on 2026-12-22.
+
+`boot`, `dev` and `check` drive the mainline folder's `docker.sh`, and `decompile` runs its own images (`docker/`), so only Docker is needed: inside WSL on Windows. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` sends SourceForge links to `downloads.sourceforge.net` with a `Wget` user agent (browser-like agents get a web page), resumes a `.part` file and refuses HTML in place of a file.
 
 `screen` needs adb. `flash-boot` needs adb and fastboot on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes `boot`, continues, and waits for Android on USB and `sys.boot_completed`. It prints the rollback command at every failure. It refuses to flash without `--yes`, which an agent passes only after the user said yes to that flash in chat. Tested on the M9S-Go on 2026-12-17: the dry run, the refusals and `screen`; the flash path itself ran by hand the same day and is not yet exercised through this command.
 
@@ -36,4 +49,4 @@ cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then rep
 
 `load-url` sends Fully Kiosk Browser an Android VIEW intent over adb, so it needs no Remote Admin password. A path (`/settings`) is added to the host of Fully's start URL, which it reads as root and never prints; a full URL needs no root; no argument loads the start URL again, which is how you go back to the kiosk dashboard. Tested on the M9S-Go on 2026-12-17 (Fully 1.61.4-emm, Android 10, kiosk mode off): a page on the host loaded, and bad input is refused. Not tested: the no-argument form on the device, and whether the intent gets past Fully's kiosk lock when kiosk mode is on.
 
-Add a row to `KNOWN` in `src/main.rs` for each new SoC's USB ids. Next candidates: the Ghidra preparation in `tools/kernel-reading` (`prep_kernel.py`, `ko_stubs.py`) as Rust commands, and a headless Ghidra runner.
+Add a row to `KNOWN` in `src/main.rs` for each new SoC's USB ids. Next candidate: the raw-kernel preparation in `tools/kernel-reading` (`prep_kernel.py`) as part of `decompile`.

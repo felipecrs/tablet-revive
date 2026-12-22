@@ -1,0 +1,264 @@
+//! The test kernel's root shell, over the USB network (TCP 172.16.42.1:2323) or, without it, the
+//! USB serial gadget (`1d6b:0104`): run a script and get its output and exit status, with no
+//! quoting through the host's shell. Files go over the network only; a tty would mangle them.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail, ensure};
+use serialport::SerialPortType;
+use sha1::{Digest, Sha1};
+
+const VID: u16 = 0x1d6b;
+const PID: u16 = 0x0104;
+const NET: ([u8; 4], u16) = ([172, 16, 42, 1], 2323);
+
+trait Link: Read + Write {}
+impl<T: Read + Write> Link for T {}
+
+pub struct Shell {
+    link: Box<dyn Link>,
+    net: bool,
+    nonce: u32,
+}
+
+/// A number that makes this run's markers differ from any left over in the buffer.
+fn seed() -> u32 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos())
+}
+
+fn serial_port() -> Result<Option<String>> {
+    let ports = serialport::available_ports().context("listing serial ports")?;
+    Ok(ports.into_iter().find_map(|p| match p.port_type {
+        SerialPortType::UsbPort(u) if u.vid == VID && u.pid == PID => Some(p.port_name),
+        _ => None,
+    }))
+}
+
+fn tcp() -> Option<TcpStream> {
+    let stream =
+        TcpStream::connect_timeout(&SocketAddr::from(NET), Duration::from_millis(700)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .ok()?;
+    Some(stream)
+}
+
+/// The text between the `@@B<n>` line and the `@@E<n> <status>` line, and the status.
+fn parse_reply(buf: &str, n: u32) -> Option<(String, i32)> {
+    let (begin, end) = (format!("@@B{n}"), format!("@@E{n} "));
+    let mut lines = buf.split_inclusive('\n');
+    lines.find(|l| l.trim_end().ends_with(&begin))?;
+    let mut out = String::new();
+    for line in lines {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if let Some(status) = text.strip_prefix(&end) {
+            // a partial number (no newline yet) is not the end
+            return line
+                .ends_with('\n')
+                .then(|| status.trim().parse().ok().map(|s| (out, s)))?;
+        }
+        out.push_str(text);
+        out.push('\n');
+    }
+    None
+}
+
+impl Shell {
+    fn new(link: Box<dyn Link>, net: bool) -> Shell {
+        Shell {
+            link,
+            net,
+            nonce: seed(),
+        }
+    }
+
+    fn serial(name: &str) -> Result<Shell> {
+        let mut port = serialport::new(name, 115_200)
+            .timeout(Duration::from_millis(100))
+            .open()
+            .with_context(|| format!("opening {name} (is another program holding it?)"))?;
+        port.write_data_terminal_ready(true)?;
+        port.write_request_to_send(true)?;
+        // Ctrl-C drops a half-typed line (an open quote would swallow everything after it);
+        // no echo and no prompt, so that the reply holds only what the script printed.
+        port.write_all(b"\x03\nstty -echo; PS1=; PS2=\n")?;
+        sleep(Duration::from_millis(300));
+        port.clear(serialport::ClearBuffer::Input)?;
+        Ok(Shell::new(Box::new(port), false))
+    }
+
+    /// The network shell if it answers, else the serial one, waiting up to `wait` for either.
+    /// Giving `port` means that serial port and no network.
+    pub fn connect(port: Option<&str>, wait: Duration) -> Result<Shell> {
+        if let Some(port) = port {
+            return Shell::serial(port);
+        }
+        let start = Instant::now();
+        loop {
+            if let Some(stream) = tcp() {
+                return Ok(Shell::new(Box::new(stream), true));
+            }
+            if let Some(port) = serial_port()? {
+                return Shell::serial(&port);
+            }
+            if start.elapsed() >= wait {
+                bail!(
+                    "no test kernel after {} s (neither 172.16.42.1:2323 nor a 1d6b:0104 serial \
+                     port): its session ends by itself after WATCH_SECONDS",
+                    wait.as_secs()
+                );
+            }
+            sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// The network shell only, waiting up to `wait` for it.
+    pub fn net(wait: Duration) -> Result<Shell> {
+        let start = Instant::now();
+        loop {
+            if let Some(stream) = tcp() {
+                return Ok(Shell::new(Box::new(stream), true));
+            }
+            if start.elapsed() >= wait {
+                bail!(
+                    "172.16.42.1:2323 did not answer in {} s: is the test kernel running, and did \
+                     the PC get an address from it?",
+                    wait.as_secs()
+                );
+            }
+            sleep(Duration::from_millis(500));
+        }
+    }
+
+    /// Read into `buf` until `done(buf)` gives a value; `seen` gets everything so far each round.
+    fn read_until<T>(
+        &mut self,
+        buf: &mut Vec<u8>,
+        timeout: Duration,
+        mut seen: impl FnMut(&str),
+        done: impl Fn(&str) -> Option<T>,
+    ) -> Result<T> {
+        let start = Instant::now();
+        let mut chunk = [0u8; 4096];
+        loop {
+            match self.link.read(&mut chunk) {
+                Ok(0) => bail!("the tablet closed the connection (did it reset?)"),
+                Ok(len) => buf.extend_from_slice(&chunk[..len]),
+                Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {}
+                Err(e) => return Err(e).context("reading from the tablet (did it reset?)"),
+            }
+            let so_far = String::from_utf8_lossy(buf);
+            seen(&so_far);
+            if let Some(value) = done(&so_far) {
+                return Ok(value);
+            }
+            if start.elapsed() >= timeout {
+                if !self.net {
+                    let _ = self.link.write_all(b"\x03\n");
+                }
+                bail!(
+                    "no end of output after {} s; received so far:\n{so_far}",
+                    timeout.as_secs()
+                );
+            }
+        }
+    }
+
+    pub fn run(&mut self, script: &str, timeout: Duration) -> Result<(String, i32)> {
+        self.run_watching(script, timeout, |_| {})
+    }
+
+    /// Like `run`, and calls `seen` with everything received so far about ten times a second.
+    pub fn run_watching(
+        &mut self,
+        script: &str,
+        timeout: Duration,
+        seen: impl FnMut(&str),
+    ) -> Result<(String, i32)> {
+        self.nonce = self.nonce.wrapping_add(1);
+        let n = self.nonce;
+        // printf assembles each marker, so the typed line itself never contains it
+        let text = format!(
+            "printf '%s%s\\n' @@B {n}\n{}\nprintf '%s%s %d\\n' @@E {n} $?\n",
+            script.replace('\r', "").trim_end()
+        );
+        self.link
+            .write_all(text.as_bytes())
+            .context("writing to the tablet")?;
+        self.read_until(&mut Vec::new(), timeout, seen, |s| parse_reply(s, n))
+    }
+
+    /// Copy `data` to the file `remote` on the tablet and check its SHA-1 there.
+    pub fn push(&mut self, data: &[u8], remote: &str) -> Result<()> {
+        ensure!(
+            self.net,
+            "files go over the network only (a serial tty would mangle them)"
+        );
+        ensure!(!remote.contains('\''), "no quote in the remote path");
+        ensure!(
+            remote.starts_with('/'),
+            "{remote} is not a path on the tablet (Git Bash rewrites /paths: set MSYS_NO_PATHCONV=1)"
+        );
+        self.nonce = self.nonce.wrapping_add(1);
+        let n = self.nonce;
+        // the file is sent only once the shell has read this command, so it cannot swallow it
+        let command = format!(
+            "printf '%s%s\\n' @@B {n}\nprintf '%s%s\\n' @@R {n}; head -c {} > '{remote}'\n\
+             printf '%s%s %d\\n' @@E {n} $?\n",
+            data.len()
+        );
+        self.link.write_all(command.as_bytes())?;
+        let timeout = Duration::from_secs(30 + data.len() as u64 / 1_000_000);
+        let mut buf = Vec::new();
+        let ready = format!("@@R{n}\n");
+        self.read_until(
+            &mut buf,
+            timeout,
+            |_| {},
+            |s| s.contains(&ready).then_some(()),
+        )?;
+        self.link.write_all(data).context("sending the file")?;
+        let (_, status) = self.read_until(&mut buf, timeout, |_| {}, |s| parse_reply(s, n))?;
+        ensure!(status == 0, "writing {remote} failed on the tablet");
+        let want: String = Sha1::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let (sum, status) = self.run(&format!("sha1sum '{remote}'"), timeout)?;
+        ensure!(
+            status == 0 && sum.starts_with(&want),
+            "{remote} arrived damaged: {sum}"
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_is_what_lies_between_the_markers() {
+        let buf = "noise\r\n@@B7\r\nLinux 7.4.0\r\nsecond\r\n@@E7 3\r\n";
+        assert_eq!(
+            parse_reply(buf, 7),
+            Some(("Linux 7.4.0\nsecond\n".into(), 3))
+        );
+        assert_eq!(
+            parse_reply("@@B7\r\n@@E7 0\r\n", 7),
+            Some((String::new(), 0))
+        );
+    }
+
+    #[test]
+    fn unfinished_or_foreign_replies_are_not_complete() {
+        assert_eq!(parse_reply("@@B7\r\nout\r\n", 7), None);
+        assert_eq!(parse_reply("@@B7\r\nout\r\n@@E7 1", 7), None);
+        assert_eq!(parse_reply("@@B6\r\nout\r\n@@E6 0\r\n", 7), None);
+    }
+}
