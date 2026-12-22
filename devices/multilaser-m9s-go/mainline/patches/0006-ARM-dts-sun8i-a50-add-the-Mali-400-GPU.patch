@@ -1,0 +1,45 @@
+From 6a3fca216b4785f7f70b4ba4a7eeaa2ef45864e5 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 02:53:53 -0300
+Subject: [PATCH 6/6] ARM: dts: sun8i-a50: add the Mali-400 GPU
+
+Interrupts and register range from the vendor device tree. Disabled until the display side can scan out what Lima renders.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index d3d9ac4e1..da9fe11b1 100755
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -464,6 +464,28 @@ ohci1: usb@5200400 {
+ 			status = "disabled";
+ 		};
+ 
++		/*
++		 * Mali-400 with two pixel processors; the vendor tree lists the same
++		 * six interrupts. Lima drives it once the display side can scan out its
++		 * buffers.
++		 */
++		gpu: gpu@1800000 {
++			compatible = "allwinner,sun8i-a50-mali", "arm,mali-400";
++			reg = <0x01800000 0x40000>;
++			interrupts = <GIC_SPI 62 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 63 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 64 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 65 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 67 IRQ_TYPE_LEVEL_HIGH>,
++				     <GIC_SPI 68 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "gp", "gpmmu", "pp0", "ppmmu0",
++					  "pp1", "ppmmu1";
++			clocks = <&ccu CLK_BUS_GPU>, <&ccu CLK_GPU>;
++			clock-names = "bus", "core";
++			resets = <&ccu RST_BUS_GPU>;
++			status = "disabled";
++		};
++
+ 		r_pio: pinctrl@7022000 {
+ 			compatible = "allwinner,sun8i-a50-r-pinctrl";
+ 			reg = <0x07022000 0x400>;

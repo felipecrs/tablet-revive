@@ -1,0 +1,68 @@
+From 80cf6bef8ce137af5851f5e56cf4ae8774817405 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 02:52:03 -0300
+Subject: [PATCH 5/6] ARM: configs: add a50.config fragment
+
+Options on top of sunxi_defconfig for a first boot: appended device tree, simpledrm and fbcon on the bootloader framebuffer, ramoops, USB gadget.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/configs/a50.config | 49 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+ create mode 100755 arch/arm/configs/a50.config
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+new file mode 100755
+index 000000000..4460a4fe8
+--- /dev/null
++++ b/arch/arm/configs/a50.config
+@@ -0,0 +1,49 @@
++# Config fragment for the Allwinner A50 (Multilaser M9S-Go): merge it into sunxi_defconfig
++#   make ARCH=arm sunxi_defconfig a50.config   (or scripts/kconfig/merge_config.sh)
++CONFIG_SUN8I_A50_CCU=y
++CONFIG_PINCTRL_SUN8I_A50=y
++CONFIG_PINCTRL_SUN8I_A50_R=y
++
++# The stock bootloader hands over its own (vendor) device tree: use the one appended to the image.
++CONFIG_ARM_APPENDED_DTB=y
++# CONFIG_ARM_ATAG_DTB_COMPAT is not set
++
++# Text on the screen from the bootloader's framebuffer, through a DRM device (Cheip's shell
++# renders in software on simpledrm) and the console on top of it.
++CONFIG_DRM=y
++CONFIG_DRM_SIMPLEDRM=y
++CONFIG_DRM_FBDEV_EMULATION=y
++CONFIG_FB=y
++CONFIG_FRAMEBUFFER_CONSOLE=y
++# CONFIG_LOGO is not set
++# CONFIG_FB_SIMPLE is not set
++
++# Keep the log across a crash: the vendor DT reserves a ramoops region the bootloader leaves alone.
++CONFIG_PSTORE=y
++CONFIG_PSTORE_CONSOLE=y
++CONFIG_PSTORE_PMSG=y
++CONFIG_PSTORE_RAM=y
++
++CONFIG_SERIAL_8250=y
++CONFIG_SERIAL_8250_CONSOLE=y
++CONFIG_SERIAL_8250_DW=y
++CONFIG_SERIAL_8250_NR_UARTS=5
++CONFIG_SERIAL_8250_RUNTIME_UARTS=5
++
++CONFIG_BLK_DEV_INITRD=y
++CONFIG_DEVTMPFS=y
++CONFIG_DEVTMPFS_MOUNT=y
++CONFIG_EXPERT=y
++
++# USB gadget for a network link to a PC (Cheip and postmarketOS use configfs gadgets).
++CONFIG_USB_MUSB_HDRC=y
++CONFIG_USB_MUSB_SUNXI=y
++CONFIG_USB_MUSB_DUAL_ROLE=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_CONFIGFS=y
++CONFIG_USB_CONFIGFS_NCM=y
++CONFIG_USB_CONFIGFS_RNDIS=y
++CONFIG_USB_CONFIGFS_ECM=y
++CONFIG_USB_CONFIGFS_ACM=y
++CONFIG_NOP_USB_XCEIV=y
++CONFIG_PHY_SUN4I_USB=y

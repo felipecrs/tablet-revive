@@ -1,0 +1,192 @@
+From a45c8825f6d35dd23cb91fe8e00cb9c03fcf01f5 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 02:52:02 -0300
+Subject: [PATCH 1/6] dt-bindings: clock, reset: add Allwinner A50 CCU
+
+Clock and reset IDs of the A50 (sun8iw15p1) clock control unit, for a 32-bit ARM SoC in the A100 family.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ include/dt-bindings/clock/sun8i-a50-ccu.h | 110 ++++++++++++++++++++++
+ include/dt-bindings/reset/sun8i-a50-ccu.h |  55 +++++++++++
+ 2 files changed, 165 insertions(+)
+ create mode 100755 include/dt-bindings/clock/sun8i-a50-ccu.h
+ create mode 100755 include/dt-bindings/reset/sun8i-a50-ccu.h
+
+diff --git a/include/dt-bindings/clock/sun8i-a50-ccu.h b/include/dt-bindings/clock/sun8i-a50-ccu.h
+new file mode 100755
+index 000000000..39bd7a63a
+--- /dev/null
++++ b/include/dt-bindings/clock/sun8i-a50-ccu.h
+@@ -0,0 +1,110 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Clock IDs of the Allwinner A50 (sun8iw15p1) CCU.
++ */
++
++#ifndef _DT_BINDINGS_CLK_SUN8I_A50_H_
++#define _DT_BINDINGS_CLK_SUN8I_A50_H_
++
++#define CLK_OSC12M		0
++#define CLK_PLL_CPUX		1
++#define CLK_PLL_DDR0		2
++#define CLK_PLL_PERIPH0		3
++#define CLK_PLL_PERIPH0_2X	4
++#define CLK_PLL_PERIPH0_4X	5
++#define CLK_PLL_PERIPH1		6
++#define CLK_PLL_PERIPH1_2X	7
++#define CLK_PLL_GPU		8
++#define CLK_PLL_VIDEO0		9
++#define CLK_PLL_VIDEO0_2X	10
++#define CLK_PLL_VIDEO0_4X	11
++#define CLK_PLL_VIDEO1		12
++#define CLK_PLL_VIDEO1_2X	13
++#define CLK_PLL_VIDEO1_4X	14
++#define CLK_PLL_VE		15
++#define CLK_PLL_DE		16
++#define CLK_PLL_AUDIO		17
++#define CLK_PLL_AUDIO_2X	18
++#define CLK_PLL_AUDIO_4X	19
++#define CLK_CPUX		20
++#define CLK_AXI			21
++#define CLK_CPUX_APB		22
++#define CLK_PSI_AHB1_AHB2	23
++#define CLK_AHB3		24
++#define CLK_APB1		25
++#define CLK_APB2		26
++#define CLK_MBUS		27
++#define CLK_DE			28
++#define CLK_BUS_DE		29
++#define CLK_G2D			30
++#define CLK_BUS_G2D		31
++#define CLK_GPU			32
++#define CLK_BUS_GPU		33
++#define CLK_CE			34
++#define CLK_BUS_CE		35
++#define CLK_VE			36
++#define CLK_BUS_VE		37
++#define CLK_BUS_DMA		38
++#define CLK_BUS_MSGBOX		39
++#define CLK_BUS_SPINLOCK	40
++#define CLK_BUS_HSTIMER		41
++#define CLK_AVS			42
++#define CLK_BUS_DBG		43
++#define CLK_BUS_PSI		44
++#define CLK_BUS_PWM		45
++#define CLK_BUS_IOMMU		46
++#define CLK_BUS_DRAM		47
++#define CLK_NAND0		48
++#define CLK_NAND1		49
++#define CLK_BUS_NAND		50
++#define CLK_MMC0		51
++#define CLK_MMC1		52
++#define CLK_MMC2		53
++#define CLK_BUS_MMC0		54
++#define CLK_BUS_MMC1		55
++#define CLK_BUS_MMC2		56
++#define CLK_BUS_UART0		57
++#define CLK_BUS_UART1		58
++#define CLK_BUS_UART2		59
++#define CLK_BUS_UART3		60
++#define CLK_BUS_UART4		61
++#define CLK_BUS_I2C0		62
++#define CLK_BUS_I2C1		63
++#define CLK_BUS_I2C2		64
++#define CLK_SPI0		65
++#define CLK_SPI1		66
++#define CLK_BUS_SPI0		67
++#define CLK_BUS_SPI1		68
++#define CLK_BUS_GPADC		69
++#define CLK_BUS_THS		70
++#define CLK_I2S0		71
++#define CLK_I2S1		72
++#define CLK_BUS_I2S0		73
++#define CLK_BUS_I2S1		74
++#define CLK_DMIC		75
++#define CLK_BUS_DMIC		76
++#define CLK_AUDIO_DAC		77
++#define CLK_AUDIO_ADC		78
++#define CLK_BUS_AUDIO_CODEC	79
++#define CLK_USB_OHCI0		80
++#define CLK_USB_PHY0		81
++#define CLK_USB_OHCI1		82
++#define CLK_USB_PHY1		83
++#define CLK_BUS_OHCI0		84
++#define CLK_BUS_OHCI1		85
++#define CLK_BUS_EHCI0		86
++#define CLK_BUS_EHCI1		87
++#define CLK_BUS_OTG		88
++#define CLK_MIPI_DPHY0		89
++#define CLK_MIPI_DSI		90
++#define CLK_BUS_MIPI_DSI	91
++#define CLK_BUS_DISPLAY_TOP	92
++#define CLK_TCON_LCD0		93
++#define CLK_BUS_TCON_LCD0	94
++#define CLK_MBUS_DMA		95
++#define CLK_MBUS_VE		96
++#define CLK_MBUS_CE		97
++#define CLK_MBUS_NAND		98
++#define CLK_MBUS_G2D		99
++
++#endif /* _DT_BINDINGS_CLK_SUN8I_A50_H_ */
+diff --git a/include/dt-bindings/reset/sun8i-a50-ccu.h b/include/dt-bindings/reset/sun8i-a50-ccu.h
+new file mode 100755
+index 000000000..986a15fa2
+--- /dev/null
++++ b/include/dt-bindings/reset/sun8i-a50-ccu.h
+@@ -0,0 +1,55 @@
++/* SPDX-License-Identifier: (GPL-2.0+ OR MIT) */
++/*
++ * Reset IDs of the Allwinner A50 (sun8iw15p1) CCU.
++ */
++
++#ifndef _DT_BINDINGS_RESET_SUN8I_A50_H_
++#define _DT_BINDINGS_RESET_SUN8I_A50_H_
++
++#define RST_MBUS		0
++#define RST_BUS_DE		1
++#define RST_BUS_G2D		2
++#define RST_BUS_GPU		3
++#define RST_BUS_CE		4
++#define RST_BUS_VE		5
++#define RST_BUS_DMA		6
++#define RST_BUS_MSGBOX		7
++#define RST_BUS_SPINLOCK	8
++#define RST_BUS_HSTIMER		9
++#define RST_BUS_DBG		10
++#define RST_BUS_PSI		11
++#define RST_BUS_PWM		12
++#define RST_BUS_DRAM		13
++#define RST_BUS_NAND		14
++#define RST_BUS_MMC0		15
++#define RST_BUS_MMC1		16
++#define RST_BUS_MMC2		17
++#define RST_BUS_UART0		18
++#define RST_BUS_UART1		19
++#define RST_BUS_UART2		20
++#define RST_BUS_UART3		21
++#define RST_BUS_UART4		22
++#define RST_BUS_I2C0		23
++#define RST_BUS_I2C1		24
++#define RST_BUS_I2C2		25
++#define RST_BUS_SPI0		26
++#define RST_BUS_SPI1		27
++#define RST_BUS_GPADC		28
++#define RST_BUS_THS		29
++#define RST_BUS_I2S0		30
++#define RST_BUS_I2S1		31
++#define RST_BUS_DMIC		32
++#define RST_BUS_AUDIO_CODEC	33
++#define RST_USB_PHY0		34
++#define RST_USB_PHY1		35
++#define RST_BUS_OHCI0		36
++#define RST_BUS_OHCI1		37
++#define RST_BUS_EHCI0		38
++#define RST_BUS_EHCI1		39
++#define RST_BUS_OTG		40
++#define RST_BUS_MIPI_DSI	41
++#define RST_BUS_DISPLAY_TOP	42
++#define RST_BUS_TCON_LCD0	43
++#define RST_BUS_LVDS		44
++
++#endif /* _DT_BINDINGS_RESET_SUN8I_A50_H_ */

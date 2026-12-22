@@ -4,6 +4,7 @@
 //! devices/multilaser-m9s-go/manual-steps.md for the human steps each state maps to.
 
 mod backup;
+mod bootpack;
 mod bootpatch;
 mod device;
 mod fully;
@@ -65,6 +66,15 @@ enum Cmd {
         /// ADDR:OLD:NEW, repeatable; OLD is checked first, so another firmware build is refused
         #[arg(long = "patch", required = true)]
         patches: Vec<String>,
+    },
+    /// Build a boot image from a stock one with another kernel (a 32-bit ARM zImage with its device tree appended), keeping its ramdisk and load addresses (writes a new file)
+    PackBoot {
+        stock: PathBuf,
+        kernel: PathBuf,
+        output: PathBuf,
+        /// Kernel command line; the stock one is kept without this
+        #[arg(long)]
+        cmdline: Option<String>,
     },
     /// Make Fully Kiosk load a page over adb, no password: a path like /settings (on the start URL's host), a full URL, or nothing for the start URL
     LoadUrl {
@@ -149,6 +159,22 @@ fn boot_patch(input: PathBuf, output: PathBuf, kernel_base: u64, specs: Vec<Stri
     Ok(())
 }
 
+fn pack_boot(
+    stock: PathBuf,
+    kernel: PathBuf,
+    output: PathBuf,
+    cmdline: Option<String>,
+) -> Result<()> {
+    if stock == output {
+        bail!("output must be a new file; keep the stock image as the rollback image");
+    }
+    let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
+    let img = bootpack::pack(&read(&stock)?, &read(&kernel)?, cmdline.as_deref())?;
+    std::fs::write(&output, &img).with_context(|| format!("writing {}", output.display()))?;
+    println!("{} bytes written: {}", img.len(), output.display());
+    Ok(())
+}
+
 /// Names of the known states currently on USB; "none" if no known tablet is attached.
 pub(crate) fn current_states() -> Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
@@ -179,6 +205,12 @@ fn main() -> Result<()> {
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
+        Cmd::PackBoot {
+            stock,
+            kernel,
+            output,
+            cmdline,
+        } => pack_boot(stock, kernel, output, cmdline),
         Cmd::Backup {
             out,
             serial,
