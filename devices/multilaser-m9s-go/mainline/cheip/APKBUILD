@@ -16,9 +16,14 @@ source="
 	a50-usb-shell
 	a50-usb-ssh
 	a50-usb.initd
+	data.json
 "
 
 package() {
+	# Screen timeout "Never" (5) for a new user, next to the shell's other first-start settings.
+	# Cheip turns the screen off after 30 s and only a power button wakes it, which this port
+	# does not have yet. TODO: drop screen_timeout once the port reports KEY_POWER (no issue yet).
+	install -Dm644 "$srcdir"/data.json "$pkgdir"/etc/skel/.local/share/cheip/data.json
 	# the test initramfs switches to a root that has this file
 	install -Dm644 "$srcdir"/a50-root "$pkgdir"/etc/a50-root
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
