@@ -20,6 +20,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
+| Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -126,7 +127,7 @@ The kernel (7.4.0 with `patches/test/`) runs to userspace on the tablet and star
 
 - **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). Its interrupt came a day later, see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23). The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
 
-Not working yet, from the same logs: no power supply class (added [later](#battery-charging-and-power-key-2026-12-23)), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
+Not working yet, from the same logs: no power supply class (added [later](#battery-charging-and-power-key-2026-12-23)), no thermal zone (added since, see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)); no display driver yet (added since, see [Display](#display-2026-12-23)).
 
 ## First results (2026-12-22)
 
@@ -280,6 +281,50 @@ tablet-revive push <path to wifi.tar> /wifi.tar
 tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
 tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password
 ```
+
+## Temperature and CPU speed (2026-12-23)
+
+`patches/thermal/` adds the temperature sensor (sensor 0 is the CPU's, sensor 1 the GPU's) and scales the CPU between 480 and 1512 MHz with `cpufreq-dt` and the `schedutil` governor.
+
+The CPU is supplied by the AXP223's DCDC3 (`regulator3 = "axp22x_dcdc3 none vdd-cpua"` in the stock `sys_config`; the arisc source says `SOC->CPU0_VDD = PMU->DCDC3`). The stock kernel asks the arisc coprocessor for each frequency change, and the arisc changes the voltage only when asked ([`dvfs_service.c`](https://github.com/radxa/allwinner-arisc)), so under mainline Linux drives DCDC3 itself. The pairs are `opp_l_table0` of the stock device tree; the running stock tablet had 940 mV at 1200 MHz.
+
+| MHz | 480 | 720 | 816 | 1008 | 1200 | 1368 | 1416 | 1512 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| mV | 800 | 880 | 880 | 880 | 940 | 980 | 1040 | 1040 |
+
+- The regulator is limited to 800 to 1040 mV and waits 500 µs after a raise (the vendor waits 40 µs per 20 mV step).
+- The boot loader leaves the AXI clock at half the CPU clock. The vendor runs every point at a third, so the clock driver sets that; at 1512 MHz it is 504 MHz instead of 756.
+- A reset at 800 mV still boots: boot0 starts at 408 MHz, and u-boot sets DCDC3 to 900 mV before it raises the clock to 1008. `opp-suspend` makes a reboot move to 1008 MHz first (from the code, not traced).
+- Trips: at 75 °C the clock is capped at 1416 MHz, at 85 °C at 1200 and then 1008, at 95 °C at 816 and lower; 110 °C shuts down. The vendor turns cores off at 95 and 105 °C instead.
+- The sensor has the H6's registers, interrupt SPI 1 and the vendor's conversion (`(2794000 - 1000 * reg) / 14882`). The eFuses hold each sensor's reading at the factory temperature (24.0 °C on this tablet), which corrects both by about -9.5 °C. Not compared against a thermometer.
+
+Checked on the tablet from a cold `boot`:
+
+- Each frequency ran at its voltage, and a hashing job's time fell with the clock (10.8 s at 480 MHz, 3.5 s at 1512).
+- 7,681 random frequency changes under load on four cores: no wrong checksum and no kernel error.
+- Lowering each passive trip below the current temperature capped the clock at 1416, 1008 and 480 MHz; restoring the trips lifted the cap. The CPU never got to 75 °C on its own.
+- Under CPU load sensor 0 read 61 °C and sensor 1 54 °C.
+- The voltage is raised before the clock and lowered after it (`drivers/opp/core.c`); not traced on the tablet, the kernel has no ftrace.
+
+### Temperature and battery current (2026-12-23)
+
+"Before" is the same kernel with the sensor but without the frequency patches (1008 MHz at 900 mV, AXI at half). Both booted from RAM one after the other. USB stayed plugged with its input limited to 500 mA, so the battery took what was left (positive) or supplied the rest (negative); the absolute values depend on the port, the difference between the kernels does not. Screen on at the same brightness. Mean of the last minute of 3.5 to 4 minutes, idle or hashing 16 MB blocks on four cores.
+
+| | CPU temperature | Battery current | Clock | Work done in 4 min |
+| --- | --- | --- | --- | --- |
+| Idle, before | 36.7 °C | +111 mA | 1008 MHz | |
+| Idle, after | 35.5 °C | +119 mA | 480 MHz | |
+| Loaded, before | 46.1 °C | +4 mA | 1008 MHz | 1,121 blocks |
+| Loaded, after | 61.0 °C | -167 mA | 1512 MHz | 1,668 blocks |
+
+One run of each. Idle, the tablet draws 8 mA (about 30 mW) less. Loaded, it does 1.49 times the work and draws 171 mA (about 0.7 W) more; 61 °C is well under the first trip at 75 °C.
+
+Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only. Reading `scaling_cur_freq` with `cat` shows 1008 MHz: the new process starts at half load in the scheduler (`post_init_entity_util_avg`) and raises the clock itself.
+
+- `axp20x_usb_power` cannot set this PMIC's input limit: it uses the AXP20x table, whose last entry (no limit) matches any value. The limit was set for the test by writing register `0x30` from a small module. The vendor u-boot's values are 0 = 900 mA, 1 = 500 mA, else none.
+- There is no `userspace` governor; to fix a frequency, set `scaling_min_freq` and `scaling_max_freq` to it.
+
+Not done: suspend to RAM, and no CPU idle states (the cores only wait for interrupts).
 
 ## What is missing for Cheip OS, in order
 
