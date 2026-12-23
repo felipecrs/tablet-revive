@@ -145,3 +145,4 @@ A copy of the originals is in the owner's private backup folder (copied 2026-12-
 | Vendor U-Boot 2014 for sun8iw15 | Clocks, MMC, RSB, AXP, arisc messages | Not saved | [pocketbook/uboot-b300](https://github.com/pocketbook/uboot-b300) (read 2026-12-22) |
 | Vendor SDK for sun8iw15: U-Boot 2018, boot0 and fes source, display driver | Boot and DRAM entry, `lowlevel_v2x` display | Not saved | [CrealityTech/sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os) (listed 2026-12-22) |
 | Allwinner coprocessor (arisc) firmware source, `plat-sun8iw15p1` | The messages the secure side answers, NMI handling | Not saved | [radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc) (listed 2026-12-22) |
+| XRadio XR829 datasheet V1.4.1 | Wi-Fi/Bluetooth chip: pins, power-up sequence, the 24 MHz and 32 kHz clocks | Not saved | [whycan](https://whycan.com/files/members/3907/XR829_Datasheet_V1.4.1-EN.pdf) (search excerpts read 2026-12-23) |
