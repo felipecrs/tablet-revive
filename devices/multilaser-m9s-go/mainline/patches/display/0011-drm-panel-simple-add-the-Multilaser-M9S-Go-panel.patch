@@ -1,4 +1,4 @@
-From c58f117797ba527eb5d0ded80f42a26f818a2d43 Mon Sep 17 00:00:00 2001
+From 54d3bdcab699f79504463adc42c98ed5cd80f17e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:40 -0300
 Subject: [PATCH 11/13] drm/panel: simple: add the Multilaser M9S-Go panel
@@ -9,14 +9,14 @@ device tree; the panel needs no init commands.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- drivers/gpu/drm/panel/panel-simple.c | 39 ++++++++++++++++++++++++++++
- 1 file changed, 39 insertions(+)
+ drivers/gpu/drm/panel/panel-simple.c | 40 ++++++++++++++++++++++++++++
+ 1 file changed, 40 insertions(+)
 
 diff --git a/drivers/gpu/drm/panel/panel-simple.c b/drivers/gpu/drm/panel/panel-simple.c
-index bf2e1dd88..947d5a5dd 100644
+index bf2e1dd88..10b48bbfa 100644
 --- a/drivers/gpu/drm/panel/panel-simple.c
 +++ b/drivers/gpu/drm/panel/panel-simple.c
-@@ -3601,6 +3601,42 @@ static const struct panel_desc multi_inno_mi0700a2t_30 = {
+@@ -3601,6 +3601,43 @@ static const struct panel_desc multi_inno_mi0700a2t_30 = {
  	.connector_type = DRM_MODE_CONNECTOR_LVDS,
  };
  
@@ -53,13 +53,14 @@ index bf2e1dd88..947d5a5dd 100644
 +		.unprepare = 500,
 +	},
 +	.bus_format = MEDIA_BUS_FMT_RGB666_1X18,
++	.bus_flags = DRM_BUS_FLAG_DE_HIGH | DRM_BUS_FLAG_PIXDATA_DRIVE_POSEDGE,
 +	.connector_type = DRM_MODE_CONNECTOR_DPI,
 +};
 +
  static const struct display_timing multi_inno_mi0700s4t_6_timing = {
  	.pixelclock = { 29000000, 33000000, 38000000 },
  	.hactive = { 800, 800, 800 },
-@@ -6047,6 +6083,9 @@ static const struct of_device_id platform_of_match[] = {
+@@ -6047,6 +6084,9 @@ static const struct of_device_id platform_of_match[] = {
  	}, {
  		.compatible = "multi-inno,mi0700a2t-30",
  		.data = &multi_inno_mi0700a2t_30,
