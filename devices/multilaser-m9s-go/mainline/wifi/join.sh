@@ -1,7 +1,25 @@
-# Runs on the tablet's test kernel, sent by `tablet-revive wifi-join` after wifi/scan.sh loaded the
-# driver: join the network in /wpa.conf, stay connected and check that the internet answers.
+# Sent by `tablet-revive wifi-join` to the tablet: join the network in /wpa.conf, stay connected and
+# check that the internet answers. On the test kernel, after wifi/scan.sh loaded the driver; on the
+# system on the SD card, which loads it at boot, the network is saved in NetworkManager.
 # Network names and MAC addresses are never printed.
 [ -d /sys/class/net/wlan0 ] || { echo "no wlan0: load the driver first (wifi/scan.sh)"; exit 1; }
+
+# /wpa.conf holds the name in hex and the derived key, never the password
+if command -v nmcli >/dev/null; then
+	name=$(for b in $(sed -n 's/^\tssid=//p' /wpa.conf | sed 's/../& /g'); do printf '%d;' "0x$b"; done)
+	key=$(sed -n 's/^\tpsk=//p' /wpa.conf)
+	rm /wpa.conf
+	(
+		umask 077
+		printf '[connection]\nid=wifi-join\ntype=wifi\n[wifi]\nssid=%s\nhidden=true\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' \
+			"$name" "$key" >/etc/NetworkManager/system-connections/wifi-join.nmconnection
+	)
+	nmcli connection reload
+	# it activates with a DHCP lease, so data flows both ways
+	nmcli --wait 40 connection up wifi-join || exit 1
+	ping -c 10 -s 1400 -W 2 1.1.1.1 | tail -n 3
+	exit 0
+fi
 mv /wpa.conf /wifi/wpa.conf || exit 1
 hide() { sed -E "s/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/<mac>/g; s/(ssid|SSID)=(\"[^\"]*\"|'[^']*')/\1=<hidden>/g"; }
 link() { chroot /wifi /usr/sbin/iw dev wlan0 link; }

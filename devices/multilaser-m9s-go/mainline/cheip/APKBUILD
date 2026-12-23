@@ -6,7 +6,9 @@ pkgdesc="Cheip OS: Multilaser M9S-Go device settings and USB test access"
 url="https://github.com/cheipstudio-cmyk/cheip-os"
 arch="noarch"
 license="GPL-3.0-or-later"
-depends="cheip-shell busybox-extras dropbear kexec-tools openrc" # openrc first, or post-install has no rc-update
+# openrc first, or post-install has no rc-update. nftables brings postmarketOS's firewall, which
+# otherwise comes with postmarketos-base-ui, not installed here
+depends="cheip-shell busybox-extras dropbear kexec-tools openrc nftables"
 install="$pkgname.post-install"
 options="!check"
 source="
@@ -17,17 +19,26 @@ source="
 	a50-usb-ssh
 	a50-usb.initd
 	data.json
+	a50.alsa
+	a50.nft
+	a50-nm.conf
 "
 
 package() {
-	# Screen timeout "Never" (5) for a new user, next to the shell's other first-start settings.
-	# Cheip turns the screen off after 30 s and only a power button wakes it, which this port
-	# does not have yet. TODO: drop screen_timeout once the port reports KEY_POWER (no issue yet).
+	# the shell's first-start settings for a new user
 	install -Dm644 "$srcdir"/data.json "$pkgdir"/etc/skel/.local/share/cheip/data.json
 	# the test initramfs switches to a root that has this file
 	install -Dm644 "$srcdir"/a50-root "$pkgdir"/etc/a50-root
 	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	# Wi-Fi, sound and clock setup at every boot
 	install -Dm755 "$srcdir"/a50.start "$pkgdir"/etc/local.d/a50.start
+	install -Dm644 "$srcdir"/a50.alsa "$pkgdir"/etc/alsa/conf.d/50-a50.conf
+	install -Dm644 "$srcdir"/a50.nft "$pkgdir"/etc/nftables.d/02_a50_usb_only.nft
+	install -Dm644 "$srcdir"/a50-nm.conf "$pkgdir"/etc/NetworkManager/conf.d/50-a50.conf
+	# Cheip's switch for its own "remote repairs" login: its developer's key would get root over the
+	# USB cable, and its dropbear races ours for port 22
+	mkdir -p "$pkgdir"/var/lib/cheip
+	: >"$pkgdir"/var/lib/cheip/remote-off
 	# A root shell on 172.16.42.1:2323 and ssh without a password, on the USB
 	# cable only: tablet-revive drives the tablet through them
 	install -Dm755 "$srcdir"/a50-usb-shell "$pkgdir"/usr/libexec/a50/usb-shell

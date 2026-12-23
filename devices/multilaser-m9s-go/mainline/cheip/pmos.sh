@@ -13,6 +13,10 @@ sudo chown builder /work
 src=/work/src/pmbootstrap-$pmbootstrap_tag
 [ -d "$src" ] || git clone -q --depth 1 -b $pmbootstrap_tag https://gitlab.nura.eco/nura/pmbootstrap.git "$src"
 pmb() { "$src/pmbootstrap.py" -c /work/pmbootstrap_v3.cfg -w "$work" "$@"; }
+# TODO: drop the patch once pmbootstrap reads a field that Alpine's index splits over two lines.
+# No issue yet: the draft is in README.md.
+git -C "$src" checkout -qf .
+git -C "$src" apply /cheip/pmbootstrap-split-fields.patch
 
 # pmaports, only the pinned commit (pmbootstrap's own clone takes the whole history)
 [ -d "$aports/.git" ] || {
@@ -67,7 +71,7 @@ pmb build --force --arch armv7 linux-multilaser-m9s-go device-multilaser-m9s-go 
 # TODO: drop xclip once Alpine's wl-clipboard-x11 stops listing `cmd:xclip` in provides=, which
 # clashes with the automatic cmd:xclip=<version> and makes apk refuse it (pulled in by waydroid's
 # py3-pyclip). No issue yet: the draft is in README.md.
-pmb -y install --zap --single-partition --no-sshd --no-firewall \
+pmb -y install --zap --single-partition --no-sshd \
 	--password "$(openssl rand -hex 16)" \
 	--add postmarketos-ui-cheip,cheip-device-multilaser-m9s-go,xclip
 pmb shutdown

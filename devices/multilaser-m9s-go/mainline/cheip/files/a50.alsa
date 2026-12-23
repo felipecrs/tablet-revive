@@ -1,0 +1,14 @@
+# Cheip's volume slider drives a control called "Master", which this card doesn't have: name the
+# headphone output's controls so, which also feed the speaker amplifier. A later /etc/asound.conf
+# (Cheip writes one to send sound to Bluetooth) overrides this.
+ctl.!default {
+	type remap
+	child {
+		type hw
+		card 0
+	}
+	remap {
+		"name='Headphone Playback Volume'" "name='Master Playback Volume'"
+		"name='Headphone Playback Switch'" "name='Master Playback Switch'"
+	}
+}

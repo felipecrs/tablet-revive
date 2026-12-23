@@ -39,7 +39,10 @@ for patch in "$here"/patches/*.patch; do
 	fi
 done
 
-bash "$here/../docker.sh" bash -c "make -s -j\$(nproc) -C '$linux' M='$mod' CC='ccache arm-linux-gnueabihf-gcc' \
+# clean first: kbuild keeps an out-of-tree module's objects across a changed kernel config, and they
+# then disagree with the kernel about its structs (seen with CONFIG_IPV6; ccache makes it quick)
+bash "$here/../docker.sh" bash -c "make -s -C '$linux' M='$mod' ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- clean &&
+	make -s -j\$(nproc) -C '$linux' M='$mod' CC='ccache arm-linux-gnueabihf-gcc' \
 	ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- CONFIG_XR829_WLAN=m modules"
 
 context=$(mktemp -d)

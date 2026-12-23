@@ -1,0 +1,13 @@
+--- a/pmb/core/apk_package.py
++++ b/pmb/core/apk_package.py
+@@ -60,6 +60,10 @@ class ApkPackage:
+             key = apkindex_map.get(line[0])
+             if not key:
+                 continue
++            # apk splits a field longer than 32 KiB over several lines with the same letter
++            if key in ret and key in ("provides", "depends"):
++                ret[key] += " " + line[2:]
++                continue
+             if key in ret:
+                 raise RuntimeError(f"Key {key} specified twice in block: {ret}")
+             if key in required_apkindex_keys:
