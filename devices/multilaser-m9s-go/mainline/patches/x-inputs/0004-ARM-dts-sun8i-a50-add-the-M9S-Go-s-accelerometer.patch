@@ -1,0 +1,67 @@
+From a51f2bd753c65125aca2bd335cc13bafd4de89c4 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:54:37 -0300
+Subject: [PATCH 4/5] ARM: dts: sun8i-a50: add the M9S-Go's accelerometer
+
+An SC7A20 at 0x19 on I2C1 (PH2, PH3).
+
+Signed-off-by: builder <builder@localhost>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts   | 17 +++++++++++++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi      |  8 ++++++++
+ 2 files changed, 25 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index b3a9e65f6..6a16649b4 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -340,6 +340,23 @@ touchscreen@40 {
+ 	};
+ };
+ 
++/*
++ * The accelerometer (gsensor of the stock tree). The stock system polls it, so
++ * no interrupt is wired here. The matrix maps it to the panel's native,
++ * landscape orientation.
++ */
++&i2c1 {
++	status = "okay";
++
++	accelerometer@19 {
++		compatible = "silan,sc7a20";
++		reg = <0x19>;
++		mount-matrix = "0", "-1", "0",
++			       "1", "0", "0",
++			       "0", "0", "1";
++	};
++};
++
+ &mmc0 {
+ 	vmmc-supply = <&reg_sd_vcc>;
+ 	bus-width = <4>;
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 1fbaabeb5..38b447f9e 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -328,6 +328,12 @@ i2c0_pins: i2c0-pins {
+ 				bias-pull-up;
+ 			};
+ 
++			i2c1_pins: i2c1-pins {
++				pins = "PH2", "PH3";
++				function = "i2c1";
++				bias-pull-up;
++			};
++
+ 			uart0_pb_pins: uart0-pb-pins {
+ 				pins = "PB9", "PB10";
+ 				function = "uart0";
+@@ -499,6 +505,8 @@ i2c1: i2c@5002400 {
+ 			interrupts = <GIC_SPI 35 IRQ_TYPE_LEVEL_HIGH>;
+ 			clocks = <&ccu CLK_BUS_I2C1>;
+ 			resets = <&ccu RST_BUS_I2C1>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&i2c1_pins>;
+ 			status = "disabled";
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
