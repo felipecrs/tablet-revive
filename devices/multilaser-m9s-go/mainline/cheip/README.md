@@ -54,7 +54,9 @@ Limits:
 - The rule that keeps the USB logins off the Wi-Fi was not tested from a network.
 - The clock is right only after a first network time sync (or setting it by hand), which the RTC then keeps. It was 86 s slow after an hour in Android, cause not looked into; a network sync corrects it.
 - The volume is not saved across reboots.
-- No headphone jack, Bluetooth, sensors or camera. The `bluetooth` and `modemmanager` services fail.
+- The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Everything above was checked on images from before them.
+- No camera. The `modemmanager` service fails (there is no modem).
+- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
 
 ## Issues not filed yet
 

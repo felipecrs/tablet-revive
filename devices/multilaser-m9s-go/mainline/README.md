@@ -79,7 +79,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, Bluetooth, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
@@ -399,7 +399,9 @@ tablet-revive shell --file devices/multilaser-m9s-go/mainline/xr829-bt/scan.sh
 
 The chip holds no Bluetooth address, so `xr829-bt` makes up a locally administered one at each start; `-a` sets a fixed one.
 
-Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Not tested: pairing, audio, and Bluetooth while Wi-Fi is in use.
+Blocking the chip's rfkill (`rfkill block bluetooth`, or airplane mode) drives its reset line and so loses the firmware. `xr829-bt` exits once the rfkill is unblocked again, and whatever started it has to start it anew. On the Cheip card that is the `a50-bluetooth` service, which also gives it an address derived from the chip ID.
+
+Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
 
 ## What is missing for Cheip OS, in order
 
