@@ -1,0 +1,1003 @@
+From f2fb73f476c4ac7fce2ef431dbd9daa143de3b3c Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:18:58 -0300
+Subject: [PATCH 1/3] net: wireless: xr829: take power and interrupt from the
+ device tree
+
+The vendor platform code calls into Allwinner BSP services that mainline does
+not have. Power and reset now come from the MMC power sequence, and the
+out-of-band interrupt from the SDIO function's node; without one, the card
+interrupt is used. Remove the stubs, the Bluetooth power debugfs file and the
+custom MAC address hook.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/net/wireless/xr829/Makefile         |   1 -
+ drivers/net/wireless/xr829/wlan/bsp_stubs.c | 512 --------------------
+ drivers/net/wireless/xr829/wlan/debug.c     |  10 -
+ drivers/net/wireless/xr829/wlan/main.c      |   7 -
+ drivers/net/wireless/xr829/wlan/platform.c  | 129 ++---
+ drivers/net/wireless/xr829/wlan/platform.h  |  40 +-
+ drivers/net/wireless/xr829/wlan/sbus.h      |   1 +
+ drivers/net/wireless/xr829/wlan/sdio.c      |  88 ++--
+ 8 files changed, 72 insertions(+), 716 deletions(-)
+ delete mode 100644 drivers/net/wireless/xr829/wlan/bsp_stubs.c
+
+diff --git a/drivers/net/wireless/xr829/Makefile b/drivers/net/wireless/xr829/Makefile
+index 466ce87..62104bd 100644
+--- a/drivers/net/wireless/xr829/Makefile
++++ b/drivers/net/wireless/xr829/Makefile
+@@ -34,7 +34,6 @@ xr829-y := \
+ 	wlan/ap.o \
+ 	wlan/scan.o \
+ 	wlan/platform.o \
+-	wlan/bsp_stubs.o \
+ 	wlan/sdio.o \
+ 	wlan/debug.o \
+ 	wlan/etf.o \
+diff --git a/drivers/net/wireless/xr829/wlan/bsp_stubs.c b/drivers/net/wireless/xr829/wlan/bsp_stubs.c
+deleted file mode 100644
+index 94f4aee..0000000
+--- a/drivers/net/wireless/xr829/wlan/bsp_stubs.c
++++ /dev/null
+@@ -1,512 +0,0 @@
+-/* Stub implementations for BSP platform functions not available in mainline kernel */
+-#include <linux/module.h>
+-#include <linux/clk.h>
+-#include <linux/err.h>
+-#include <linux/gpio.h>
+-#include <linux/of_address.h>
+-#include <linux/of_gpio.h>
+-#include <linux/delay.h>
+-#include <linux/mmc/host.h>
+-#include <linux/interrupt.h>
+-#include <linux/of_irq.h>
+-#include <linux/io.h>
+-#include <linux/platform_device.h>
+-#include <linux/sched.h>
+-#include <net/cfg80211.h>
+-
+-/* Forward declarations for stub functions provided by this file */
+-void sunxi_wlan_set_power(bool on);
+-int sunxi_wlan_get_bus_index(void);
+-int sunxi_wlan_get_oob_irq(int *irq_flags, int *wakeup_enable);
+-void sunxi_bluetooth_set_power(bool on_off);
+-int sunxi_mmc_check_r1_ready(struct mmc_host *mmc, unsigned int ms);
+-void sunxi_mmc_rescan_card(unsigned int id);
+-void ieee80211_led_assoc(struct net_device *dev, bool assoc);
+-void ieee80211_led_init(struct net_device *dev);
+-void ieee80211_led_exit(struct net_device *dev);
+-void ieee80211_alloc_led_names(struct net_device *dev);
+-void ieee80211_free_led_names(struct net_device *dev);
+-void ieee80211_led_radio(struct net_device *dev, bool enabled);
+-void ieee80211_mod_tpt_led_trig(struct net_device *dev, unsigned int types_on, unsigned int types_off);
+-int get_custom_mac_address(int fmt, char *name, char *mac_addr);
+-int sched_setscheduler(struct task_struct *p, int policy, const struct sched_param *param);
+-
+-#define XR829_RTC_LOSC_OUT_GATING	0x60
+-#define XR829_RTC_LOSC_OUT_SRC_MASK	GENMASK(2, 1)
+-#define XR829_RTC_LOSC_OUT_SRC_HOSC32K	(2 << 1)
+-#define XR829_RTC_LOSC_OUT_GATE		BIT(0)
+-#define XR829_RTC_HOSC32K_OUT_GATE	BIT(16)
+-#define XR829_BT_RSTN_FALLBACK_GPIO	205 /* PG13 on H616 */
+-
+-static bool xr829_board_inited;
+-static int xr829_wlan_bus = 1;
+-static int xr829_wlan_regon_gpio = -EINVAL;
+-static bool xr829_wlan_regon_assert = true;
+-static bool xr829_wlan_regon_requested;
+-static int xr829_wlan_hostwake_gpio = -EINVAL;
+-static bool xr829_wlan_hostwake_assert = true;
+-static bool xr829_wlan_hostwake_requested;
+-static int xr829_bt_rstn_gpio = -EINVAL;
+-static bool xr829_bt_rstn_assert = true;
+-static bool xr829_bt_rstn_requested;
+-static int xr829_bt_hostwake_gpio = -EINVAL;
+-static bool xr829_bt_hostwake_assert = true;
+-static bool xr829_bt_hostwake_requested;
+-static int xr829_bt_wake_gpio = -EINVAL;
+-static bool xr829_bt_wake_assert = true;
+-static bool xr829_bt_wake_requested;
+-static struct clk *xr829_lpo_clk;
+-static bool xr829_lpo_clk_enabled;
+-static bool xr829_rtc_hosc32k_selected;
+-
+-static void xr829_select_rtc_hosc32k_fanout(void)
+-{
+-	struct device_node *np;
+-	void __iomem *base;
+-	u32 old, val;
+-
+-	if (xr829_rtc_hosc32k_selected)
+-		return;
+-	xr829_rtc_hosc32k_selected = true;
+-
+-	np = of_find_compatible_node(NULL, NULL, "allwinner,sun50i-h616-rtc");
+-	if (!np)
+-		np = of_find_compatible_node(NULL, NULL, "allwinner,sun50i-h6-rtc");
+-	if (!np) {
+-		pr_warn("xr829: RTC node not found, cannot select hosc32k fanout\n");
+-		return;
+-	}
+-
+-	base = of_iomap(np, 0);
+-	of_node_put(np);
+-	if (!base) {
+-		pr_warn("xr829: failed to map RTC registers for hosc32k fanout\n");
+-		return;
+-	}
+-
+-	old = readl(base + XR829_RTC_LOSC_OUT_GATING);
+-	val = old & ~XR829_RTC_LOSC_OUT_SRC_MASK;
+-	val |= XR829_RTC_LOSC_OUT_SRC_HOSC32K |
+-	       XR829_RTC_LOSC_OUT_GATE |
+-	       XR829_RTC_HOSC32K_OUT_GATE;
+-	writel(val, base + XR829_RTC_LOSC_OUT_GATING);
+-	val = readl(base + XR829_RTC_LOSC_OUT_GATING);
+-	iounmap(base);
+-
+-	pr_info("xr829: RTC 32K fanout source hosc32k 0x%08x -> 0x%08x\n",
+-		old, val);
+-}
+-
+-static void xr829_board_init(void)
+-{
+-	struct device_node *np;
+-	/* of_gpio_flags removed in 6.18 */
+-	u32 busnum;
+-	int ret;
+-
+-	if (xr829_board_inited)
+-		return;
+-	xr829_board_inited = true;
+-
+-	np = of_find_compatible_node(NULL, NULL, "allwinner,sunxi-wlan");
+-	if (!np) {
+-		pr_info("xr829: allwinner,sunxi-wlan node not found, using DT fallbacks\n");
+-	} else {
+-		if (!of_property_read_u32(np, "wlan_busnum", &busnum))
+-			xr829_wlan_bus = busnum;
+-
+-		xr829_wlan_regon_gpio = of_get_named_gpio(np, "wlan_regon", 0);
+-	}
+-	if (gpio_is_valid(xr829_wlan_regon_gpio)) {
+-		xr829_wlan_regon_assert = true; /* default active-high */
+-		ret = gpio_request(xr829_wlan_regon_gpio, "wlan_regon");
+-		if (ret && ret != -EBUSY) {
+-			pr_warn("xr829: failed to request wlan_regon GPIO %d: %d\n",
+-				xr829_wlan_regon_gpio, ret);
+-		} else {
+-			xr829_wlan_regon_requested = !ret;
+-			ret = gpio_direction_output(xr829_wlan_regon_gpio,
+-						    !xr829_wlan_regon_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to set wlan_regon GPIO %d inactive: %d\n",
+-					xr829_wlan_regon_gpio, ret);
+-		}
+-	}
+-
+-	if (np)
+-		xr829_wlan_hostwake_gpio = of_get_named_gpio(np, "wlan_hostwake",
+-									   0);
+-	if (gpio_is_valid(xr829_wlan_hostwake_gpio)) {
+-		xr829_wlan_hostwake_assert = true /* active-high */;
+-		ret = gpio_request(xr829_wlan_hostwake_gpio, "wlan_hostwake");
+-		if (ret && ret != -EBUSY) {
+-			pr_warn("xr829: failed to request wlan_hostwake GPIO %d: %d\n",
+-				xr829_wlan_hostwake_gpio, ret);
+-		} else {
+-			xr829_wlan_hostwake_requested = !ret;
+-			ret = gpio_direction_input(xr829_wlan_hostwake_gpio);
+-			if (ret)
+-				pr_warn("xr829: failed to set wlan_hostwake GPIO %d input: %d\n",
+-					xr829_wlan_hostwake_gpio, ret);
+-		}
+-	}
+-
+-	{
+-		struct device_node *bt_np;
+-
+-		bt_np = of_find_compatible_node(NULL, NULL, "allwinner,sunxi-bt");
+-		if (bt_np) {
+-			xr829_bt_rstn_gpio = of_get_named_gpio(bt_np,
+-								    "bt_rst_n", 0);
+-			if (gpio_is_valid(xr829_bt_rstn_gpio))
+-				xr829_bt_rstn_assert = true /* active-high */;
+-			of_node_put(bt_np);
+-		}
+-	}
+-
+-	{
+-		struct device_node *btlpm_np;
+-
+-		btlpm_np = of_find_compatible_node(NULL, NULL,
+-						   "allwinner,sunxi-btlpm");
+-		if (btlpm_np) {
+-			xr829_bt_wake_gpio = of_get_named_gpio(btlpm_np,
+-								    "bt_wake", 0);
+-			if (gpio_is_valid(xr829_bt_wake_gpio))
+-				xr829_bt_wake_assert = true /* active-high */;
+-
+-			xr829_bt_hostwake_gpio = of_get_named_gpio(btlpm_np,
+-									"bt_hostwake", 0);
+-			if (gpio_is_valid(xr829_bt_hostwake_gpio))
+-				xr829_bt_hostwake_assert = true /* active-high */;
+-
+-			of_node_put(btlpm_np);
+-		}
+-	}
+-
+-	if (!gpio_is_valid(xr829_bt_rstn_gpio))
+-		xr829_bt_rstn_gpio = XR829_BT_RSTN_FALLBACK_GPIO;
+-	/*
+-	 * Yuzuki Chameleon wires only BT_RSTN (PG13) to the SoC. XR829
+-	 * BT_WAKE/HOSTWAKE are pulled up on the module side and are not
+-	 * connected to H616 GPIOs, so do not invent PG16/PG17 fallbacks.
+-	 */
+-
+-	if (gpio_is_valid(xr829_bt_rstn_gpio)) {
+-		ret = gpio_request(xr829_bt_rstn_gpio, "bt_rst_n");
+-		if (ret && ret != -EBUSY) {
+-			pr_warn("xr829: failed to request bt_rst_n GPIO %d: %d\n",
+-				xr829_bt_rstn_gpio, ret);
+-		} else {
+-			xr829_bt_rstn_requested = !ret;
+-			ret = gpio_direction_output(xr829_bt_rstn_gpio,
+-						    !xr829_bt_rstn_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to set bt_rst_n GPIO %d inactive: %d\n",
+-					xr829_bt_rstn_gpio, ret);
+-		}
+-	}
+-
+-	if (gpio_is_valid(xr829_bt_hostwake_gpio)) {
+-		ret = gpio_request(xr829_bt_hostwake_gpio, "bt_hostwake");
+-		if (ret && ret != -EBUSY) {
+-			pr_warn("xr829: failed to request bt_hostwake GPIO %d: %d\n",
+-				xr829_bt_hostwake_gpio, ret);
+-		} else {
+-			xr829_bt_hostwake_requested = !ret;
+-			ret = gpio_direction_input(xr829_bt_hostwake_gpio);
+-			if (ret)
+-				pr_warn("xr829: failed to set bt_hostwake GPIO %d input: %d\n",
+-					xr829_bt_hostwake_gpio, ret);
+-		}
+-	}
+-
+-	if (gpio_is_valid(xr829_bt_wake_gpio)) {
+-		ret = gpio_request(xr829_bt_wake_gpio, "bt_wake");
+-		if (ret && ret != -EBUSY) {
+-			pr_warn("xr829: failed to request bt_wake GPIO %d: %d\n",
+-				xr829_bt_wake_gpio, ret);
+-		} else {
+-			xr829_bt_wake_requested = !ret;
+-			ret = gpio_direction_output(xr829_bt_wake_gpio,
+-						    !xr829_bt_wake_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to set bt_wake GPIO %d inactive: %d\n",
+-					xr829_bt_wake_gpio, ret);
+-		}
+-	}
+-
+-	if (np)
+-		xr829_lpo_clk = of_clk_get(np, 0);
+-	if (IS_ERR(xr829_lpo_clk)) {
+-		pr_info("xr829: optional 32K LPO clock not available: %ld\n",
+-			PTR_ERR(xr829_lpo_clk));
+-		xr829_lpo_clk = NULL;
+-	}
+-
+-	pr_info("xr829: board wlan bus=%d regon=%d/%s hostwake=%d/%s bt_rstn=%d/%s bt_wake=%d/%s bt_hostwake=%d/%s lpo=%s\n",
+-		xr829_wlan_bus,
+-		xr829_wlan_regon_gpio,
+-		xr829_wlan_regon_assert ? "active-high" : "active-low",
+-		xr829_wlan_hostwake_gpio,
+-		xr829_wlan_hostwake_assert ? "active-high" : "active-low",
+-		xr829_bt_rstn_gpio,
+-		xr829_bt_rstn_assert ? "active-high" : "active-low",
+-		xr829_bt_wake_gpio,
+-		xr829_bt_wake_assert ? "active-high" : "active-low",
+-		xr829_bt_hostwake_gpio,
+-		xr829_bt_hostwake_assert ? "active-high" : "active-low",
+-		xr829_lpo_clk ? "present" : "absent");
+-
+-	of_node_put(np);
+-}
+-
+-/* WiFi power/control shim for kernels that do not bind sunxi-rfkill. */
+-void sunxi_wlan_set_power(bool on)
+-{
+-	int ret;
+-
+-	xr829_board_init();
+-
+-	if (on) {
+-		xr829_select_rtc_hosc32k_fanout();
+-		if (xr829_lpo_clk && !xr829_lpo_clk_enabled) {
+-			xr829_select_rtc_hosc32k_fanout();
+-			ret = clk_prepare_enable(xr829_lpo_clk);
+-			if (ret)
+-				pr_warn("xr829: failed to enable 32K LPO clock: %d\n",
+-					ret);
+-			else
+-				xr829_lpo_clk_enabled = true;
+-		}
+-
+-		if (gpio_is_valid(xr829_wlan_regon_gpio)) {
+-			mdelay(10);
+-			ret = gpio_direction_output(xr829_wlan_regon_gpio,
+-						    xr829_wlan_regon_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive wlan_regon GPIO %d: %d\n",
+-					xr829_wlan_regon_gpio, ret);
+-		}
+-
+-		if (gpio_is_valid(xr829_bt_rstn_gpio)) {
+-			mdelay(10);
+-			ret = gpio_direction_output(xr829_bt_rstn_gpio,
+-						    xr829_bt_rstn_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive bt_rst_n GPIO %d active: %d\n",
+-					xr829_bt_rstn_gpio, ret);
+-		}
+-
+-		if (gpio_is_valid(xr829_bt_wake_gpio)) {
+-			mdelay(10);
+-			ret = gpio_direction_output(xr829_bt_wake_gpio,
+-						    xr829_bt_wake_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive bt_wake GPIO %d active: %d\n",
+-					xr829_bt_wake_gpio, ret);
+-		}
+-	} else {
+-		if (gpio_is_valid(xr829_bt_wake_gpio)) {
+-			ret = gpio_direction_output(xr829_bt_wake_gpio,
+-						    !xr829_bt_wake_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive bt_wake GPIO %d inactive: %d\n",
+-					xr829_bt_wake_gpio, ret);
+-		}
+-
+-		if (gpio_is_valid(xr829_wlan_regon_gpio)) {
+-			ret = gpio_direction_output(xr829_wlan_regon_gpio,
+-						    !xr829_wlan_regon_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive wlan_regon GPIO %d inactive: %d\n",
+-					xr829_wlan_regon_gpio, ret);
+-		}
+-
+-		if (gpio_is_valid(xr829_bt_rstn_gpio)) {
+-			ret = gpio_direction_output(xr829_bt_rstn_gpio,
+-						    !xr829_bt_rstn_assert);
+-			if (ret)
+-				pr_warn("xr829: failed to drive bt_rst_n GPIO %d inactive: %d\n",
+-					xr829_bt_rstn_gpio, ret);
+-		}
+-	}
+-
+-	pr_info("xr829: wlan board power %s (regon=%d bt_rstn=%d bt_wake=%d lpo=%s)\n",
+-		on ? "on" : "off", xr829_wlan_regon_gpio, xr829_bt_rstn_gpio,
+-		xr829_bt_wake_gpio,
+-		xr829_lpo_clk_enabled ? "enabled" : "disabled");
+-}
+-EXPORT_SYMBOL_GPL(sunxi_wlan_set_power);
+-
+-/* Return mmc1 bus index for XR829 */
+-int sunxi_wlan_get_bus_index(void)
+-{
+-	xr829_board_init();
+-	return xr829_wlan_bus;
+-}
+-EXPORT_SYMBOL_GPL(sunxi_wlan_get_bus_index);
+-
+-/* OOB IRQ - get from device tree wifi node */
+-int sunxi_wlan_get_oob_irq(int *irq_flags, int *wakeup_enable)
+-{
+-	struct device_node *np;
+-	int irq;
+-
+-	xr829_board_init();
+-
+-	if (gpio_is_valid(xr829_wlan_hostwake_gpio)) {
+-		irq = gpio_to_irq(xr829_wlan_hostwake_gpio);
+-		if (irq < 0) {
+-			pr_warn("xr829: failed to map hostwake GPIO %d to IRQ: %d\n",
+-				xr829_wlan_hostwake_gpio, irq);
+-			return -1;
+-		}
+-
+-		pr_info("xr829: got OOB IRQ %d from allwinner,sunxi-wlan hostwake GPIO %d\n",
+-			irq, xr829_wlan_hostwake_gpio);
+-		if (irq_flags) {
+-			*irq_flags = IRQF_SHARED |
+-				(xr829_wlan_hostwake_assert ?
+-				 IRQF_TRIGGER_HIGH : IRQF_TRIGGER_LOW);
+-			pr_info("xr829: using OOB IRQ flags 0x%x (%s hostwake)\n",
+-				*irq_flags,
+-				xr829_wlan_hostwake_assert ? "active-high" :
+-							     "active-low");
+-		}
+-		if (wakeup_enable)
+-			*wakeup_enable = 1;
+-
+-		return irq;
+-	}
+-
+-	np = of_find_compatible_node(NULL, NULL, "xradio,xr829");
+-	if (!np) {
+-		pr_warn("xr829: wifi node not found in DT\n");
+-		return -1;
+-	}
+-
+-	irq = irq_of_parse_and_map(np, 0);
+-	if (!irq) {
+-		pr_warn("xr829: failed to parse IRQ from DT\n");
+-		return -1;
+-	}
+-
+-	pr_info("xr829: got OOB IRQ %d from DT\n", irq);
+-
+-	if (irq_flags) {
+-		*irq_flags = IRQF_TRIGGER_HIGH | IRQF_SHARED;
+-		pr_info("xr829: using OOB IRQ flags 0x%x (active-high hostwake)\n",
+-			*irq_flags);
+-	}
+-	if (wakeup_enable)
+-		*wakeup_enable = 1;
+-
+-	return irq;
+-}
+-EXPORT_SYMBOL_GPL(sunxi_wlan_get_oob_irq);
+-
+-void sunxi_bluetooth_set_power(bool on_off)
+-{
+-	int ret;
+-
+-	xr829_board_init();
+-
+-	if (!gpio_is_valid(xr829_bt_rstn_gpio))
+-		return;
+-
+-	if (gpio_is_valid(xr829_bt_wake_gpio)) {
+-		ret = gpio_direction_output(xr829_bt_wake_gpio,
+-					    on_off ? xr829_bt_wake_assert :
+-						     !xr829_bt_wake_assert);
+-		if (ret)
+-			pr_warn("xr829: failed to drive bt_wake GPIO %d %s: %d\n",
+-				xr829_bt_wake_gpio,
+-				on_off ? "active" : "inactive", ret);
+-	}
+-
+-	ret = gpio_direction_output(xr829_bt_rstn_gpio,
+-				    on_off ? xr829_bt_rstn_assert :
+-					     !xr829_bt_rstn_assert);
+-	if (ret)
+-		pr_warn("xr829: failed to drive bt_rst_n GPIO %d %s: %d\n",
+-			xr829_bt_rstn_gpio, on_off ? "active" : "inactive", ret);
+-	else
+-		pr_info("xr829: bluetooth board power %s (bt_rstn=%d bt_wake=%d)\n",
+-			on_off ? "on" : "off", xr829_bt_rstn_gpio,
+-			xr829_bt_wake_gpio);
+-}
+-EXPORT_SYMBOL_GPL(sunxi_bluetooth_set_power);
+-
+-int sunxi_mmc_check_r1_ready(struct mmc_host *mmc, unsigned int ms) { return 0; }
+-EXPORT_SYMBOL_GPL(sunxi_mmc_check_r1_ready);
+-
+-void sunxi_mmc_rescan_card(unsigned int id)
+-{
+-	static const char * const mmc_device_names[] = {
+-		"4020000.mmc",
+-		"4021000.mmc",
+-		"4022000.mmc",
+-		"4023000.mmc",
+-	};
+-	struct device *dev;
+-	struct mmc_host *host;
+-
+-	if (id >= ARRAY_SIZE(mmc_device_names)) {
+-		pr_warn("xr829: invalid mmc bus id %u for rescan\n", id);
+-		return;
+-	}
+-
+-	dev = bus_find_device_by_name(&platform_bus_type, NULL,
+-				      mmc_device_names[id]);
+-	if (!dev) {
+-		pr_warn("xr829: mmc device %s not found for rescan\n",
+-			mmc_device_names[id]);
+-		return;
+-	}
+-
+-	host = platform_get_drvdata(to_platform_device(dev));
+-	if (host) {
+-		pr_info("xr829: triggering %s rescan via %s\n",
+-			mmc_hostname(host), mmc_device_names[id]);
+-		mmc_detect_change(host, 0);
+-	} else {
+-		pr_warn("xr829: mmc device %s has no host drvdata\n",
+-			mmc_device_names[id]);
+-	}
+-
+-	put_device(dev);
+-}
+-EXPORT_SYMBOL_GPL(sunxi_mmc_rescan_card);
+-
+-/* LED stubs - not critical for WiFi operation */
+-void ieee80211_led_assoc(struct net_device *dev, bool assoc) {}
+-EXPORT_SYMBOL_GPL(ieee80211_led_assoc);
+-void ieee80211_led_init(struct net_device *dev) {}
+-EXPORT_SYMBOL_GPL(ieee80211_led_init);
+-void ieee80211_led_exit(struct net_device *dev) {}
+-EXPORT_SYMBOL_GPL(ieee80211_led_exit);
+-void ieee80211_alloc_led_names(struct net_device *dev) {}
+-EXPORT_SYMBOL_GPL(ieee80211_alloc_led_names);
+-
+-/* sched_setscheduler - not exported to modules, stub it */
+-int sched_setscheduler(struct task_struct *p, int policy, const struct sched_param *param)
+-{
+-	return 0;
+-}
+-EXPORT_SYMBOL_GPL(sched_setscheduler);
+-
+-/* Additional LED stubs */
+-void ieee80211_free_led_names(struct net_device *dev) {}
+-EXPORT_SYMBOL_GPL(ieee80211_free_led_names);
+-void ieee80211_led_radio(struct net_device *dev, bool enabled) {}
+-EXPORT_SYMBOL_GPL(ieee80211_led_radio);
+-void ieee80211_mod_tpt_led_trig(struct net_device *dev, unsigned int types_on, unsigned int types_off) {}
+-EXPORT_SYMBOL_GPL(ieee80211_mod_tpt_led_trig);
+-
+-/* MAC address - always return -1 (no custom MAC source) */
+-int get_custom_mac_address(int fmt, char *name, char *mac_addr)
+-{
+-	return -1;
+-}
+-EXPORT_SYMBOL_GPL(get_custom_mac_address);
+diff --git a/drivers/net/wireless/xr829/wlan/debug.c b/drivers/net/wireless/xr829/wlan/debug.c
+index 6b47488..d7aa7ee 100644
+--- a/drivers/net/wireless/xr829/wlan/debug.c
++++ b/drivers/net/wireless/xr829/wlan/debug.c
+@@ -23,14 +23,6 @@
+ #include "bh.h"
+ #include "debug.h"
+ 
+-extern void sunxi_bluetooth_set_power(bool on_off);
+-
+-static int bt_power_set(void *data, u64 val)
+-{
+-	sunxi_bluetooth_set_power(val != 0);
+-	return 0;
+-}
+-DEFINE_DEBUGFS_ATTRIBUTE(bt_power_fops, NULL, bt_power_set, "%llu\n");
+ #ifdef SUPPORT_FW_DBG_INF
+ #include "fw_dbg_inf.h"
+ #endif
+@@ -3774,8 +3766,6 @@ int xradio_host_dbg_init(void)
+ 	debugfs_create_u32("tx_burst_limit", S_IRUSR | S_IWUSR,
+ 				   debugfs_host, &tx_burst_limit);
+ 
+-	debugfs_create_file("bt_power", S_IWUSR, debugfs_host,
+-			    NULL, &bt_power_fops);
+ 
+ #ifdef ERROR_HANG_DRIVER
+ 	debugfs_create_u8("error_hang_driver", S_IRUSR | S_IWUSR,
+diff --git a/drivers/net/wireless/xr829/wlan/main.c b/drivers/net/wireless/xr829/wlan/main.c
+index 6c4f2e9..c4b7205 100644
+--- a/drivers/net/wireless/xr829/wlan/main.c
++++ b/drivers/net/wireless/xr829/wlan/main.c
+@@ -503,8 +503,6 @@ static int get_mac_addr_form_efuse(struct xradio_common *hw_priv, u8 *dest_macad
+ }
+ 
+ 
+-extern int get_custom_mac_address(int fmt, char *name, char *addr);
+-
+ static void xradio_get_mac_addrs(struct xradio_common *hw_priv, u8 *macaddr)
+ {
+ 	int ret = 0;
+@@ -524,11 +522,6 @@ static void xradio_get_mac_addrs(struct xradio_common *hw_priv, u8 *macaddr)
+ 		xradio_dbg(XRADIO_DBG_NIY, "Use efuse Mac addr!\n");
+ 	}
+ 
+-	if (ret < 0 || !MACADDR_VAILID(macaddr)) {
+-		ret = get_custom_mac_address(1, "wifi", macaddr);
+-		xradio_dbg(XRADIO_DBG_NIY, "Use system Mac addr!\n");
+-	}
+-
+ 	/* Use random value to set mac addr */
+ 	if (ret < 0 || !MACADDR_VAILID(macaddr)) {
+ 		xradio_dbg(XRADIO_DBG_NIY, "Use random Mac addr!\n");
+diff --git a/drivers/net/wireless/xr829/wlan/platform.c b/drivers/net/wireless/xr829/wlan/platform.c
+index 9ac189d..ebb8e19 100644
+--- a/drivers/net/wireless/xr829/wlan/platform.c
++++ b/drivers/net/wireless/xr829/wlan/platform.c
+@@ -1,102 +1,52 @@
+ /*
+- * platform interfaces for XRadio drivers
++ * Platform glue for the XR829 on a mainline kernel.
++ *
++ * Power, the enable lines and the 32 kHz clock come from the MMC host's power
++ * sequence (mmc-pwrseq-simple) and the MMC core detects the card, so the
++ * vendor's power and rescan hooks have nothing to do. When the device tree
++ * gives the SDIO function an interrupt (the chip's host wake line), it is used
++ * instead of the in-band SDIO interrupt, as the vendor driver does.
+  *
+  * Copyright (c) 2013, XRadio
+- * Author: XRadio
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 as
+  * published by the Free Software Foundation.
+  */
+-#include <linux/version.h>
+-#include <linux/module.h>
+-#include <linux/err.h>
+-#include <linux/clk.h>
+-#include <linux/delay.h>
+ #include <linux/interrupt.h>
+-#include <linux/gpio.h>
+-#include <linux/ioport.h>
+-#include <linux/regulator/consumer.h>
+-//#include <asm/mach-types.h>
+-//#include <mach/sys_config.h>
++#include <linux/of_irq.h>
++
+ #include "xradio.h"
+ #include "platform.h"
+ #include "sbus.h"
+-#include <linux/gpio.h>
+-#include <linux/types.h>
+-//#include <linux/power/scenelock.h>
+-//#include <linux/power/aw_pm.h>
+-#include <linux/pm_wakeirq.h>
+-
+-MODULE_AUTHOR("XRadioTech");
+-MODULE_DESCRIPTION("XRadioTech WLAN driver");
+-MODULE_LICENSE("GPL");
+-MODULE_ALIAS("xradio_wlan");
+ 
+-extern void sunxi_wlan_set_power(bool on);
+-extern int sunxi_wlan_get_bus_index(void);
+-extern int sunxi_wlan_get_oob_irq(int *, int *);
+-extern void sunxi_bluetooth_set_power(bool on_off);
+-
+-static int wlan_bus_id;
+-static u32 gpio_irq_handle;
+-static int irq_flags, wakeup_enable;
+-
+-int xradio_get_syscfg(void)
+-{
+-	int wlan_bus_index = 0;
+-	wlan_bus_index = sunxi_wlan_get_bus_index();
+-	if (wlan_bus_index < 0)
+-		return wlan_bus_index;
+-	else
+-		wlan_bus_id = wlan_bus_index;
+-	gpio_irq_handle = sunxi_wlan_get_oob_irq(&irq_flags, &wakeup_enable);
+-	return wlan_bus_index;
+-}
+-/*********************Interfaces called by xradio core. *********************/
+-int  xradio_plat_init(void)
++int xradio_plat_init(void)
+ {
+-  return 0;
++	return 0;
+ }
+ 
+ void xradio_plat_deinit(void)
+ {
+-;
+ }
+ 
+ int xradio_wlan_power(int on)
+ {
+-	int ret = 0;
+-	if (on) {
+-	    ret = xradio_get_syscfg();
+-		if (ret < 0)
+-			return ret;
+-	}
+-	sunxi_wlan_set_power(on);
+-	mdelay(100);
+-	return ret;
++	return 0;
+ }
+ 
+-void xradio_bt_power(int on_off)
++void xradio_bt_power(int on)
+ {
+-	sunxi_bluetooth_set_power(on_off);
+-	mdelay(100);
+ }
+ 
+ void xradio_sdio_detect(int enable)
+ {
+-	MCI_RESCAN_CARD(wlan_bus_id);
+-	xradio_dbg(XRADIO_DBG_ALWY, "%s SDIO card %d\n",
+-				enable?"Detect":"Remove", wlan_bus_id);
+-	mdelay(10);
+ }
+ 
+ static irqreturn_t xradio_gpio_irq_handler(int irq, void *sbus_priv)
+ {
+-	struct sbus_priv *self = (struct sbus_priv *)sbus_priv;
++	struct sbus_priv *self = sbus_priv;
+ 	unsigned long flags;
+ 
+-	SYS_BUG(!self);
+ 	spin_lock_irqsave(&self->lock, flags);
+ 	if (self->irq_handler)
+ 		self->irq_handler(self->irq_priv);
+@@ -106,41 +56,26 @@ static irqreturn_t xradio_gpio_irq_handler(int irq, void *sbus_priv)
+ 
+ int xradio_request_gpio_irq(struct device *dev, void *sbus_priv)
+ {
+-	int ret = -1;
+-
+-	ret = devm_request_irq(dev, gpio_irq_handle,
+-					(irq_handler_t)xradio_gpio_irq_handler,
+-					irq_flags, "xradio_irq", sbus_priv);
+-	if (ret < 0) {
+-			gpio_irq_handle = 0;
+-			xradio_dbg(XRADIO_DBG_ERROR, "%s: request_irq FAIL!ret=%d\n",
+-					__func__, ret);
+-	}
+-
+-	if (wakeup_enable) {
+-		ret = device_init_wakeup(dev, true);
+-		if (ret < 0) {
+-			xradio_dbg(XRADIO_DBG_ERROR, "device init wakeup failed!\n");
+-			return ret;
+-		}
+-
+-		ret = dev_pm_set_wake_irq(dev, gpio_irq_handle);
+-		if (ret < 0) {
+-			xradio_dbg(XRADIO_DBG_ERROR, "can't enable wakeup src!\n");
+-			return ret;
+-		}
+-	}
+-
+-	return ret;
++	struct sbus_priv *self = sbus_priv;
++	int irq, ret;
++
++	irq = of_irq_get(dev->of_node, 0);
++	if (irq <= 0)
++		return irq ? irq : -ENXIO;
++
++	/* the trigger type comes from the device tree */
++	ret = request_irq(irq, xradio_gpio_irq_handler, 0, "xradio_irq", self);
++	if (ret)
++		return ret;
++	self->oob_irq = irq;
++	return 0;
+ }
+ 
+ void xradio_free_gpio_irq(struct device *dev, void *sbus_priv)
+ {
+-	struct sbus_priv *self = (struct sbus_priv *)sbus_priv;
+-	if (wakeup_enable) {
+-		device_init_wakeup(dev, false);
+-		dev_pm_clear_wake_irq(dev);
+-	}
+-	devm_free_irq(dev, gpio_irq_handle, self);
+-	gpio_irq_handle = 0;
++	struct sbus_priv *self = sbus_priv;
++
++	if (self->oob_irq > 0)
++		free_irq(self->oob_irq, self);
++	self->oob_irq = 0;
+ }
+diff --git a/drivers/net/wireless/xr829/wlan/platform.h b/drivers/net/wireless/xr829/wlan/platform.h
+index 01de549..0693f8e 100644
+--- a/drivers/net/wireless/xr829/wlan/platform.h
++++ b/drivers/net/wireless/xr829/wlan/platform.h
+@@ -1,54 +1,20 @@
+ /*
+- * platform interfaces for XRadio drivers
++ * Platform glue for the XR829 on a mainline kernel.
+  *
+  * Copyright (c) 2013, XRadio
+- * Author: XRadio
+  *
+  * This program is free software; you can redistribute it and/or modify
+  * it under the terms of the GNU General Public License version 2 as
+  * published by the Free Software Foundation.
+  */
+-
+-
+ #ifndef XRADIO_PLAT_H_INCLUDED
+ #define XRADIO_PLAT_H_INCLUDED
+ 
+-#include <linux/version.h>
+-#include <linux/kernel.h>
+-#include <linux/mmc/host.h>
+-
+-/* Select hardware platform.*/
+-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0))
+-
+-extern void sunxi_mmc_rescan_card(unsigned ids);
+-extern int sunxi_mmc_check_r1_ready(struct mmc_host *mmc, unsigned ms);
+-
+-#define MCI_RESCAN_CARD(id)  sunxi_mmc_rescan_card(id)
+-#define MCI_CHECK_READY(h, t)     sunxi_mmc_check_r1_ready(h, t)
+-
+-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0))
+-#define PLAT_ALLWINNER_SUNXI
+-#define MCI_RESCAN_CARD(id, ins)  sunxi_mci_rescan_card(id, ins)
+-#define MCI_CHECK_READY(h, t)     sunxi_mci_check_r1_ready(h, t)
+-
+-extern void sunxi_mci_rescan_card(unsigned id, unsigned insert);
+-extern int sunxi_mci_check_r1_ready(struct mmc_host *mmc, unsigned ms);
+-
+-#else
+-#define PLAT_ALLWINNER_SUN6I
+-#define MCI_RESCAN_CARD(id, ins)  sw_mci_rescan_card(id, ins)
+-#define MCI_CHECK_READY(h, t)     sw_mci_check_r1_ready(h, t)
+-
+-extern void sw_mci_rescan_card(unsigned id, unsigned insert);
+-extern int sw_mci_check_r1_ready(struct mmc_host *mmc, unsigned ms);
+-#endif
+-
+-int xradio_get_syscfg(void);
++#include <linux/device.h>
+ 
+-/* platform interfaces */
+ int  xradio_plat_init(void);
+ void xradio_plat_deinit(void);
+-void  xradio_sdio_detect(int enable);
++void xradio_sdio_detect(int enable);
+ int  xradio_request_gpio_irq(struct device *dev, void *sbus_priv);
+ void xradio_free_gpio_irq(struct device *dev, void *sbus_priv);
+ int  xradio_wlan_power(int on);
+diff --git a/drivers/net/wireless/xr829/wlan/sbus.h b/drivers/net/wireless/xr829/wlan/sbus.h
+index 1c86884..9b0dc89 100644
+--- a/drivers/net/wireless/xr829/wlan/sbus.h
++++ b/drivers/net/wireless/xr829/wlan/sbus.h
+@@ -52,6 +52,7 @@ struct sbus_priv {
+ 	int                   load_state;
+ 	u32                  *val32_r;
+ 	u32                  *val32_w;
++	int                   oob_irq;
+ };
+ 
+ struct sbus_ops {
+diff --git a/drivers/net/wireless/xr829/wlan/sdio.c b/drivers/net/wireless/xr829/wlan/sdio.c
+index c20fd14..5736c42 100644
+--- a/drivers/net/wireless/xr829/wlan/sdio.c
++++ b/drivers/net/wireless/xr829/wlan/sdio.c
+@@ -20,6 +20,7 @@
+ #include <linux/mmc/card.h>
+ #include <linux/mmc/sdio.h>
+ #include <linux/spinlock.h>
++#include <linux/of.h>
+ #include <net/mac80211.h>
+ 
+ #include "platform.h"
+@@ -78,7 +79,6 @@ static size_t sdio_cur_blk_size(struct sbus_priv *self)
+ 	return (size_t)self->func->cur_blksize;
+ }
+ 
+-#ifndef CONFIG_XRADIO_USE_GPIO_IRQ
+ static void sdio_irq_handler(struct sdio_func *func)
+ {
+ 	struct sbus_priv *self = sdio_get_drvdata(func);
+@@ -91,7 +91,6 @@ static void sdio_irq_handler(struct sdio_func *func)
+ 		self->irq_handler(self->irq_priv);
+ 	spin_unlock_irqrestore(&self->lock, flags);
+ }
+-#endif
+ 
+ static int sdio_irq_subscribe(struct sbus_priv *self,
+ 				     sbus_irq_handler handler,
+@@ -111,42 +110,32 @@ static int sdio_irq_subscribe(struct sbus_priv *self,
+ 	spin_unlock_irqrestore(&self->lock, flags);
+ 
+ 	sdio_claim_host(self->func);
+-#ifndef CONFIG_XRADIO_USE_GPIO_IRQ
+-	ret = sdio_claim_irq(self->func, sdio_irq_handler);
+-	if (ret) {
+-		sbus_printk(XRADIO_DBG_ERROR, "%s:sdio_claim_irq failed(%d).\n",
+-				__func__, ret);
+-
++	if (!of_property_present(self->func->dev.of_node, "interrupts")) {
++		ret = sdio_claim_irq(self->func, sdio_irq_handler);
++		if (ret)
++			sbus_printk(XRADIO_DBG_ERROR, "%s:sdio_claim_irq failed(%d).\n",
++					__func__, ret);
+ 	} else {
+-		sbus_printk(XRADIO_DBG_NIY, "%s:sdio_claim_irq success.\n", __func__);
+-	}
+-#else
+-	ret = xradio_request_gpio_irq(&(self->func->dev), self);
+-	if (!ret) {
+-		/* Hack to access Fuction-0 */
+-		u8 cccr;
+-		int func_num = self->func->num;
+-		sbus_printk(XRADIO_DBG_NIY, "%s:xradio_request_gpio_irq success.\n",
+-					__func__);
+-
+-		self->func->num = 0;
+-		cccr = sdio_readb(self->func, SDIO_CCCR_IENx, &ret);
+-		cccr |= BIT(0);         /* Master interrupt enable ... */
+-		cccr |= BIT(func_num);  /* ... for our function */
+-		sdio_writeb(self->func, cccr, SDIO_CCCR_IENx, &ret);
+-		if (ret) {
+-			xradio_free_gpio_irq(&(self->func->dev), self);
+-			if (MCI_CHECK_READY(self->func->card->host, 1000) != 0)
+-				sbus_printk(XRADIO_DBG_ERROR,
+-					    "%s:MCI_CHECK_READY timeout\n", __func__);
++		ret = xradio_request_gpio_irq(&(self->func->dev), self);
++		if (!ret) {
++			/* Hack to access Fuction-0 */
++			u8 cccr;
++			int func_num = self->func->num;
++
++			self->func->num = 0;
++			cccr = sdio_readb(self->func, SDIO_CCCR_IENx, &ret);
++			cccr |= BIT(0);         /* Master interrupt enable ... */
++			cccr |= BIT(func_num);  /* ... for our function */
++			sdio_writeb(self->func, cccr, SDIO_CCCR_IENx, &ret);
++			if (ret)
++				xradio_free_gpio_irq(&(self->func->dev), self);
++			/* Restore the WLAN function number */
++			self->func->num = func_num;
++		} else {
++			sbus_printk(XRADIO_DBG_ERROR, "%s:xradio_request_gpio_irq failed(%d).\n",
++					__func__, ret);
+ 		}
+-		/* Restore the WLAN function number */
+-		self->func->num = func_num;
+-	} else {
+-		sbus_printk(XRADIO_DBG_ERROR, "%s:xradio_request_gpio_irq failed(%d).\n",
+-				__func__, ret);
+ 	}
+-#endif
+ 	sdio_release_host(self->func);
+ 
+ 	return ret;
+@@ -164,13 +153,13 @@ static int sdio_irq_unsubscribe(struct sbus_priv *self)
+ 		return 0;
+ 	}
+ 
+-#ifndef CONFIG_XRADIO_USE_GPIO_IRQ
+-	sdio_claim_host(self->func);
+-	ret = sdio_release_irq(self->func);
+-	sdio_release_host(self->func);
+-#else
+-	xradio_free_gpio_irq(&(self->func->dev), self);
+-#endif /*CONFIG_XRADIO_USE_GPIO_IRQ*/
++	if (self->oob_irq > 0) {
++		xradio_free_gpio_irq(&(self->func->dev), self);
++	} else {
++		sdio_claim_host(self->func);
++		ret = sdio_release_irq(self->func);
++		sdio_release_host(self->func);
++	}
+ 
+ 	spin_lock_irqsave(&self->lock, flags);
+ 	self->irq_priv = NULL;
+@@ -410,19 +399,14 @@ struct device *sbus_sdio_init(struct sbus_ops **sdio_ops,
+ /* SDIO Driver Unloading */
+ void sbus_sdio_deinit(void)
+ {
+-	int retrycnt = 0;
+ 	sbus_printk(XRADIO_DBG_TRC, "%s\n", __func__);
+ 	if (sdio_self.load_state != SDIO_UNLOAD) {
+-		xradio_wlan_power(0);	/*power down.*/
++		/* the chip still runs its firmware: power-cycle it for the next probe */
++		sdio_claim_host(sdio_self.func);
++		if (mmc_hw_reset(sdio_self.func->card))
++			sbus_printk(XRADIO_DBG_WARN, "%s: card reset failed\n", __func__);
++		sdio_release_host(sdio_self.func);
+ 
+-retry:	xradio_sdio_detect(0);
+-		if (wait_event_interruptible_timeout(sdio_self.init_wq,
+-			sdio_self.load_state == SDIO_UNLOAD, 2*HZ) <= 0) {
+-			sbus_printk(XRADIO_DBG_ERROR, "%s remove timeout!\n", __func__);
+-
+-			if (++retrycnt <= 2)
+-				goto retry;
+-		}
+ 		sdio_unregister_driver(&sdio_driver);
+ 		kfree(sdio_self.val32_r);
+ 		kfree(sdio_self.val32_w);

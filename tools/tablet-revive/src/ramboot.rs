@@ -45,8 +45,8 @@ fn wait_for_fastboot(usb: &Usb, keys: &str, timeout: Duration) -> Result<()> {
 }
 
 /// Gets the tablet into its bootloader's fastboot mode from wherever it is: already there, in the
-/// test kernel (set the flag and let the watcher reset it, which works with a stuck kernel too) or
-/// in Android.
+/// test kernel (set the flag and let its deadline reset it, which works even when a reboot would
+/// hang) or in Android.
 pub fn to_fastboot(device: &Profile, serial: Option<&str>) -> Result<()> {
     let (soc, mailbox) = (device.soc()?, device.mainline()?.mailbox);
     if current_states(&device.usb)?.contains("fastboot") {
@@ -62,7 +62,8 @@ pub fn to_fastboot(device: &Profile, serial: Option<&str>) -> Result<()> {
         let (out, status) = shell.run(&script, Duration::from_secs(10))?;
         ensure!(status == 0, "could not ask the test kernel to reset: {out}");
     } else {
-        crate::device::adb(serial, &["reboot", "bootloader"])
+        crate::device::usb_serial(serial)
+            .and_then(|s| crate::device::adb(Some(&s), &["reboot", "bootloader"]))
             .context("neither the test kernel nor Android answers")?;
     }
     wait_for_fastboot(&device.usb, &device.fastboot_keys, Duration::from_secs(60))

@@ -1,0 +1,29 @@
+From a9e98b42ed81d908e2653de580ae77c216871e6e Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:12:06 -0300
+Subject: [PATCH 2/5] ARM: configs: a50: build cfg80211 and mac80211
+
+The Multilaser M9S-Go's Wi-Fi chip, an XRadio XR829, needs them; its
+driver is built outside the tree.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/configs/a50.config | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index c2002776c..0350ae53d 100644
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -35,6 +35,11 @@ CONFIG_SERIAL_8250_DW=y
+ CONFIG_SERIAL_8250_NR_UARTS=5
+ CONFIG_SERIAL_8250_RUNTIME_UARTS=5
+ 
++# Wi-Fi stack for the XR829 on MMC1, whose driver is built outside the tree.
++CONFIG_WIRELESS=y
++CONFIG_CFG80211=y
++CONFIG_MAC80211=y
++
+ CONFIG_BLK_DEV_INITRD=y
+ CONFIG_DEVTMPFS=y
+ CONFIG_DEVTMPFS_MOUNT=y

@@ -11,6 +11,7 @@ use sha1::{Digest, Sha1};
 
 use crate::current_states;
 use crate::profile::{Profile, Usb};
+use crate::shell::Shell;
 
 const BOOT_MAGIC: &[u8] = b"ANDROID!";
 
@@ -41,6 +42,91 @@ pub(crate) fn adb_args(serial: Option<&str>, args: &[&str]) -> Vec<String> {
 
 pub(crate) fn adb(serial: Option<&str>, args: &[&str]) -> Result<String> {
     run("adb", &adb_args(serial, args))
+}
+
+/// The devices in `adb devices` that are on a cable: not `ip:port`, mDNS or an emulator.
+fn usb_devices(devices: &str) -> impl Iterator<Item = &str> {
+    devices
+        .lines()
+        .filter_map(|l| Some(l.split_once('\t')?.0))
+        .filter(|s| !(s.contains(':') || s.contains("._adb") || s.starts_with("emulator-")))
+}
+
+fn only_usb(devices: &str) -> Result<String> {
+    let mut usb = usb_devices(devices);
+    match (usb.next(), usb.next()) {
+        (Some(one), None) => Ok(one.to_string()),
+        (None, _) => bail!("adb lists no USB device (network ones are ignored: pass --serial)"),
+        (Some(a), Some(b)) => bail!("adb lists several USB devices ({a}, {b}): pass --serial"),
+    }
+}
+
+/// The serial for `adb -s`: the given one, else `ANDROID_SERIAL`, else the only USB device.
+pub(crate) fn usb_serial(given: Option<&str>) -> Result<String> {
+    let from_env = || {
+        std::env::var("ANDROID_SERIAL")
+            .ok()
+            .filter(|s| !s.is_empty())
+    };
+    match given.map(String::from).or_else(from_env) {
+        Some(serial) => Ok(serial),
+        None => only_usb(&adb(None, &["devices"])?),
+    }
+}
+
+/// Waits until Android, on USB and in adb, says it has booted.
+fn wait_booted(serial: Option<&str>, timeout: Duration) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        let booted = usb_serial(serial).and_then(|s| {
+            let answer = adb(Some(&s), &["shell", "getprop sys.boot_completed"])?;
+            ensure!(answer.trim() == "1", "sys.boot_completed is not 1 yet");
+            Ok(())
+        });
+        match booted {
+            Ok(()) => return Ok(()),
+            Err(e) if start.elapsed() >= timeout => {
+                return Err(e.context("Android did not finish booting in time"));
+            }
+            Err(_) => sleep(Duration::from_secs(3)),
+        }
+    }
+}
+
+/// Brings the tablet back to Android from the test kernel or fastboot, and waits until it booted.
+pub fn android(usb: &Usb, serial: Option<&str>) -> Result<()> {
+    let states = current_states(usb)?;
+    // while the tablet is away, a device in adb is another one, and it would be asked in its place
+    let named = serial.is_some() || std::env::var_os("ANDROID_SERIAL").is_some();
+    if !named && !states.contains("android") {
+        ensure!(
+            usb_devices(&adb(None, &["devices"])?).next().is_none(),
+            "another Android device is on USB: pass --serial"
+        );
+    }
+    let mut no_shell = String::new();
+    if states.contains("fastboot") {
+        one_fastboot_device()?;
+        run("fastboot", &["continue".into()])?;
+    } else {
+        match Shell::connect(None, Duration::ZERO) {
+            // in the background, so that the shell answers before the tablet goes
+            Ok(mut shell) => {
+                let reboot = "(sync; sleep 1; reboot -f) >/dev/null 2>&1 &";
+                let (out, status) = shell.run(reboot, Duration::from_secs(20))?;
+                ensure!(status == 0, "could not reboot the test kernel: {out}");
+            }
+            // Android already, or on its way; why there is no shell matters if it never shows up
+            Err(e) => no_shell = format!("; no test kernel shell either: {e:#}"),
+        }
+    }
+    ensure!(
+        wait_state(usb, "android", Duration::from_secs(180))?,
+        "no Android on USB after 180 s{no_shell}"
+    );
+    wait_booted(serial, Duration::from_secs(120))?;
+    println!("Android has booted");
+    Ok(())
 }
 
 fn wakefulness(dumpsys_power: &str) -> &str {
@@ -220,20 +306,13 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         );
     }
     println!("android on USB at +{:.0}s", start.elapsed().as_secs_f32());
-    let booted = (0..60).any(|_| {
-        let done =
-            adb(o.serial, &["shell", "getprop sys.boot_completed"]).is_ok_and(|t| t.trim() == "1");
-        if !done {
-            sleep(Duration::from_secs(3));
-        }
-        done
-    });
-    ensure!(
-        booted,
-        "adb is up but sys.boot_completed never became 1; roll back: fastboot flash {} {}",
-        o.partition,
-        o.rollback.display()
-    );
+    wait_booted(o.serial, Duration::from_secs(180)).with_context(|| {
+        format!(
+            "roll back: fastboot flash {} {}",
+            o.partition,
+            o.rollback.display()
+        )
+    })?;
     println!(
         "booted at +{:.0}s. Rollback if needed: fastboot flash {} {}",
         start.elapsed().as_secs_f32(),
@@ -261,6 +340,16 @@ mod tests {
             Some(87)
         );
         assert_eq!(battery_level("no level"), None);
+    }
+
+    #[test]
+    fn only_a_single_cable_device_is_picked_by_itself() {
+        let tv = "List of devices attached\n192.168.1.9:5555\tdevice\nemulator-5554\tdevice\n";
+        let tablet = format!("{tv}0123456789\tdevice\nadb-X-y._adb-tls-connect._tcp\tdevice\n");
+        assert_eq!(only_usb(&tablet).unwrap(), "0123456789");
+        assert!(only_usb(tv).is_err());
+        assert_eq!(usb_devices(tv).next(), None);
+        assert!(only_usb(&format!("{tablet}9876543210\tdevice\n")).is_err());
     }
 
     #[test]

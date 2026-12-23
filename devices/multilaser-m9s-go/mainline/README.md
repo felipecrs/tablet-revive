@@ -8,7 +8,7 @@ Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive sh
 
 ## What is here
 
-Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting the interrupt that is not wired).
+Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since). On 2026-12-23, with the display, power, core, sound and Wi-Fi patches together: no errors, 43 warnings and 3 checks. It exits 1 while any warning is left.
 
 | Part | Where | State |
 | --- | --- | --- |
@@ -18,7 +18,8 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Config fragment `a50.config` on top of `sunxi_defconfig` | `patches/0005` | builds a 6.5 MB `zImage` |
 | Test `init`: shows the kernel, CPUs, memory and shell address on the screen, logs what the kernel found to the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
-| Start stub: logs a breadcrumb, starts a CPU1 watcher that dumps the printk buffer and resets through the firmware after `WATCH_SECONDS` | `stub/start.S`, `stub/build.sh` | works |
+| Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
+| XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -33,8 +34,8 @@ The GSL1680 touch firmware is the vendor's and is not in this repository. `build
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
-- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The test kernel runs on one of the four cores (the reset watcher has the second) and leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
-- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then shows one still screen: kernel version, CPU count, memory, the shell's address and when it reboots. After 30 s it writes to `/dev/pmsg0` (the ramoops pmsg zone) only: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. It then reboots after `BOOT_SECONDS`, and the stub's watcher resets the tablet anyway, so a test image can't leave it stuck.
+- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The test kernel runs on all [four cores](#four-cores-and-hang-recovery-2026-12-23) and leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
+- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then shows one still screen: kernel version, CPU count, memory, the shell's address and when it reboots. After 30 s it writes to `/dev/pmsg0` (the ramoops pmsg zone) only: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. It then reboots after `BOOT_SECONDS`, and the deadline resets the tablet anyway, so a test image can't leave it stuck.
 - The clock tree in that log is the most useful check of the new clock driver: the bootloader's register values go through it, and the rates can be compared with `devices/.../hardware-dump` `clk-summary.txt` from the running stock kernel.
 
 ## The test loop
@@ -48,12 +49,12 @@ tablet-revive check       # checkpatch and the device tree schema check
 tablet-revive shell 'dmesg | tail'                           # also: push <file> <path>, kexec <zImage> <dtb>
 ```
 
-- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the watcher reset the tablet, which works even when the kernel is stuck; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
+- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the deadline reset the tablet, which works even when a reboot would hang; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
 - The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
-- `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it tells the watcher to reset the tablet in 90 s unless the new kernel answers (tested by arming 20 s: the tablet was back in Android 91 s later, the log kept).
+- `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it sets the deadline to 90 s, so the tablet resets unless the new kernel answers. The new kernel gets the running one's command line, so a change to the device tree's `bootargs` needs `boot`.
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
 - A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
-- `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
+- `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets the deadline: the kernel resets the tablet that long after it starts (default 45).
 - Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
@@ -64,19 +65,51 @@ Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is bui
 
 ```
 tablet-revive card --yes          # build the image and write it (erases the card)
-CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
+tablet-revive dev --card          # rebuild, kexec and start the card's system
 ```
 
 - `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).
-- The test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
-- At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` gives the start stub's watcher a day instead of the session.
+- With `--card`, the test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
+- At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` moves the deadline a day ahead.
 - `dev` works from the card system too (23.5 s).
 - After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
 - Unexplained: after the first write, the first boot found a bad journal checksum and 16 MB differing from the image, although the read-back right after writing had matched. Writing again fixed it; neither a 30 s wait nor an immediate restart reproduced it.
 
+## Cheip OS on the card (2026-12-23)
+
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+
+```
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes   # erases the card
+tablet-revive boot devices/multilaser-m9s-go/mainline --card
+```
+
 ## The A50's MMC controller
 
 The vendor tree's `sunxi-mmc-v4p1x`, not the A100's: DMA addresses unshifted, and a 16-bit descriptor size field (the vendor writes a full 32 KiB segment literally). With the A100 entry the first data command never finished; with 15 bits configured, a full segment is written as 0 and read as 64 KiB, and large reads failed with FIFO errors (`cmd 18, RD FE`, 1 MB/s). `patches/0012` has the fix: 128 MB reads in 9.6 s at 50 MHz, 4 bit, no errors.
+
+## Four cores and hang recovery (2026-12-23)
+
+Mainline runs on all four cores. The secondary cores failed to start because the vendor's secure monitor (OP-TEE) leaves `CNTVOFF` unset: the four cores read the same physical counter, but the virtual one was off by 2.1e13, 9.2e18, -1.2e12 and 6.4e9 ticks. Linux picks the virtual timer unless told otherwise, so `patches/smp/` marks the timer `arm,cpu-registers-not-fw-configured`, as the vendor device tree does. The monitor's `CPU_ON` itself works.
+
+The reset watcher that held the second core is gone. The test kernel (`patches/test/`) recovers like this:
+
+| What hangs | What resets the tablet | Log in pstore |
+| --- | --- | --- |
+| One or more cores, not all | the soft or hard lockup detector panics (`watchdog_thresh=3`) and the panic uses the crash dump | kept |
+| Nothing, but the deadline passes (`WATCH_SECONDS`, `tablet-revive kexec`) | a timer on each core panics | kept |
+| All four cores with interrupts off, or anything before the watchdog driver starts | the hardware watchdog, after 16 s | lost |
+
+Tested on the tablet (2026-12-23):
+
+- Four busy loops and two writers that check their data across cores ran for over 4 minutes: no mismatch and no kernel warning.
+- One core hung with interrupts off (`insmod` of a test module), under that load: `Hard LOCKUP` panic about 8 s later, and Android came back with the log.
+- All four cores hung: back in Android 44 s later, through the watchdog.
+- Deadline of 5 s: back in Android with `A50 test deadline` in the log.
+- `tablet-revive kexec`: the new kernel is up with four cores in 9.5 s, and it finds the watchdog still running, although the old kernel stops it on reboot.
+
+Moving the watcher to the arisc coprocessor does not work: its SRAM at `0x00100000` is secure (it reads as zeros from Linux), and it is not among the regions OP-TEE's register calls (`0xB2000011`, `0xB2000012`) reach. Trying to read it through them hung the calling core.
 
 ## First mainline boot (2026-12-22)
 
@@ -91,9 +124,9 @@ The kernel (7.4.0 with `patches/test/`) runs to userspace on the tablet and star
 
 - **Touch (2026-12-22):** the GSL1680 loads its firmware and registers as an input device (`patches/0009`; the chip ID reads `0xB4820000`). Two things had to be fixed. The pin driver numbered its four external-interrupt banks 0 to 3, but the registers sit at `0x200 + port * 0x20` (hardware banks 1, 5, 6, 7 for PB, PF, PG, PH; the vendor driver's `irq_bank_base`), so the PH8 touch interrupt and the PF6 card-detect one were written to banks that don't exist: found by dumping the registers (PF6 showed as pending at `0x2b4` while its setup sat at `0x220`). Fixed in `patches/0003`; the touch interrupt now counts. And the first I2C transfer after boot ends in a bus error on this controller, which failed the probe; `patches/0010` lets the I2C core retry once (Armbian patches the FT5x06 driver for the same [symptom](https://github.com/armbian/build/pull/11294)). The vendor's firmware blob goes into the initramfs from the private backup (`TOUCH_FIRMWARE`), never into this repository. Verified with fingers: 8 touches gave 267 positions and 488 interrupts, X from left to right and Y from top to bottom. The raw space is 960 x 640, from the vendor's own config array in `gslX680new.ko` (`gsl_config_data_id_1680_7inch`: `drv_num` 15 and `sen_num` 10, each times 64, which the vendor driver scales to the 800 x 480 of the stock tree and then exchanges X and Y); the corner taps agreed. The vendor's smoothing and edge correction (`gsl_point_id.c`) is not in mainline.
 
-- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). The PMIC's own interrupt is not wired: its line goes to an NMI block the arisc owns (writes to both candidate NMI register blocks read back as zero, and a PMIC timer event moved nothing in the GIC), so the MFD runs in regulator-only mode: no power key, no plug events. Worth trying next: the A50 datasheet puts the NMI registers at `0x07021000` (control `0x0c`, pending `0x10`, enable `0x40`, mask `0x50`) and its interrupt at SPI 84, an address never tried here. The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
+- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). Its interrupt came a day later, see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23). The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
 
-Not working yet, from the same logs: no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
+Not working yet, from the same logs: no power supply class (added [later](#battery-charging-and-power-key-2026-12-23)), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
 
 ## First results (2026-12-22)
 
@@ -159,8 +192,8 @@ Settled since the first boot: the CPU, PSI, AHB3 and APB muxes are two bits wide
 Still not checked:
 
 1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
-2. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled).
-3. Wi-Fi, audio, sensors, the battery and the power button have no mainline support yet.
+2. The DMA controller (`sun50i-a100-dma` is the closest match) has only moved audio, see [Sound](#sound-2026-12-23).
+3. Sensors have no mainline support yet.
 
 ## Display (2026-12-23)
 
@@ -171,19 +204,96 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 - The card is `/dev/dri/card1`, not `card0`: `simpledrm` still holds the first number when `sun4i-drm` allocates its own.
 - The connector reads `Unknown-2`, because mainline `sun4i` sets no type for parallel panels.
 
+## Battery, charging and power key (2026-12-23)
+
+`patches/power/` gives the AXP223 its interrupt. The PMIC's IRQ pin is the A50's NMI pin, and the R_INTC at `0x07021000` passes it to GIC SPI 84. Evidence:
+
+- The vendor's arisc firmware source ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc), `plat-sun8iw15p1`) has the R_INTC at that address and maps its NMI to interrupt 116 (SPI 84). It maps RSB to 128, the SPI 96 measured before.
+- Stock Android lists `axp22x_irq_chip` on GIC interrupt 116.
+- On the tablet, a PMIC timer interrupt latched in the R_INTC and set SPI 84 pending; the NMI enable bit gates it.
+
+The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc, which has no handler for it, and leaves the GIC line alone.
+
+Mainline's AXP drivers do the rest: `/sys/class/power_supply` has `axp20x-battery`, `axp20x-usb` and `axp22x-ac`, and `axp20x-pek` is the power key. On the same charge, mainline read 99 %, charging, 4.195 V, and Android a few minutes later 99 %, charging, 4.173 V.
+
+Tested by hand on the tablet: one short press gave `KEY_POWER` down and up, 0.19 s apart, pulling the USB cable raised the VBUS removal interrupt and turned the battery to `Discharging`, and plugging it back raised the VBUS plug-in interrupt and returned it to `Charging`.
+
+Charging: the boot loader leaves the PMIC at 1350 mA. The stock configuration asks for 750 mA while running (`pmu_runtime_chgcur`) and 1350 mA suspended or off, so the device tree describes the battery with that one current. On the tablet, `0x33` went from `0xd7` to `0xd3` and `constant_charge_current` reads 750000; `0x30`, `0x31` and `0x34` to `0x36` are unchanged. The kernel also writes the ADC enable (`0x82`) and the interrupt enables (`0x40` to `0x44`). Nothing raises the current back to 1350 mA for suspend or power-off.
+
+Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
+
+## Sound (2026-12-23)
+
+`patches/sound/` drives the A50's internal codec with mainline's A64 drivers: `sun4i-i2s` for the codec's I2S controller, `sun8i-codec` for the digital part, and a new A50 variant in `sun50i-codec-analog` for the analog part, which on the A50 sits inside the codec block (`0x050967c0`) instead of in the PRCM. The card is a `simple-audio-card`, and the speaker amplifier a `simple-audio-amplifier` on PH5. The register layout and the power-up order come from the vendor's [`sun8iw15-codec.c`](https://github.com/CrealityTech/sonic_pad_os), the interrupts from the datasheet (`Audio Codec` is SPI 27, jack detect `Audio Codec_DET` SPI 26).
+
+The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
+
+```
+docker.sh bash initramfs/tinyalsa.sh $HOME/a50/out      # static tinymix, tinyplay, tinycap
+tablet-revive push <out>/tinymix /dev/tinymix           # same for tinyplay, tinycap and a WAV
+tablet-revive shell 'chmod +x /dev/tiny*'               # the rest runs in `tablet-revive shell`, from /dev
+
+# speaker (the digital volumes start muted; 160 is 0 dB)
+tinymix set 'AIF1 DA0 Playback Volume' 160 160
+tinymix set 'DAC Playback Volume' 160 160
+tinymix set 'AIF1 Slot 0 Digital DAC Playback Switch' 1 1
+tinymix set 'Headphone Playback Switch' 1 1
+tinymix set 'Headphone Playback Volume' 57              # 0 to 63, 1 dB steps; stock Android uses 63
+tinyplay /dev/tone.wav
+
+# microphone, on MIC3
+tinymix set 'AIF1 AD0 Capture Volume' 160 160
+tinymix set 'ADC Capture Volume' 160 160
+tinymix set 'Mic2 Source' MIC3
+tinymix set 'Right ADC Mixer Mic2 Capture Switch' 1
+tinymix set 'AIF1 Data Digital ADC Capture Switch' 1 1
+tinymix set 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
+tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
+```
+
+- There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
+- Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
+- Mono playback needs the card's `dai-tdm-slot-num = <2>`; without it, mono ran at half rate.
+- Not done: the headphone jack (no detection, and the speaker amplifier follows the headphone output), and the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
+
+## Wi-Fi (2026-12-23)
+
+The chip is an XRadio XR829 (SDIO `0A9E:2282`) on the second MMC host. `patches/wifi/` takes its wiring from the stock tree: power from the PMIC (`dldo3`, and `dldo2` for the I/O lines and port G), reset through `mmc-pwrseq-simple` (PL5 `wlan_regon`, PL7 `chip_en`) and PL6 (`wlan_hostwake`) as its interrupt.
+
+Mainline has no driver for it. `wifi/` builds the vendor driver out of tree, as TaterLi ported it to mainline's `mac80211` on Linux 6.18 ([repository](https://github.com/nickfox-taterli/yuzuki-chameleon-linux-6.18.29) at `313eb63`, [notes](https://www.taterli.com/11069): station and access point tested on an H616 board). Three patches go on top: power and interrupt from the device tree, the 7.4 API changes, and a log with only errors and warnings. 802.11n is off, as at that commit; the author found only MCS0 stable on their board.
+
+Not chosen: [YuzukiHD/Xradio-XR829](https://github.com/YuzukiHD/Xradio-XR829) (the older vendor driver, with its own copy of `mac80211`), [fifteenhex/xradio](https://github.com/fifteenhex/xradio) (XR819 only), and mainline `cw1200`. The XR819 is being added to `cw1200` ([series v3](https://lkml.iu.edu/2612.0/04858.html), 2026-12-02). Once the XR829 follows, that is the way upstream.
+
+Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the firmware loaded, `wlan0` came up and a scan heard 2 networks (-26 and -27 dBm, both on 2447 MHz), as many as Android lists in the same spot. It joined a WPA2 network the same day: DHCP, DNS and 10 of 10 pings of 1400 bytes to the internet. That network's router answers pings to itself with "destination unreachable", so test against something past it. Two public servers each delivered 10 MB within 10 s, with no receive or transmit errors (802.11n is off).
+
+The chip needs the 32 kHz clock, against which it measures its 24 MHz reference ([datasheet](../README.md#manuals-and-protocols) §4). With the RTC's output gated (`LOSC_OUT_GATING`, `0x07000060` = 0) and the module power-cycled, the firmware never woke (`-110`). The first test only worked because Android had left the output on, so `patches/wifi/` adds the RTC and hands its `osc32k-out` to the power sequence. With those patches, a kernel started by `kexec` with the output gated turns it on again, and `wlan0` comes up.
+
+The chip's efuse holds no MAC address, so the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets a fixed one (not tried).
+
+The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
+
+```
+bash devices/multilaser-m9s-go/mainline/docker.sh bash build.sh   # the kernel, in Linux or WSL
+bash devices/multilaser-m9s-go/mainline/wifi/build.sh             # -> $HOME/a50/out/wifi/wifi.tar
+tablet-revive boot devices/multilaser-m9s-go/mainline             # stays in RAM, the card untouched
+tablet-revive push <path to wifi.tar> /wifi.tar
+tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
+tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password
+```
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
-| 2 | Root filesystem | Alpine on the microSD card (2026-12-22) | turn it into a postmarketOS install with Cheip on it |
-| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget and a CDC NCM network adapter next to it; `ssh` on Alpine | |
+| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23); Alpine as the fallback | start it from the `boot` partition, not over USB each time |
+| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on postmarketOS 2026-12-23 | Cheip's gadget: serial and CDC NCM; `ssh` | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
-| 5 | PMIC AXP223 on the R-bank RSB bus | works in regulator-only mode (2026-12-22) | the interrupt (power key, plug events) goes through the arisc; the battery and charger classes need that or polling |
+| 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
-| 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
-| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | none in mainline | an out-of-tree driver or a port of the vendor one |
-| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | none | after the above |
-| 10 | Cheip packaging | none | a `devices/multilaser-m9s-go` folder as in Cheip's [`samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte): `device.json`, `APKBUILD`, `kernel/` with these patches and the config. The boot image goes in the 32 MB `boot` partition. |
+| 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima`; the Cheip shell runs without it | enable if the software renderer is too slow |
+| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot, then Bluetooth |
+| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
+| 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.

@@ -10,7 +10,7 @@
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
 # appended and a test init as built-in initramfs. Pack it into a boot image with
 #   tablet-revive pack-boot stock-boot.img zImage-dtb test-boot.img
-# or, with the stub that runs a watcher on CPU1 (stub/build.sh), with `tablet-revive boot`.
+# or, with the start stub in front (stub/build.sh), with `tablet-revive boot`.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -54,7 +54,7 @@ mkdir -p "$out/initramfs"
 # Files the kernel build reads are replaced only when their content changes: a new timestamp alone
 # makes it pack the initramfs and link the kernel again.
 keep() { cmp -s "$1" "$2" 2>/dev/null && rm "$1" || mv "$1" "$2"; }
-"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-1}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
+"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-0}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
 keep "$out/initramfs/init.new" "$out/initramfs/init"
 cat >"$out/initramfs/list.new" <<EOF
 dir /dev 0755 0 0
@@ -93,10 +93,13 @@ command -v ccache >/dev/null && cc="ccache $cc"
 kmake() { make CC="$cc" "$@"; }
 # Configure only when an input changed: it costs more than a small incremental build.
 stamp=$out/config.stamp
+# what Cheip OS (cheip/) needs on top of the port's own options
+extra=$here/cheip/kernel/config-additions
 if [ ! -f .config ] || [ ! -f "$stamp" ] || [ arch/arm/configs/a50.config -nt "$stamp" ] ||
+	[ "$extra" -nt "$stamp" ] ||
 	[ arch/arm/configs/sunxi_defconfig -nt "$stamp" ] || [ "$here/build.sh" -nt "$stamp" ]; then
 	kmake -s sunxi_defconfig
-	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config >/dev/null
+	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config "$extra" >/dev/null
 	scripts/config --set-str INITRAMFS_SOURCE "$out/initramfs/list"
 	kmake -s olddefconfig
 	touch "$stamp"

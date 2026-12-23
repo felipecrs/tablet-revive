@@ -1,0 +1,19 @@
+pkgname=device-multilaser-m9s-go
+pkgver=0.1
+pkgrel=0
+pkgdesc="Multilaser M9S-Go (Allwinner A50 tablet)"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+license="MIT"
+arch="armv7"
+options="!check !archcheck"
+depends="postmarketos-base linux-multilaser-m9s-go"
+makedepends="devicepkg-dev"
+source="deviceinfo"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+}

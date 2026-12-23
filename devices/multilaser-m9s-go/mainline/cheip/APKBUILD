@@ -1,0 +1,37 @@
+# Device fixes for Cheip OS on the Multilaser M9S-Go
+pkgname=cheip-device-multilaser-m9s-go
+pkgver=0.1
+pkgrel=0
+pkgdesc="Cheip OS: Multilaser M9S-Go device settings and USB test access"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+arch="noarch"
+license="GPL-3.0-or-later"
+depends="cheip-shell busybox-extras dropbear kexec-tools openrc" # openrc first, or post-install has no rc-update
+install="$pkgname.post-install"
+options="!check"
+source="
+	shell.env
+	a50-root
+	a50.start
+	a50-usb-shell
+	a50-usb-ssh
+	a50-usb.initd
+	data.json
+"
+
+package() {
+	# Screen timeout "Never" (5) for a new user, next to the shell's other first-start settings.
+	# Cheip turns the screen off after 30 s and only a power button wakes it, which this port
+	# does not have yet. TODO: drop screen_timeout once the port reports KEY_POWER (no issue yet).
+	install -Dm644 "$srcdir"/data.json "$pkgdir"/etc/skel/.local/share/cheip/data.json
+	# the test initramfs switches to a root that has this file
+	install -Dm644 "$srcdir"/a50-root "$pkgdir"/etc/a50-root
+	install -Dm644 "$srcdir"/shell.env "$pkgdir"/var/lib/cheip/shell.env
+	install -Dm755 "$srcdir"/a50.start "$pkgdir"/etc/local.d/a50.start
+	# A root shell on 172.16.42.1:2323 and ssh without a password, on the USB
+	# cable only: tablet-revive drives the tablet through them
+	install -Dm755 "$srcdir"/a50-usb-shell "$pkgdir"/usr/libexec/a50/usb-shell
+	install -Dm755 "$srcdir"/a50-usb-ssh "$pkgdir"/usr/libexec/a50/usb-ssh
+	install -Dm755 "$srcdir"/a50-usb.initd "$pkgdir"/etc/init.d/a50-usb-shell
+	ln -s a50-usb-shell "$pkgdir"/etc/init.d/a50-usb-ssh
+}

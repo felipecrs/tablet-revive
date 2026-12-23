@@ -1,0 +1,52 @@
+From 76e99adc89127f11e858ba073d47009d3ccb3090 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 03:48:58 -0300
+Subject: [PATCH] ARM: dts: sun8i-a50: charge the M9S-Go battery at 750 mA
+
+The vendor configuration asks for 750 mA while the tablet runs and for
+1350 mA while it is suspended or off. The boot loader leaves the PMIC at
+1350 mA, so Linux keeps charging at that rate.
+
+Describe the battery with that one value. The driver sets the charge
+current from it and leaves the voltage limits alone.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../dts/allwinner/sun8i-a50-multilaser-m9s-go.dts | 15 +++++++++++----
+ 1 file changed, 11 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 64c3d5fa2..dbfdf6379 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -72,6 +72,15 @@ backlight: backlight {
+ 		enable-gpios = <&pio 1 8 GPIO_ACTIVE_HIGH>; /* PB8 */
+ 	};
+ 
++	/*
++	 * The stock configuration charges at 750 mA while running
++	 * (pmu_runtime_chgcur) and at 1350 mA suspended or off.
++	 */
++	battery: battery {
++		compatible = "simple-battery";
++		constant-charge-current-max-microamp = <750000>;
++	};
++
+ 	panel {
+ 		compatible = "multilaser,fx070";
+ 		backlight = <&backlight>;
+@@ -124,12 +133,10 @@ adc {
+ 			#io-channel-cells = <1>;
+ 		};
+ 
+-		/*
+-		 * No monitored-battery: the charge voltage, current and the fuel
+-		 * gauge's curve stay as the vendor's bootloader programs them.
+-		 */
++		/* the charge voltage and the gauge's curve stay as the boot loader set them */
+ 		battery-power {
+ 			compatible = "x-powers,axp221-battery-power-supply";
++			monitored-battery = <&battery>;
+ 		};
+ 
+ 		usb-power {

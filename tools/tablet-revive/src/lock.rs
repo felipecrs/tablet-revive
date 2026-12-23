@@ -7,8 +7,9 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::PathBuf;
+use std::process::Command;
 use std::thread::sleep;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -161,9 +162,9 @@ pub fn lock(owner: Option<&str>, minutes: u64, wait: Option<u64>, first: bool) -
             queue.retain(|(n, _)| n != owner);
             write_queue(&queue)?;
             replace(&mut file, &format!("{owner}\n{}\n", now() + minutes * 60))?;
-            println!("locked for {owner}, {minutes} minutes");
+            eprintln!("locked for {owner}, {minutes} minutes");
             if !queue.is_empty() {
-                println!(
+                eprintln!(
                     "waiting for it: {}: unlock as soon as you can",
                     names(&queue)
                 );
@@ -189,11 +190,69 @@ pub fn lock(owner: Option<&str>, minutes: u64, wait: Option<u64>, first: bool) -
             let held = current.map_or("free".to_string(), |(o, left)| {
                 format!("held by {o} for up to {}", human(Duration::from_secs(left)))
             });
-            println!("waiting: {held}; in line: {}", names(&queue));
+            eprintln!("waiting: {held}; in line: {}", names(&queue));
             said = true;
         }
         drop(file);
         sleep(POLL);
+    }
+}
+
+/// Moves the expiry of a lock `owner` holds, without a word.
+fn renew(owner: &str, minutes: u64) -> Result<()> {
+    let (mut file, text) = open()?;
+    if let Some((other, left)) = holder(&text, now())
+        && other != owner
+    {
+        return Err(refuse(other, left));
+    }
+    replace(&mut file, &format!("{owner}\n{}\n", now() + minutes * 60))
+}
+
+/// Holds the tablet for `owner` while `command` runs, however long that takes, and returns its exit
+/// status. Unlocks when it ends, unless it runs inside another such command of the same owner.
+pub fn hold(
+    owner: &str,
+    minutes: u64,
+    wait: Option<u64>,
+    first: bool,
+    command: &[String],
+) -> Result<i32> {
+    let nested = std::env::var("TABLET_HELD").is_ok_and(|held| held == owner);
+    lock(Some(owner), minutes, wait, first)?;
+    // caught only now, so that Ctrl-C still ends a wait in line. From here it reaches the command
+    // too: that ends, and this process lives on to unlock
+    let status = ctrlc::set_handler(|| {})
+        .context("catching Ctrl-C")
+        .and_then(|()| while_holding(owner, minutes, command));
+    if !nested && let Err(e) = unlock(owner) {
+        eprintln!("could not unlock: {e}");
+    }
+    status
+}
+
+fn while_holding(owner: &str, minutes: u64, command: &[String]) -> Result<i32> {
+    let mut child = Command::new(&command[0])
+        .args(&command[1..])
+        // naming PATH makes Windows search it before System32, whose `bash` is WSL's
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env("TABLET_OWNER", owner)
+        .env("TABLET_HELD", owner)
+        .spawn()
+        .with_context(|| format!("running {}", command[0]))?;
+    let mut renewed = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status.code().unwrap_or(1));
+        }
+        // often, because a `lock` inside the command may have left a much shorter expiry
+        if renewed.elapsed() >= Duration::from_secs((minutes * 30).min(60)) {
+            if let Err(e) = renew(owner, minutes) {
+                eprintln!("could not renew the lock: {e}");
+            }
+            renewed = Instant::now();
+        }
+        sleep(Duration::from_millis(200));
     }
 }
 
@@ -206,8 +265,8 @@ pub fn unlock(owner: &str) -> Result<()> {
     }
     replace(&mut file, "")?;
     match read_queue().first() {
-        Some((next, _)) => println!("free; next: {next}"),
-        None => println!("free"),
+        Some((next, _)) => eprintln!("free; next: {next}"),
+        None => eprintln!("free"),
     }
     Ok(())
 }

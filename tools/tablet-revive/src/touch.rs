@@ -31,7 +31,7 @@ pub struct TouchTest<'a> {
 }
 
 /// The `eventN` of the first input device with the direct-touch property (`PROP` bit 1).
-fn direct_event(devices: &str) -> Option<String> {
+pub(crate) fn direct_event(devices: &str) -> Option<String> {
     devices.split("\n\n").find_map(|block| {
         let prop = block.lines().find_map(|l| l.strip_prefix("B: PROP="))?;
         let low = prop.split_whitespace().last()?;
@@ -120,6 +120,11 @@ fn range(values: impl Iterator<Item = i32> + Clone) -> String {
     }
 }
 
+/// A shell function, `cue <text>`: the text alone on the tablet's own screen (the framebuffer
+/// console, `/dev/tty0`).
+pub(crate) const CUE: &str =
+    r#"cue() { printf '\033[2J\033[H\n\n\n\n\n        %s\n' "$1" > /dev/tty0; }"#;
+
 fn say(text: &str) {
     println!("{text}");
     let _ = std::io::stdout().flush();
@@ -132,7 +137,7 @@ const LEAD: u64 = 5;
 /// (`/dev/tty0`, the framebuffer console) says when to touch. It prints `@@GO` when that starts.
 fn capture_script(event: &str, secs: u64) -> String {
     format!(
-        "cue() {{ printf '\\033[2J\\033[H\\n\\n\\n\\n\\n        %s\\n' \"$1\" > /dev/tty0; }}\n\
+        "{CUE}\n\
          rm -f {RAW}; cat /dev/input/{event} > {RAW} & P=$!\n\
          i={LEAD}; while [ $i -gt 0 ]; do cue \"GET READY ... $i\"; sleep 1; i=$((i-1)); done\n\
          printf '%s%s\\n' @@ GO\n\

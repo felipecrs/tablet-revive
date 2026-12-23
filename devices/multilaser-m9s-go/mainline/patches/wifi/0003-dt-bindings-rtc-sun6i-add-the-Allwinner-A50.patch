@@ -1,0 +1,35 @@
+From f715b9a30c45cc6710913c53373392dd36e43ffe Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 02:02:28 -0300
+Subject: [PATCH 3/5] dt-bindings: rtc: sun6i: add the Allwinner A50
+
+Its LOSC control and 32 kHz output registers match the H6, and the vendor
+device tree gives it a single alarm interrupt.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../devicetree/bindings/rtc/allwinner,sun6i-a31-rtc.yaml      | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/rtc/allwinner,sun6i-a31-rtc.yaml b/Documentation/devicetree/bindings/rtc/allwinner,sun6i-a31-rtc.yaml
+index ebe35f893..6e5b8d47e 100644
+--- a/Documentation/devicetree/bindings/rtc/allwinner,sun6i-a31-rtc.yaml
++++ b/Documentation/devicetree/bindings/rtc/allwinner,sun6i-a31-rtc.yaml
+@@ -27,6 +27,9 @@ properties:
+           - allwinner,sun50i-h6-rtc
+           - allwinner,sun50i-h616-rtc
+           - allwinner,sun50i-r329-rtc
++      - items:
++          - const: allwinner,sun8i-a50-rtc
++          - const: allwinner,sun50i-h6-rtc
+       - items:
+           - const: allwinner,sun50i-a64-rtc
+           - const: allwinner,sun8i-h3-rtc
+@@ -164,6 +167,7 @@ allOf:
+         compatible:
+           contains:
+             enum:
++              - allwinner,sun8i-a50-rtc
+               - allwinner,sun8i-b288-rtc
+               - allwinner,sun8i-r40-rtc
+               - allwinner,sun50i-h616-rtc

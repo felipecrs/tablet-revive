@@ -1,0 +1,31 @@
+From b69dce522b748bc000866c52968c88d0202a054b Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:19:38 -0300
+Subject: [PATCH 1/4] dt-bindings: interrupt-controller: sun6i-r-intc: add the
+ Allwinner A50
+
+The A50 (sun8iw15) has the R_INTC at 0x07021000, with the control,
+pending, enable and mask registers of the other sun6i-style R_INTCs, and
+the external NMI on GIC SPI 84. Its enable and mask registers are also
+used by the SCP firmware (the vendor's arisc) that stays running under
+Linux, so it gets a compatible of its own and no fallback: a driver that
+treats the whole registers as Linux's would turn off the firmware's
+interrupts.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../interrupt-controller/allwinner,sun6i-a31-r-intc.yaml         | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/interrupt-controller/allwinner,sun6i-a31-r-intc.yaml b/Documentation/devicetree/bindings/interrupt-controller/allwinner,sun6i-a31-r-intc.yaml
+index 4fa6fd400..2ad00620a 100644
+--- a/Documentation/devicetree/bindings/interrupt-controller/allwinner,sun6i-a31-r-intc.yaml
++++ b/Documentation/devicetree/bindings/interrupt-controller/allwinner,sun6i-a31-r-intc.yaml
+@@ -31,6 +31,7 @@ properties:
+               - allwinner,sun50i-a64-r-intc
+           - const: allwinner,sun6i-a31-r-intc
+       - const: allwinner,sun50i-h6-r-intc
++      - const: allwinner,sun8i-a50-r-intc
+ 
+   reg:
+     maxItems: 1

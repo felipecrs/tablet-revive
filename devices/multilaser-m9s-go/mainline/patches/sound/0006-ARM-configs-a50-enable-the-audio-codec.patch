@@ -1,0 +1,28 @@
+From 447f44da4c4217d2f15e759894d59a4d4491a661 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:48:07 -0300
+Subject: [PATCH 6/6] ARM: configs: a50: enable the audio codec
+
+The rest of what it needs is in sunxi_defconfig.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/configs/a50.config | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index c2002776c..2c94b2042 100644
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -29,6 +29,11 @@ CONFIG_PSTORE_RAM=y
+ CONFIG_TOUCHSCREEN_SILEAD=y
+ CONFIG_I2C_MV64XXX=y
+ 
++# Sound: the internal codec, its analog part, the card and the speaker amplifier.
++CONFIG_SND_SUN50I_CODEC_ANALOG=y
++CONFIG_SND_SIMPLE_CARD=y
++CONFIG_SND_SOC_SIMPLE_AMPLIFIER=y
++
+ CONFIG_SERIAL_8250=y
+ CONFIG_SERIAL_8250_CONSOLE=y
+ CONFIG_SERIAL_8250_DW=y

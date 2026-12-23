@@ -1,0 +1,230 @@
+From c6710647b03cad802b104947acbdbff0b147fa6b Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:19:17 -0300
+Subject: [PATCH 2/3] net: wireless: xr829: build on Linux 7.4
+
+Use sched_set_fifo() and proc_create_single(), adapt to the new action frame
+layout and to ieee80211_sta_ps_transition_ni() returning nothing, and print
+the 64-bit changed flags with %llx.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/net/wireless/xr829/wlan/ap.c    |  6 ++---
+ drivers/net/wireless/xr829/wlan/bh.c    | 17 ++-------------
+ drivers/net/wireless/xr829/wlan/debug.c | 12 +++++-----
+ drivers/net/wireless/xr829/wlan/etf.c   |  2 --
+ drivers/net/wireless/xr829/wlan/main.c  | 29 +------------------------
+ drivers/net/wireless/xr829/wlan/wsm.c   |  6 +----
+ 6 files changed, 13 insertions(+), 59 deletions(-)
+
+diff --git a/drivers/net/wireless/xr829/wlan/ap.c b/drivers/net/wireless/xr829/wlan/ap.c
+index a6cf61d..361b3d4 100644
+--- a/drivers/net/wireless/xr829/wlan/ap.c
++++ b/drivers/net/wireless/xr829/wlan/ap.c
+@@ -511,7 +511,7 @@ void xradio_bss_info_changed(struct ieee80211_hw *dev,
+ 	ap_printk(XRADIO_DBG_TRC, "%s\n", __func__);
+ 
+ 	if (hw_priv->bh_error) {
+-		ap_printk(XRADIO_DBG_ERROR, "%s bh_error occurs, changed=0x%0x\n",
++		ap_printk(XRADIO_DBG_ERROR, "%s bh_error occurs, changed=0x%llx\n",
+ 			__func__, changed);
+ 		return;
+ 	}
+@@ -560,7 +560,7 @@ void xradio_bss_info_changed(struct ieee80211_hw *dev,
+ 	if (!atomic_read(&priv->enabled)) {
+ 		if (changed & ~IEEE80211_CONF_CHANGE_RETRY_LIMITS)
+ 			ap_printk(XRADIO_DBG_WARN, "%s vif(type=%d) is not enable!" \
+-					"changed=0x%x\n", __func__, vif->type, changed);
++					"changed=0x%llx\n", __func__, vif->type, changed);
+ 		up(&hw_priv->conf_lock);
+ 		return ;
+ 	}
+@@ -990,7 +990,7 @@ void xradio_bss_info_changed(struct ieee80211_hw *dev,
+ 			if (hw_priv->is_BT_Present)
+ 				SYS_WARN(xradio_set_btcoexinfo(priv));
+ 		} else {
+-			ap_printk(XRADIO_DBG_NIY, "BSS_CHANGED_ASSOC not assoc, change=0x%08x.\n", changed);
++			ap_printk(XRADIO_DBG_NIY, "BSS_CHANGED_ASSOC not assoc, change=0x%08llx.\n", changed);
+ 			memset(&priv->association_mode, 0, sizeof(priv->association_mode));
+ 			memset(&priv->bss_params, 0, sizeof(priv->bss_params));
+ 			priv->base_rates = -1;
+diff --git a/drivers/net/wireless/xr829/wlan/bh.c b/drivers/net/wireless/xr829/wlan/bh.c
+index bca5451..f44e84a 100644
+--- a/drivers/net/wireless/xr829/wlan/bh.c
++++ b/drivers/net/wireless/xr829/wlan/bh.c
+@@ -398,11 +398,6 @@ static inline int proc_dpa_update(struct xradio_common *hw_priv)
+ static int xradio_proc(void *arg)
+ {
+ 	struct xradio_common *hw_priv = arg;
+-#if !BH_PROC_DPA
+-	struct sched_param param = {
+-		.sched_priority = 99
+-	};
+-#endif
+ 	int ret = 0;
+ 	int term = 0;
+ 	int tx = 0;
+@@ -415,8 +410,7 @@ static int xradio_proc(void *arg)
+ #if BH_PROC_DPA
+ 	ret = proc_set_priority(hw_priv, 3);
+ #else
+-	ret = sched_setscheduler(hw_priv->proc.proc_thread,
+-			SCHED_FIFO, &param);
++	sched_set_fifo(hw_priv->proc.proc_thread);
+ #endif
+ 	if (ret)
+ 		bh_printk(XRADIO_DBG_WARN, "%s sched_setscheduler failed(%d)\n",
+@@ -1213,10 +1207,6 @@ u32  tx_limit_cnt6;
+ static int xradio_bh(void *arg)
+ {
+ 	struct xradio_common *hw_priv = arg;
+-	struct sched_param param = {
+-		.sched_priority = 1
+-	};
+-	int ret = 0;
+ 	struct sk_buff *skb_rx = NULL;
+ 	size_t read_len = 0;
+ 	int rx = 0, tx = 0, term, suspend;
+@@ -1237,10 +1227,7 @@ static int xradio_bh(void *arg)
+ 	int vif_selected;
+ 
+ 	bh_printk(XRADIO_DBG_MSG, "%s\n", __func__);
+-	ret = sched_setscheduler(hw_priv->bh_thread, SCHED_FIFO, &param);
+-	if (ret)
+-		bh_printk(XRADIO_DBG_WARN, "%s sched_setscheduler failed(%d)\n",
+-			__func__, ret);
++	sched_set_fifo(hw_priv->bh_thread);
+ 
+ 	PERF_INFO_GETTIME(&last_showtime);
+ 	for (;;) {
+diff --git a/drivers/net/wireless/xr829/wlan/debug.c b/drivers/net/wireless/xr829/wlan/debug.c
+index d7aa7ee..ef89016 100644
+--- a/drivers/net/wireless/xr829/wlan/debug.c
++++ b/drivers/net/wireless/xr829/wlan/debug.c
+@@ -4250,21 +4250,21 @@ void xradio_parse_frame(u8 *mac_data, u8 iv_len, u16 flags, u8 if_id)
+ 				if (action[1] == 0x09 && oui == 0x099A6F50)
+ 					FT_MSG_PUT(PF_MGMT, "(%s)", p2p_frame_type[oui_subtype]);
+ 			} else if (mgmt->u.action.category == WLAN_CATEGORY_BACK &&
+-				mgmt->u.action.u.addba_req.action_code ==
++				mgmt->u.action.action_code ==
+ 				WLAN_ACTION_ADDBA_REQ) {
+ 				FT_MSG_PUT(PF_MGMT, "(ADDBA_REQ-%d)",
+-					   mgmt->u.action.u.addba_req.start_seq_num);
++					   mgmt->u.action.addba_req.start_seq_num);
+ 			} else if (mgmt->u.action.category == WLAN_CATEGORY_BACK &&
+-				mgmt->u.action.u.addba_req.action_code ==
++				mgmt->u.action.action_code ==
+ 				WLAN_ACTION_ADDBA_RESP) {
+ 				FT_MSG_PUT(PF_MGMT, "(ADDBA_RESP-%d)",
+-					   mgmt->u.action.u.addba_resp.status);
++					   mgmt->u.action.addba_resp.status);
+ 			} else if (mgmt->u.action.category == WLAN_CATEGORY_SA_QUERY &&
+-				mgmt->u.action.u.sa_query.action ==
++				mgmt->u.action.action_code ==
+ 				WLAN_ACTION_SA_QUERY_REQUEST) {
+ 				FT_MSG_PUT(PF_MGMT, "(SA_Query_Req)");
+ 			} else if (mgmt->u.action.category == WLAN_CATEGORY_SA_QUERY &&
+-				mgmt->u.action.u.sa_query.action ==
++				mgmt->u.action.action_code ==
+ 				WLAN_ACTION_SA_QUERY_RESPONSE) {
+ 				FT_MSG_PUT(PF_MGMT, "(SA_Query_Resp)");
+ 			} else {
+diff --git a/drivers/net/wireless/xr829/wlan/etf.c b/drivers/net/wireless/xr829/wlan/etf.c
+index c9c73d7..4ffa785 100644
+--- a/drivers/net/wireless/xr829/wlan/etf.c
++++ b/drivers/net/wireless/xr829/wlan/etf.c
+@@ -210,7 +210,6 @@ static int adapter_proc(void *param)
+ static int adapter_start_thread(void)
+ {
+ 	int ret = 0;
+-	struct sched_param param = {.sched_priority = 100 };
+ 	etf_printk(XRADIO_DBG_NIY, "%s\n", __func__);
+ 	adapter_priv.thread_tsk = NULL;
+ 	adapter_priv.exit = 0;
+@@ -219,7 +218,6 @@ static int adapter_start_thread(void)
+ 		ret = PTR_ERR(adapter_priv.thread_tsk);
+ 		adapter_priv.thread_tsk = NULL;
+ 	} else {
+-		sched_setscheduler(adapter_priv.thread_tsk, SCHED_NORMAL, &param);
+ 		wake_up_process(adapter_priv.thread_tsk);
+ 	}
+ 	return ret;
+diff --git a/drivers/net/wireless/xr829/wlan/main.c b/drivers/net/wireless/xr829/wlan/main.c
+index c4b7205..91ea40e 100644
+--- a/drivers/net/wireless/xr829/wlan/main.c
++++ b/drivers/net/wireless/xr829/wlan/main.c
+@@ -39,9 +39,6 @@
+ #include "xr_version.h"
+ #include "debug.h"
+ 
+-/* Forward declarations */
+-static int hwinfo_proc_open(struct inode *p_inode, struct file *p_file);
+-
+ MODULE_AUTHOR("XRadioTech");
+ MODULE_DESCRIPTION("XRadioTech WLAN driver core");
+ MODULE_LICENSE("GPL");
+@@ -1579,30 +1576,6 @@ static int xradio_update_hwinfo_buffer(struct xradio_common *hw_priv)
+ 	return 0;
+ }
+ 
+-int hwinfo_proc_open(struct inode *p_inode, struct file *p_file)
+-{
+-	return single_open(p_file, hwinfo_proc_show, NULL);
+-}
+-
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+-static struct proc_ops hwinfo_proc_op = {
+-	.proc_open    = hwinfo_proc_open,
+-	.proc_read    = seq_read,
+-	.proc_lseek   = seq_lseek,
+-	.proc_release = single_release,
+-};
+-
+-#else
+-
+-static struct file_operations hwinfo_proc_op = {
+-	.owner		= THIS_MODULE,
+-	.open		= hwinfo_proc_open,
+-	.read		= seq_read,
+-	.llseek		= seq_lseek,
+-	.release	= single_release,
+-};
+-#endif
+-
+ /* Init Module function -> Called by insmod */
+ int __init xradio_core_entry(void)
+ {
+@@ -1630,7 +1603,7 @@ int __init xradio_core_entry(void)
+ #endif
+ 
+ 	hwinfo_proc_dir = proc_mkdir("xradio", NULL);
+-	hwinfo_proc_node = proc_create("hwinfo", 0644, hwinfo_proc_dir, &hwinfo_proc_op);
++	hwinfo_proc_node = proc_create_single("hwinfo", 0444, hwinfo_proc_dir, hwinfo_proc_show);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/net/wireless/xr829/wlan/wsm.c b/drivers/net/wireless/xr829/wlan/wsm.c
+index 2de3e55..699eeb0 100644
+--- a/drivers/net/wireless/xr829/wlan/wsm.c
++++ b/drivers/net/wireless/xr829/wlan/wsm.c
+@@ -1332,8 +1332,6 @@ static int wsm_request_buffer_confirm(struct xradio_vif *priv,
+ 
+ 	if (change_mask) {
+ 		struct ieee80211_sta *sta;
+-		int ret = 0;
+-
+ 
+ 		for (i = 0; i < MAX_STA_IN_AP_MODE ; ++i) {
+ 
+@@ -1354,10 +1352,8 @@ static int wsm_request_buffer_confirm(struct xradio_vif *priv,
+ 						   "WRBC - could not find sta %pM\n",
+ 						   priv->link_id_db[i].mac);
+ 				} else {
+-					ret = ieee80211_sta_ps_transition_ni(sta,
++					ieee80211_sta_ps_transition_ni(sta,
+ 						 (sta_asleep_mask & mask) ? true : false);
+-					wsm_printk(XRADIO_DBG_MSG, "PS State NOTIFIED %d\n", ret);
+-					SYS_WARN(ret);
+ 				}
+ 				rcu_read_unlock();
+ 			}

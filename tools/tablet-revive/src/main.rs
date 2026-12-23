@@ -10,15 +10,18 @@ mod device;
 mod download;
 mod fel;
 mod fully;
+mod hands;
 mod kexec;
 mod kosym;
 mod lock;
+mod msys;
 mod pattern;
 mod profile;
 mod ramboot;
 mod shell;
 mod timing;
 mod touch;
+mod wifi;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -182,21 +185,48 @@ enum Cmd {
     Boot {
         /// The mainline folder, with docker.sh and build.sh (default: the device's mainline/)
         dir: Option<PathBuf>,
-        /// adb serial, to leave Android when more than one device is attached
+        /// adb serial, to leave Android (default: the only USB device)
         #[arg(long)]
         serial: Option<String>,
+        /// Start the system on the SD card instead of staying in RAM
+        #[arg(long)]
+        card: bool,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
     Dev {
         /// The mainline folder, with docker.sh and build.sh (default: the device's mainline/)
         dir: Option<PathBuf>,
+        /// Start the system on the SD card instead of staying in RAM
+        #[arg(long)]
+        card: bool,
     },
-    /// Build the SD card's Alpine system and write it to the card (erases it)
+    /// Build the SD card's system (Alpine, or with --cheip postmarketOS and Cheip OS) and write it
+    /// to the card (erases it)
     Card {
         dir: Option<PathBuf>,
+        /// postmarketOS with the Cheip OS shell (cheip/), in place of Alpine
+        #[arg(long)]
+        cheip: bool,
         /// The card gets erased: the user said so
         #[arg(long)]
         yes: bool,
+    },
+    /// Bring the tablet back to Android (from the test kernel or fastboot) and wait until it booted
+    Android {
+        /// adb serial (default: the only USB device)
+        #[arg(long)]
+        serial: Option<String>,
+    },
+    /// Put an instruction on the tablet's screen (test kernel) and wait until the person does it
+    Ask {
+        /// What to do, such as "Press the power button once"
+        message: String,
+        /// What ends the wait
+        #[arg(long, value_enum, default_value_t = hands::Until::Touch)]
+        until: hands::Until,
+        /// Give up after this many seconds (exit status 2)
+        #[arg(long, default_value_t = 120)]
+        timeout: u64,
     },
     /// Run the kernel's own review checks on the patches (checkpatch, device tree schemas)
     Check { dir: Option<PathBuf> },
@@ -212,9 +242,23 @@ enum Cmd {
         /// Go to the head of the line: for a short job someone is waiting on
         #[arg(long, requires = "wait")]
         first: bool,
+        /// Run this command while holding the tablet, and unlock when it ends, however it ends
+        #[arg(last = true, requires = "owner")]
+        command: Vec<String>,
     },
     /// Let go of the tablet
     Unlock { owner: String },
+    /// Join your Wi-Fi from the test kernel (load its driver first): asks for the name and password
+    WifiJoin {
+        /// The mainline folder, with wifi/join.sh (default: the device's mainline/)
+        dir: Option<PathBuf>,
+        /// Only ask, and save the result to this file: no tablet needed
+        #[arg(long, conflicts_with = "conf")]
+        save: Option<PathBuf>,
+        /// Use a file made with --save instead of asking
+        #[arg(long)]
+        conf: Option<PathBuf>,
+    },
     /// Test the touchscreen under the test kernel: says when to touch, then reports what arrived
     TouchTest {
         #[arg(long)]
@@ -355,11 +399,21 @@ fn build(device: &Profile, dir: &Path, env: &[&str], script: &str) -> Result<()>
     Ok(())
 }
 
-fn boot(device: &Profile, dir: &Path, serial: Option<String>) -> Result<()> {
+/// Whether the test init hands over to the system on the SD card, as `build.sh` reads it.
+fn card_root(card: bool) -> &'static str {
+    if card { "CARD_ROOT=1" } else { "CARD_ROOT=0" }
+}
+
+fn boot(device: &Profile, dir: &Path, serial: Option<String>, card: bool) -> Result<()> {
     device.mainline()?;
     let soc = *device.soc()?;
     timing::step("build", || {
-        build(device, dir, &["BOOT_SECONDS=100000"], "build.sh")
+        build(
+            device,
+            dir,
+            &["BOOT_SECONDS=100000", card_root(card)],
+            "build.sh",
+        )
     })?;
     timing::step("start stub", || {
         build(device, dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
@@ -379,30 +433,36 @@ fn boot(device: &Profile, dir: &Path, serial: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn card(device: &Profile, dir: &Path, yes: bool) -> Result<()> {
+fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     if !yes {
         bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
     }
+    // the build script and the image it leaves in the output folder
+    let (script, image) = if cheip {
+        ("cheip/build.sh", "cheip/disk.img")
+    } else {
+        ("rootfs/build.sh", "card/disk.img")
+    };
     let mainline = device.mainline()?;
     let (var, work) = mainline.work();
-    let script = dir.join("rootfs/build.sh");
+    let script = dir.join(script);
     timing::step("card image", || {
         let status = container::linux("env")
             .arg(format!("{var}={work}"))
             .args(["bash", &container::guest_path(&script)?])
             .status()?;
         if !status.success() {
-            bail!("rootfs/build.sh failed");
+            bail!("{} failed", script.display());
         }
         Ok(())
     })?;
-    let path = built(device, "card/disk.img")?;
+    let path = built(device, image)?;
     let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let mut shell = shell::Shell::net(Duration::from_secs(10))?;
     let test = format!("test -f {}", mainline.root_marker);
     let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
     if on_card == 0 {
-        bail!("the tablet runs from the card itself: start it with CARD_ROOT=0 first");
+        bail!("the tablet runs from the card itself: start it without --card first");
     }
     timing::step("write the card and check it", || {
         shell.write_image(&image, &mainline.sd_card)
@@ -421,20 +481,23 @@ fn in_build_container(device: &Profile, dir: &Path, env: &[&str], script: &str) 
             runner.display()
         );
     }
-    let card_root = std::env::var("CARD_ROOT").unwrap_or_else(|_| "1".into());
     let status = container::linux("env")
         .arg(format!("{var}={work}"))
-        .arg(format!("CARD_ROOT={card_root}"))
         .args(env)
         .args(["bash", &container::guest_path(&runner)?, "bash", script])
         .status()?;
     Ok(status.code().unwrap_or(1))
 }
 
-fn dev(device: &Profile, dir: &Path) -> Result<()> {
+fn dev(device: &Profile, dir: &Path, card: bool) -> Result<()> {
     let mainline = device.mainline()?;
     timing::step("build", || {
-        build(device, dir, &["BOOT_SECONDS=100000"], "build.sh")
+        build(
+            device,
+            dir,
+            &["BOOT_SECONDS=100000", card_root(card)],
+            "build.sh",
+        )
     })?;
     kexec::run(&kexec::Kexec {
         zimage: &built(device, "zImage")?,
@@ -511,6 +574,9 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Screen { .. }
             | Cmd::Fel { .. }
             | Cmd::Card { .. }
+            | Cmd::WifiJoin { save: None, .. }
+            | Cmd::Android { .. }
+            | Cmd::Ask { .. }
     ) {
         lock::check()?;
     }
@@ -534,8 +600,28 @@ fn run(cli: Cli) -> Result<()> {
             minutes,
             wait,
             first,
-        } => lock::lock(owner.as_deref(), minutes, wait, first),
+            command,
+        } => match owner {
+            Some(owner) if !command.is_empty() => {
+                match lock::hold(&owner, minutes, wait, first, &command)? {
+                    0 => Ok(()),
+                    status => Err(Exit(status).into()),
+                }
+            }
+            _ => lock::lock(owner.as_deref(), minutes, wait, first),
+        },
         Cmd::Unlock { owner } => lock::unlock(&owner),
+        Cmd::WifiJoin { dir, save, conf } => {
+            // --save only asks and writes a file: it needs no device
+            let dir = match save {
+                Some(_) => PathBuf::new(),
+                None => mainline_dir(dir)?.1,
+            };
+            match wifi::join(&dir, save.as_deref(), conf.as_deref())? {
+                0 => Ok(()),
+                status => Err(Exit(status).into()),
+            }
+        }
         Cmd::States => {
             for (UsbId(v, p), name, what) in profile(None)?.usb.states() {
                 println!("{v:04x}:{p:04x}  {name:<11} {what}");
@@ -567,7 +653,7 @@ fn run(cli: Cli) -> Result<()> {
             package,
             wifi,
         } => backup::backup(&backup::Backup {
-            serial: serial.as_deref(),
+            serial: Some(&device::usb_serial(serial.as_deref())?),
             package: &package,
             out: &out,
             wifi,
@@ -579,7 +665,7 @@ fn run(cli: Cli) -> Result<()> {
             dry_run,
             yes,
         } => backup::restore(&backup::Restore {
-            serial: serial.as_deref(),
+            serial: Some(&device::usb_serial(serial.as_deref())?),
             from: &from,
             wifi,
             dry_run,
@@ -590,19 +676,22 @@ fn run(cli: Cli) -> Result<()> {
             serial,
             package,
         } => fully::load_url(&fully::LoadUrl {
-            serial: serial.as_deref(),
+            serial: Some(&device::usb_serial(serial.as_deref())?),
             package: &package,
-            target: target.as_deref(),
+            target: target.map(msys::unmangle).as_deref(),
         }),
-        Cmd::Screen { serial, out } => device::screen(serial.as_deref(), &out),
+        Cmd::Screen { serial, out } => {
+            device::screen(Some(&device::usb_serial(serial.as_deref())?), &out)
+        }
         Cmd::Shell {
             command,
             file,
             port,
             wait,
             timeout,
-        } => shell_command(command, file, port, wait, timeout),
+        } => shell_command(command.map(msys::unmangle), file, port, wait, timeout),
         Cmd::Push { file, remote, wait } => {
+            let remote = msys::unmangle(remote);
             let data =
                 std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
             shell::Shell::net(Duration::from_secs(wait))?.push(&data, &remote)?;
@@ -634,17 +723,26 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Download { url, out, sha256 } => {
             download::run(&url, out.as_deref(), sha256.as_deref())
         }
-        Cmd::Boot { dir, serial } => {
+        Cmd::Boot { dir, serial, card } => {
             let (p, dir) = mainline_dir(dir)?;
-            boot(&p, &dir, serial)
+            boot(&p, &dir, serial, card)
         }
-        Cmd::Dev { dir } => {
+        Cmd::Dev { dir, card } => {
             let (p, dir) = mainline_dir(dir)?;
-            dev(&p, &dir)
+            dev(&p, &dir, card)
         }
-        Cmd::Card { dir, yes } => {
+        Cmd::Android { serial } => device::android(&profile(None)?.usb, serial.as_deref()),
+        Cmd::Ask {
+            message,
+            until,
+            timeout,
+        } => match hands::ask(&message, until, timeout)? {
+            true => Ok(()),
+            false => Err(Exit(2).into()),
+        },
+        Cmd::Card { dir, cheip, yes } => {
             let (p, dir) = mainline_dir(dir)?;
-            card(&p, &dir, yes)
+            card(&p, &dir, cheip, yes)
         }
         Cmd::Check { dir } => {
             let (p, dir) = mainline_dir(dir)?;
@@ -674,7 +772,7 @@ fn run(cli: Cli) -> Result<()> {
             yes,
         } => device::flash_boot(&device::FlashBoot {
             device: &profile(None)?,
-            serial: serial.as_deref(),
+            serial: Some(&device::usb_serial(serial.as_deref())?),
             image: &image,
             rollback: &rollback,
             partition: &partition,

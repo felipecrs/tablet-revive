@@ -1,5 +1,5 @@
 #!/bin/sh
-# The start stub's watcher resets the tablet after the session; give this system a day.
+# The test loop's deadline resets the tablet after the session; give this system a day.
 devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
 
 # Grow the root partition and its filesystem to the whole card, once. In the background: it takes

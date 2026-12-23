@@ -1,0 +1,29 @@
+{
+  "name": "Multilaser M9S-Go",
+  "codename": "multilaser-m9s-go",
+  "arch": "armv7",
+  "pmos_device": "multilaser-m9s-go",
+  "status": "port",
+  "maintainer": "felipecrs",
+  "works": [
+    "display",
+    "touch",
+    "usb"
+  ],
+  "missing": [
+    "gpu",
+    "wifi",
+    "audio",
+    "bluetooth",
+    "charging",
+    "battery",
+    "power-key",
+    "volume-keys",
+    "rotation",
+    "sensors",
+    "camera",
+    "suspend"
+  ],
+  "install": "sd",
+  "notes": "Allwinner A50 (4x Cortex-A7), 1 GB RAM, Mali-400, 7-inch 1024x600 parallel RGB panel, GSL1680 touch. The A50 is not in mainline Linux: the port carries its own patches. Cheip OS runs from a microSD card and the kernel starts from RAM over USB (fastboot), so nothing on the tablet is written."
+}

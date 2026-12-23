@@ -28,9 +28,9 @@
 #endif
 // after this long the slow devices are in, and the details are logged
 #define LOG_SECONDS (BOOT_SECONDS < 30 ? BOOT_SECONDS : 30)
-// boot from the SD card when it has a root made by rootfs/build.sh (CARD_ROOT=0 stays here)
+// CARD_ROOT=1 hands over to the SD card when it has a root made by rootfs/build.sh
 #ifndef CARD_ROOT
-#define CARD_ROOT 1
+#define CARD_ROOT 0
 #endif
 
 static int pmsg = -1;
@@ -214,7 +214,7 @@ static void show_screen(void)
 	say("shell: 172.16.42.1 port 2323, over the USB cable");
 	if (BOOT_SECONDS < 3600)
 		say("reboots to Android in %d s", BOOT_SECONDS);
-	else // tablet-revive leaves the reset to the start stub's 45 minute timer
+	else // tablet-revive leaves the reset to the 45 minute deadline
 		say("back to Android: run reboot -f, or wait (45 min after tablet-revive boot or dev)");
 }
 
