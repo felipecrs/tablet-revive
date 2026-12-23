@@ -1,0 +1,2 @@
+# shell scripts, patches and rootfs files run or apply on Linux, so LF everywhere
+* text=auto eol=lf

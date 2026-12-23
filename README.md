@@ -1,0 +1,48 @@
+# tablet-revive
+
+Bringing old Android tablets back to use: a newer Android, a patched vendor kernel or mainline Linux. Each tablet has its own folder, and a small Rust tool does the steps that would otherwise be done by hand.
+
+## Devices
+
+| Device | Model codes | SoC, RAM | What works | Not yet |
+| --- | --- | --- | --- | --- |
+| [Multilaser M9S-Go](devices/multilaser-m9s-go/README.md) | NB326, ML-JI09 | Allwinner A50 (`sun8iw15p1`), 1 GB | Android 10 GSI with a fix for its touch freezes. [Mainline Linux 7.4](devices/multilaser-m9s-go/mainline/README.md) from RAM or a microSD card: display, touch, USB, SD, power regulators | Wi-Fi, sound, battery, GPU, more than one core on mainline |
+
+## Quick start
+
+You need Rust, `adb` and `fastboot` on `PATH`, and Docker (inside WSL on Windows) for builds.
+
+```
+cargo install --path tools/tablet-revive
+tablet-revive states          # the USB ids the tablet shows
+tablet-revive watch           # follow its USB state
+tablet-revive boot            # build the mainline kernel and run it from RAM (flashes nothing)
+```
+
+Run these inside the repository. With more than one device, say which with `--device devices/<vendor>-<model>`, `TABLET_DEVICE`, or by running inside its folder. All commands are in the [tool's README](tools/tablet-revive/README.md).
+
+Before you flash anything, read [Reviving an old tablet](docs/reviving-an-old-tablet.md). A bad flash can brick a tablet.
+
+## Add a device
+
+1. Copy [devices/_template](devices/_template) to `devices/<vendor>-<model>/`, lowercase with hyphens.
+2. Follow [Reviving an old tablet](docs/reviving-an-old-tablet.md), writing what you find in the folder's `README.md` and `manual-steps.md`.
+3. Put the measured values in its `device.toml`. CI refuses typos.
+4. Add a row to the table above.
+
+## Layout
+
+```
+devices/<vendor>-<model>/   one tablet
+  device.toml               values the tool reads
+  README.md                 facts, quirks, how to restore the stock firmware
+  manual-steps.md           steps that need a person
+  mainline/                 kernel patches, build scripts, test system (if ported)
+  overlay/                  Android overlays (if any)
+devices/_template/          start of a new device
+docs/                       guides for any tablet
+tools/tablet-revive/        the tool
+tools/kernel-reading/       decompiling a vendor kernel
+```
+
+Agents working here: read [AGENTS.md](AGENTS.md).

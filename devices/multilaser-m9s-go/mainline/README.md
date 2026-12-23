@@ -21,6 +21,10 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
 
+`build.sh` applies `patches/*.patch`, then each `patches/<topic>/` folder in alphabetical order, then `patches/test/`. A driver gets its own `patches/<topic>/` and a section below.
+
+The GSL1680 touch firmware is the vendor's and is not in this repository. `build.sh` looks for it at `$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw` (inside WSL on Windows), or where `TOUCH_FIRMWARE` says; without it the image has no touchscreen.
+
 ## How the first boot works
 
 - The stock bootloader jumps to the kernel at `0x40008000`. `fastboot boot` runs a kernel from RAM when it is a `uImage` (see [the test loop](#the-test-loop)); the `boot` partition keeps the working Android.
@@ -33,12 +37,12 @@ The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-1
 
 ## The test loop
 
-Needs `tablet-revive` (`cargo build --release` in `tools/tablet-revive`), `adb` and `fastboot`, root on the Android side (`su`), and Docker (in WSL on Windows). The compilers, `ccache` and the schema checker live in the build container (`docker/`, run by `docker.sh`), so nothing else is installed. Run from the repository root; no one has to touch the tablet.
+Needs `tablet-revive` (`cargo install --path tools/tablet-revive`), `adb` and `fastboot`, root on the Android side (`su`), and Docker (in WSL on Windows). The compilers, `ccache` and the schema checker live in the build container (`docker/`, run by `docker.sh`), so nothing else is installed. Run from the repository root; no one has to touch the tablet.
 
 ```
-tablet-revive boot devices/multilaser-m9s-go/mainline       # from Android, the test kernel or fastboot
-tablet-revive dev devices/multilaser-m9s-go/mainline        # rebuild and kexec: the loop
-tablet-revive check devices/multilaser-m9s-go/mainline      # checkpatch and the device tree schema check
+tablet-revive boot        # from Android, the test kernel or fastboot
+tablet-revive dev         # rebuild and kexec: the loop
+tablet-revive check       # checkpatch and the device tree schema check
 tablet-revive shell 'dmesg | tail'                           # also: push <file> <path>, kexec <zImage> <dtb>
 ```
 
@@ -50,15 +54,15 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
 - Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot still holds an old test image; `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes` puts the stock one back (it is in the private backup). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts that old image.
 
-Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, which caches the Rust builds here, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
+Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
 ## The system on the SD card
 
 Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is built on) from its microSD slot, on the mainline kernel, and `ssh root@172.16.42.1` logs in over the USB cable (Cheip's porting goal).
 
 ```
-tablet-revive card devices/multilaser-m9s-go/mainline --yes    # build the image and write it (erases the card)
-CARD_ROOT=0 tablet-revive dev devices/multilaser-m9s-go/mainline  # stay in the test environment, card or not
+tablet-revive card --yes          # build the image and write it (erases the card)
+CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
 ```
 
 - `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).

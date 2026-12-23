@@ -1,6 +1,6 @@
 # Reviving an old Android tablet
 
-A playbook for turning an old tablet into a dashboard or kiosk, written from the [Multilaser M9S-Go](../devices/multilaser-m9s-go/README.md) (Android 8.1 to a patched Android 10) and meant for the next one. Humans and agents can both follow it. Each device keeps its own page for what differs; this page holds what doesn't.
+A playbook for giving an old tablet a second life, for example as a kiosk or dashboard. It was written from the [Multilaser M9S-Go](../devices/multilaser-m9s-go/README.md) (Android 8.1 to a patched Android 10) and is meant for the next one. Humans and agents can both follow it. Each device keeps its own page for what differs; this page holds what doesn't. Start by copying [devices/_template](../devices/_template).
 
 Rules that held every time:
 
@@ -51,22 +51,18 @@ Done when: the stock boot image and the partition table are saved, and the rollb
 
 ## Maintenance access on a kiosk tablet
 
-A kiosk dashboard has no sidebar, so plan the way back in before you hand the tablet over:
+A kiosk page has no menus, so plan the way back in before you hand the tablet over. With Fully Kiosk Browser:
 
-- **Fully's menu:** swipe in from the left edge (hold briefly at the edge with gesture navigation). With kiosk mode on, it asks for the PIN first. Fully's menu cannot take custom entries; its documented place for bookmarks is the Universal Launcher page (`fully://launcher`), which an action-bar button can open ([Fully docs](https://www.fully-kiosk.com/docs/en/faq/bookmarks), read 2026-12-17).
+- **Fully's menu:** swipe in from the left edge (hold briefly at the edge with gesture navigation). With kiosk mode on, it asks for the PIN first. It cannot take custom entries; its documented place for bookmarks is the Universal Launcher page (`fully://launcher`), which an action-bar button can open ([Fully docs](https://www.fully-kiosk.com/docs/en/faq/bookmarks), read 2026-12-17).
 - **Remote Admin:** `http://<tablet-ip>:2323` in a browser on the same network, with the Remote Admin password. It has a "Load Start URL or another URL" button; the same call is `/loadUrl` in the [REST API](https://www.fully-kiosk.com/docs/en/api/rest).
 - **adb, no password:** `tablet-revive load-url /some/page` opens a page on the start URL's host, and `tablet-revive load-url` goes back to the start URL.
 
-Turn off any setting in the web app that suspends its connections in the background.
+## Traps on the PC
+
+- Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
+- PowerShell and Git Bash disagree on paths and quoting. A single cross-platform binary avoids both.
+- SourceForge serves files to a `Wget` user agent on `downloads.sourceforge.net` (`tablet-revive download` does this).
 
 ## Commands
 
-| Command | Does |
-|---|---|
-| `states`, `watch --until <state>` | Show and follow the tablet's USB state, and warn on a boot loop |
-| `load-url [/path or URL]` | Make Fully Kiosk load a page over adb without its password; no argument returns to the start URL |
-| `screen --out file.png` | Wake the tablet and save a screenshot (can show private data: delete it) |
-| `backup <folder> [--wifi]` | Save an app's data, its apk and its device-owner setup |
-| `restore <folder> [--wifi] [--dry-run] --yes` | Put that back after a reflash |
-| `boot-patch in out --kernel-base .. --patch ..` | Patch instruction words in a boot image's kernel and fix its id |
-| `flash-boot image --rollback stock --dry-run`, then `--yes` | The whole boot flash cycle with every precondition checked |
+All of them are in the [tool's README](../tools/tablet-revive/README.md).

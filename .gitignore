@@ -1,0 +1,22 @@
+target/
+
+# never committed: private notes, app data, screenshots
+AGENTS.local.md
+CLAUDE.local.md
+backup/
+screen.png
+
+# never committed: vendor firmware, partition dumps, blobs and apps
+*.apk
+*.bin
+*.fex
+*.fw
+*.img
+*.ko
+*.rar
+*.tar
+
+# local tool state
+.claude/settings.local.json
+.claude/worktrees/
+.tokensave/

@@ -2,7 +2,7 @@
 
 Every point where the reviving process stopped and waited for someone's hands, with how a tool can notice it and say exactly what to do. Written while doing the Multilaser M9S-Go (Allwinner A50) so a future tool can handle each one. Add a row whenever a new one shows up.
 
-Rule from the user (2026-12-17): never wait on a state that can be checked. Ask the device which state it is in (USB id, `fastboot getvar`, `adb get-state`), tell the user which button to press, and stop waiting when that state shows up.
+Rule (2026-12-17): never wait on a state that can be checked. Ask the device which state it is in (USB id, `fastboot getvar`, `adb get-state`), tell the user which button to press, and stop waiting when that state shows up.
 
 | # | Situation | What the person does | How a tool detects it is done | What went wrong here |
 |---|---|---|---|---|
@@ -20,10 +20,10 @@ Rule from the user (2026-12-17): never wait on a state that can be checked. Ask 
 `tablet-revive flash-boot` (see its [README](../../tools/tablet-revive/README.md)) now automates rows 3 to 6 and 8 for a boot-image flash: it checks the battery, waits on the USB id and `fastboot getvar`, tells you when to hold the keys, prints the rollback command on every failure and refuses to flash without `--yes`. `tablet-revive screen` shows what the tablet's screen says (it wakes a dozing screen first), so nobody has to ask the user to read it out.
 
 ## Environment traps (not human steps, but each cost time)
-- Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
-- PowerShell and Git Bash disagree on paths and quoting. A single cross-platform binary avoids both.
+
+The ones that hold for any tablet are in [Reviving an old tablet](../../docs/reviving-an-old-tablet.md#traps-on-the-pc).
+
 - `fastboot` and `adb` clients differ per OS; the bootloader here accepts at most 32 MiB per download (`max-download-size`), `fastboot.exe` splits sparse images.
-- SourceForge serves files to a `Wget` user agent on `downloads.sourceforge.net`.
 - Reading the vendor kernel needs root, debugfs and `kptr_restrict` set to 0 for a moment, a JDK 25 (not 21) for Ghidra 12.2, and `mise` for both tools: see [Reading a vendor kernel](../../docs/reading-vendor-kernels.md).
 - `adb exec-out su 0 ...` turned every `\n` into `\r\n` on this build (2026-12-17), which corrupted a tar of app data without any error. Write the file on the tablet and `adb pull` it; `tablet-revive backup` does, and checks the archive is whole.
 - Building and installing the Wi-Fi overlay (2026-12-22), the source is in [overlay/](overlay/):
