@@ -1,0 +1,33 @@
+From 5b7c72c4e954584a322ec9bbd15507fd4c79ac75 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 02:02:28 -0300
+Subject: [PATCH 4/5] ARM: dts: sun8i-a50: add the RTC
+
+It also gates the 32.768 kHz output that boards feed to their Wi-Fi chips.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index c3da9bc18..dd90a5723 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -628,6 +628,16 @@ gpu: gpu@1800000 {
+ 			status = "disabled";
+ 		};
+ 
++		rtc: rtc@7000000 {
++			compatible = "allwinner,sun8i-a50-rtc",
++				     "allwinner,sun50i-h6-rtc";
++			reg = <0x07000000 0x400>;
++			interrupts = <GIC_SPI 89 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&osc32k>;
++			clock-output-names = "rtc-losc", "osc32k-out", "rtc-iosc";
++			#clock-cells = <1>;
++		};
++
+ 		r_ccu: clock@7010000 {
+ 			compatible = "allwinner,sun8i-a50-r-ccu";
+ 			reg = <0x07010000 0x230>;
