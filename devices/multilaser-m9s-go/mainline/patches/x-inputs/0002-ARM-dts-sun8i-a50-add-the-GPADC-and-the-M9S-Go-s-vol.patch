@@ -1,0 +1,98 @@
+From da9c548ce2953a8e4372163aa1300a9deb24782f Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:52:08 -0300
+Subject: [PATCH 2/5] ARM: dts: sun8i-a50: add the GPADC and the M9S-Go's
+ volume keys
+
+The stock system reads the two volume keys with its sunxi-gpadc driver:
+Volume Up at 90 mV, Volume Down at 260 mV, about 1.8 V at rest.
+
+Signed-off-by: builder <builder@localhost>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 34 +++++++++++++++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 13 +++++++
+ 2 files changed, 47 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 8337c123c..b3a9e65f6 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -12,6 +12,7 @@
+ #include "sun8i-a50.dtsi"
+ #include <dt-bindings/clock/sun6i-rtc.h>
+ #include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
+ 
+ / {
+ 	model = "Multilaser M9S-Go";
+@@ -51,6 +52,31 @@ memory@40000000 {
+ 		reg = <0x40000000 0x40000000>;
+ 	};
+ 
++	/*
++	 * The volume keys are a resistor ladder on the GPADC's channel 0, at the
++	 * voltages of the stock tree's gpadc node (the LRADC is not used).
++	 * Polled: the mainline ADC driver has no threshold interrupt.
++	 */
++	adc-keys {
++		compatible = "adc-keys";
++		io-channels = <&gpadc 0>;
++		io-channel-names = "buttons";
++		keyup-threshold-microvolt = <1800000>;
++		poll-interval = <50>;
++
++		button-vol-down {
++			label = "Volume Down";
++			linux,code = <KEY_VOLUMEDOWN>;
++			press-threshold-microvolt = <260000>;
++		};
++
++		button-vol-up {
++			label = "Volume Up";
++			linux,code = <KEY_VOLUMEUP>;
++			press-threshold-microvolt = <90000>;
++		};
++	};
++
+ 	reserved-memory {
+ 		/* the bootloader's logo framebuffer: 1024 x 1200 x 4 bytes (two pages) */
+ 		framebuffer@46400000 {
+@@ -265,6 +291,14 @@ &sound {
+ 	status = "okay";
+ };
+ 
++&gpadc {
++	status = "okay";
++
++	channel@0 {
++		reg = <0>;
++	};
++};
++
+ &tcon_lcd0 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&lcd_rgb666_pins>;
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index d54a6fe73..1fbaabeb5 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -516,6 +516,19 @@ i2c2: i2c@5002800 {
+ 			#size-cells = <0>;
+ 		};
+ 
++		gpadc: adc@5070000 {
++			compatible = "allwinner,sun8i-a50-gpadc",
++				     "allwinner,sun20i-d1-gpadc";
++			reg = <0x05070000 0x400>;
++			interrupts = <GIC_SPI 0 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&ccu CLK_BUS_GPADC>;
++			resets = <&ccu RST_BUS_GPADC>;
++			status = "disabled";
++			#io-channel-cells = <1>;
++			#address-cells = <1>;
++			#size-cells = <0>;
++		};
++
+ 		/* USB: same layout and register addresses as the A100 */
+ 		usb_otg: usb@5100000 {
+ 			compatible = "allwinner,sun50i-a100-musb",

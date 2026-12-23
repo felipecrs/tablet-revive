@@ -1,0 +1,26 @@
+From 7a1387c66df35664f051c96c3797a00cab0e28f5 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:54:38 -0300
+Subject: [PATCH 5/5] ARM: configs: a50: enable the ST accelerometer driver
+
+For the SC7A20 on the M9S-Go's I2C1.
+
+Signed-off-by: builder <builder@localhost>
+---
+ arch/arm/configs/a50.config | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index 7238e1db3..8f7a41758 100644
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -24,6 +24,9 @@ CONFIG_IIO=y
+ CONFIG_SUN20I_GPADC=y
+ CONFIG_KEYBOARD_ADC=y
+ 
++# Accelerometer (Silan SC7A20 on I2C1).
++CONFIG_IIO_ST_ACCEL_3AXIS=y
++
+ # Keep the log across a crash: the vendor DT reserves a ramoops region the bootloader leaves alone.
+ CONFIG_PSTORE=y
+ CONFIG_PSTORE_CONSOLE=y

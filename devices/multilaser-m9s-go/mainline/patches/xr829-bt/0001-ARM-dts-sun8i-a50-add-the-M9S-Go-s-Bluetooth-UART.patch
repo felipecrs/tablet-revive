@@ -1,0 +1,101 @@
+From 5a511130a59e90eb8cc053155b6a07d42e066694 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:57:34 -0300
+Subject: [PATCH 1/2] ARM: dts: sun8i-a50: add the M9S-Go's Bluetooth UART
+
+The XR829's Bluetooth side is on UART1 with flow control (PG6-PG9), its
+reset on PL2 and its wake line on PL4. It needs firmware from userspace
+before it speaks HCI.
+
+Signed-off-by: builder <builder@localhost>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 29 +++++++++++++++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    |  7 +++++
+ 2 files changed, 36 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 6a16649b4..c88b4574f 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -20,6 +20,7 @@ / {
+ 
+ 	aliases {
+ 		serial0 = &uart0;
++		serial1 = &uart1;
+ 		mmc0 = &mmc0;
+ 		mmc1 = &mmc1;
+ 	};
+@@ -145,6 +146,18 @@ reg_sd_vcc: regulator-sd-vcc {
+ 		gpio = <&pio 7 11 GPIO_ACTIVE_LOW>; /* PH11 */
+ 	};
+ 
++	/*
++	 * bt_rst_n (PL2) of the stock tree: the XR829's Bluetooth reset. The
++	 * module is powered and enabled with its Wi-Fi side, by the rails and
++	 * the power sequence of mmc1.
++	 */
++	rfkill-bluetooth {
++		compatible = "rfkill-gpio";
++		label = "bluetooth";
++		radio-type = "bluetooth";
++		shutdown-gpios = <&r_pio 0 2 GPIO_ACTIVE_HIGH>;
++	};
++
+ 	/* wlan_regon (PL5) and chip_en (PL7) of the stock tree's wlan node */
+ 	wifi_pwrseq: pwrseq-wifi {
+ 		compatible = "mmc-pwrseq-simple";
+@@ -393,6 +406,16 @@ wifi@1 {
+ 	};
+ };
+ 
++/* bt_wake (PL4): keep the XR829's Bluetooth awake, nothing drives its sleep */
++&r_pio {
++	bt-wake-hog {
++		gpio-hog;
++		gpios = <0 4 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "bt-wake";
++	};
++};
++
+ /* The Wi-Fi SDIO bus (and the Bluetooth UART) are on port G */
+ &pio {
+ 	vcc-pg-supply = <&reg_dldo2>;
+@@ -405,6 +428,12 @@ &uart0 {
+ 	status = "okay";
+ };
+ 
++/* The XR829's Bluetooth (bluetooth/ loads its firmware and attaches it) */
++&uart1 {
++	uart-has-rtscts;
++	status = "okay";
++};
++
+ &usb_otg {
+ 	dr_mode = "peripheral";
+ 	status = "okay";
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 38b447f9e..349bd552c 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -343,6 +343,11 @@ uart0_pf_pins: uart0-pf-pins {
+ 				pins = "PF2", "PF4";
+ 				function = "uart0";
+ 			};
++
++			uart1_pins: uart1-pins {
++				pins = "PG6", "PG7", "PG8", "PG9";
++				function = "uart1";
++			};
+ 		};
+ 
+ 		mmc0: mmc@4020000 {
+@@ -448,6 +453,8 @@ uart1: serial@5000400 {
+ 			reg-io-width = <4>;
+ 			clocks = <&ccu CLK_BUS_UART1>;
+ 			resets = <&ccu RST_BUS_UART1>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&uart1_pins>;
+ 			status = "disabled";
+ 		};
+ 

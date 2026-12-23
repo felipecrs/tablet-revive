@@ -1,0 +1,58 @@
+From 39afcd7acd53fbccf94ea3d35cb537d8fb7e76ee Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:56:52 -0300
+Subject: [PATCH 10/11] ASoC: sunxi: sun50i-codec-analog: detect headphones on
+ the A50
+
+Set up the A50's headphone detection with the values of the vendor driver
+for a detect pin that is high with a plug in.
+
+Signed-off-by: builder <builder@localhost>
+---
+ sound/soc/sunxi/sun50i-codec-analog.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/sound/soc/sunxi/sun50i-codec-analog.c b/sound/soc/sunxi/sun50i-codec-analog.c
+index f893358f0..a4912550e 100644
+--- a/sound/soc/sunxi/sun50i-codec-analog.c
++++ b/sound/soc/sunxi/sun50i-codec-analog.c
+@@ -129,11 +129,17 @@
+ #define SUN50I_ADDA_MDET_CTRL_SELDETADC_DB	2
+ #define SUN50I_ADDA_MDET_CTRL_SELDETADC_BF	0
+ 
++/* A50 only: bit 4 of ADC_CTRL: the detect pin is high with a plug in */
++#define SUN8I_A50_ADDA_ADC_CTRL_DET_MOD		4
++#define SUN8I_A50_ADDA_CP_LDO_CTRL		0x21
++#define SUN8I_A50_ADDA_CP_LDO_CTRL_OUT_VOL	GENMASK(6, 5)
++
+ #define SUN50I_ADDA_JACK_MIC_CTRL	0x1d
+ #define SUN50I_ADDA_JACK_MIC_CTRL_JACKDETEN	7
+ #define SUN50I_ADDA_JACK_MIC_CTRL_INNERRESEN	6
+ #define SUN50I_ADDA_JACK_MIC_CTRL_HMICBIASEN	5
+ #define SUN50I_ADDA_JACK_MIC_CTRL_MICADCEN	4
++#define SUN8I_A50_ADDA_JACK_MIC_CTRL_AUTOPLEN	1
+ 
+ /* mixer controls */
+ static const struct snd_kcontrol_new sun50i_a64_codec_mixer_controls[] = {
+@@ -657,6 +663,21 @@ static int sun8i_a50_codec_component_probe(struct snd_soc_component *component)
+ 	/* the value the vendor driver writes once, at its probe */
+ 	regmap_write(component->regmap, SUN8I_A50_ADDA_HP_CAL_CTRL, 0x87);
+ 
++	/*
++	 * Headphone detection as the vendor driver sets it up for a jack whose
++	 * detect pin is high with a plug in; the digital codec takes the
++	 * interrupt.
++	 */
++	regmap_clear_bits(component->regmap, SUN50I_ADDA_JACK_MIC_CTRL,
++			  BIT(SUN8I_A50_ADDA_JACK_MIC_CTRL_AUTOPLEN));
++	regmap_set_bits(component->regmap, SUN50I_ADDA_ADC_CTRL,
++			BIT(SUN8I_A50_ADDA_ADC_CTRL_DET_MOD));
++	regmap_write(component->regmap, SUN50I_ADDA_MDET_CTRL, 0x40);
++	regmap_set_bits(component->regmap, SUN8I_A50_ADDA_CP_LDO_CTRL,
++			SUN8I_A50_ADDA_CP_LDO_CTRL_OUT_VOL);
++	regmap_set_bits(component->regmap, SUN50I_ADDA_JACK_MIC_CTRL,
++			BIT(SUN50I_ADDA_JACK_MIC_CTRL_JACKDETEN));
++
+ 	/* the headphone amplifier takes the DACs, not an output mixer */
+ 	return regmap_clear_bits(component->regmap, SUN50I_ADDA_MIX_DAC_CTRL,
+ 				 BIT(SUN50I_ADDA_MIX_DAC_CTRL_LHPIS) |
