@@ -14,6 +14,7 @@ mod fully;
 mod kexec;
 mod kosym;
 mod lock;
+mod pattern;
 mod ramboot;
 mod shell;
 mod timing;
@@ -235,6 +236,12 @@ enum Cmd {
         /// Keep the raw event dump here (default: a file in the temp folder)
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Colour bars, a grey ramp and an edge frame on the test kernel's screen, to check by eye
+    Pattern {
+        /// Also turn the screen bright, dim and off in turns, until drawn again or rebooted
+        #[arg(long)]
+        cycle: bool,
     },
     /// Flash a boot image and wait until Android is back; checks the battery and both images first
     FlashBoot {
@@ -498,6 +505,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Boot { .. }
             | Cmd::Dev { .. }
             | Cmd::TouchTest { .. }
+            | Cmd::Pattern { .. }
             | Cmd::FlashBoot { .. }
             | Cmd::Restore { .. }
             | Cmd::Backup { .. }
@@ -618,6 +626,7 @@ fn run(cli: Cli) -> Result<()> {
             seconds,
             out: out.unwrap_or_else(|| std::env::temp_dir().join("tablet-revive-touch.od")),
         }),
+        Cmd::Pattern { cycle } => pattern::run(cycle),
         Cmd::FlashBoot {
             image,
             rollback,

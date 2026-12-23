@@ -27,15 +27,18 @@ if [ ! -d "$linux/.git" ]; then
 	git -C "$linux" fetch -q --depth 1 origin "$base"
 	git -C "$linux" checkout -q FETCH_HEAD
 fi
-# patches/test/ is not for mainline: it makes the kernel leave the tablet through the firmware's
-# crash dump request, which keeps the RAM, so the log can be read back.
+# patches/ holds the port, then one folder per later driver (patches/display/). patches/test/ is
+# not for mainline: it makes the kernel leave the tablet through the firmware's crash dump request,
+# which keeps the RAM, so the log can be read back. It goes last.
+mapfile -t series < <(find "$here/patches" -name '*.patch' -not -path '*/test/*' | LC_ALL=C sort)
+series+=("$here"/patches/test/*.patch)
 if [ -z "$(git -C "$linux" log -1 --format=%h --grep='add Allwinner A50 CCU driver')" ]; then
-	git -C "$linux" am -q "$here"/patches/*.patch "$here"/patches/test/*.patch
+	git -C "$linux" am -q "${series[@]}"
 fi
 # A patch added or edited here but missing from the tree would be silently left out of the build.
 # Not applied by itself: the tree may hold driver work.
 have=$(git -C "$linux" log -p --no-merges "$base..HEAD" | git -C "$linux" patch-id --stable | cut -d' ' -f1)
-for patch in "$here"/patches/*.patch "$here"/patches/test/*.patch; do
+for patch in "${series[@]}"; do
 	id=$(git -C "$linux" patch-id --stable <"$patch" | cut -d' ' -f1)
 	if ! grep -qx "$id" <<<"$have"; then
 		echo "$patch is not in $linux: apply it there, or remove that tree to build it from patches/" >&2

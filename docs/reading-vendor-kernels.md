@@ -4,7 +4,7 @@ For when a device freezes or crashes inside its vendor's closed kernel or kernel
 
 ## Steps
 
-1. **Get the code.** The kernel is in `boot.img` (header `kernel_size`; on the M9S-Go it is a raw, uncompressed ARM image, so offset `page_size` is its first byte). Its symbols: as root, `echo 0 > /proc/sys/kernel/kptr_restrict`, `cat /proc/kallsyms`, then set it back to 2. `_text` is the load address. Modules come from `/vendor/modules`; the stock `mali.ko` kept its symbols and DWARF.
+1. **Get the code.** The kernel is in `boot.img` (header `kernel_size`; on the M9S-Go it is a raw, uncompressed ARM image, so offset `page_size` is its first byte). Its symbols: as root, `echo 0 > /proc/sys/kernel/kptr_restrict`, `cat /proc/kallsyms`, then set it back to 2. `_text` is the load address. Without root, or without the device, [kallsyms.py](../tools/kernel-reading/kallsyms.py) decodes the same list from a raw 32-bit ARM 4.9 kernel image (`python kallsyms.py kernel.bin kallsyms.txt`; the kernel's symbols, not the modules': 87,972 on the M9S-Go, 2026-12-22). Modules come from `/vendor/modules`; the stock `mali.ko` kept its symbols and DWARF.
 2. **Install the tools with mise.** Ghidra isn't in mise's registry, so use the `github:` backend. Ghidra 12.2 needs JDK 25; with 21 its launcher asks for a JDK and exits.
 
    ```

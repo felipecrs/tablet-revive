@@ -1,0 +1,26 @@
+From c5c08c02f4f75e991d97b219cc898afbd1d90bd8 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Tue, 22 Dec 2026 19:25:37 -0300
+Subject: [PATCH 05/13] dt-bindings: pwm: sunxi: add the Allwinner A50 PWM
+
+Two channels with the H6 register layout.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../devicetree/bindings/pwm/allwinner,sun4i-a10-pwm.yaml       | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/pwm/allwinner,sun4i-a10-pwm.yaml b/Documentation/devicetree/bindings/pwm/allwinner,sun4i-a10-pwm.yaml
+index 1197858e4..6063e4100 100644
+--- a/Documentation/devicetree/bindings/pwm/allwinner,sun4i-a10-pwm.yaml
++++ b/Documentation/devicetree/bindings/pwm/allwinner,sun4i-a10-pwm.yaml
+@@ -36,6 +36,9 @@ properties:
+           - const: allwinner,sun50i-h5-pwm
+           - const: allwinner,sun5i-a13-pwm
+       - const: allwinner,sun50i-h6-pwm
++      - items:
++          - const: allwinner,sun8i-a50-pwm
++          - const: allwinner,sun50i-h6-pwm
+ 
+   reg:
+     maxItems: 1

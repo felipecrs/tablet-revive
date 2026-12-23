@@ -11,7 +11,8 @@ export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
 cd "$linux"
 status=0
 echo "== checkpatch"
-scripts/checkpatch.pl --strict --terse "$here"/patches/*.patch || status=1
+mapfile -t series < <(find "$here/patches" -name '*.patch' -not -path '*/test/*' | LC_ALL=C sort)
+scripts/checkpatch.pl --strict --terse "${series[@]}" || status=1
 echo "== device tree schema check"
 # the board's .dtb is rebuilt so that the check runs even when nothing changed
 rm -f arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dtb

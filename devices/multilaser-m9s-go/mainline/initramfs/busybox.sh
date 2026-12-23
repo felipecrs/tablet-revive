@@ -24,7 +24,8 @@ make -s defconfig
 sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' -e 's/^CONFIG_PIE=y/# CONFIG_PIE is not set/' \
 	-e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' -e 's/^CONFIG_SHA1_HWACCEL=y/# CONFIG_SHA1_HWACCEL is not set/' \
 	-e 's/^CONFIG_SHA256_HWACCEL=y/# CONFIG_SHA256_HWACCEL is not set/' .config
-yes "" | make -s oldconfig >/dev/null 2>&1
+# not `yes | make`: yes dies of SIGPIPE when make is done, and pipefail then fails the script
+make -s oldconfig >/dev/null 2>&1 < <(yes "")
 make -s -j"$(nproc)" busybox >/dev/null
 "${CROSS_COMPILE}strip" busybox
 cp busybox "$out"
