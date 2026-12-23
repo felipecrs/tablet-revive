@@ -1,39 +1,78 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The test ramdisk's init: load binder64.ko under the usual binder names (the built-in driver is
- * renamed by binder.devices= on the command line), run binder-test on all three, and reboot.
- * The results go to m9s-result.txt on the cache partition (pstore does not survive a reboot
- * here). The only other write is clearing the recovery command in misc.
+ * The test ramdisk's init, for the recovery partition. It loads binder64.ko under the usual binder
+ * names (binder.devices= on the command line renames the built-in driver), and then either:
+ *
+ * - runs binder-test on all three and reboots, with the results in m9s-result.txt on the cache
+ *   partition (pstore does not survive a reboot here), or
+ * - with m9s.boot_android on the command line, boots the Android in the data partition's
+ *   local/tmp/boot-android/ (system.img, and data.img, which it makes), in place of the installed
+ *   one. A child stays behind to collect result.txt, kmsg.txt, logcat.txt and, before it reboots,
+ *   getprop.txt, ps.txt, meminfo.txt, blocks.txt and screen.png in that folder. Nothing else is
+ *   written but misc, where the recovery command is cleared, and data.img.
  */
+#define _FILE_OFFSET_BITS 64 /* data.img is over 2 GiB, more than a 32-bit off_t */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <linux/loop.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #define DEADLINE_S 90
+/* a first boot optimises the apps, which is slow on this tablet; m9s.deadline= changes it */
+#define BOOT_DEADLINE_S 900
+#define BOOT_DIR "/store/local/tmp/boot-android"
+#define DATA_BYTES (3LL << 30) /* sparse: only what Android writes takes room */
 
 static void say(const char *what, const char *detail)
 {
 	dprintf(1, "m9s-init: %s %s\n", what, detail);
 }
 
+static const char *command_line(void)
+{
+	static char cmdline[4096];
+
+	if (!cmdline[0]) {
+		int fd = open("/proc/cmdline", O_RDONLY);
+
+		if (read(fd, cmdline, sizeof(cmdline) - 1) < 0)
+			cmdline[0] = 0;
+		close(fd);
+	}
+	return cmdline;
+}
+
+/* the NAND partitions may show up a moment after init starts */
+static int wait_for(const char *path)
+{
+	int i;
+
+	for (i = 0; i < 100 && access(path, F_OK); i++)
+		usleep(100000);
+	return access(path, F_OK);
+}
+
 /* "partitions=name@device:name@device..." on the command line, set by U-Boot */
 static int partition(const char *name, char *path, size_t size)
 {
-	static char cmdline[4096];
-	char key[32], *at;
-	int fd = open("/proc/cmdline", O_RDONLY);
-	ssize_t n = read(fd, cmdline, sizeof(cmdline) - 1);
+	const char *at;
+	char key[32];
 
-	close(fd);
-	if (n <= 0 || !(at = strstr(cmdline, " partitions=")))
+	if (!(at = strstr(command_line(), " partitions=")))
 		return -1;
 	snprintf(key, sizeof(key), "%s@", name);
 	for (at += strlen(" partitions="); at; at = strchr(at, ':')) {
@@ -52,13 +91,10 @@ static int partition(const char *name, char *path, size_t size)
 static void open_results(void)
 {
 	char path[64];
-	int fd = -1, i;
+	int fd = -1;
 
 	mkdir("/cache", 0755);
-	if (!partition("cache", path, sizeof(path))) {
-		/* the NAND partitions may show up a moment after init starts */
-		for (i = 0; i < 100 && access(path, F_OK); i++)
-			usleep(100000);
+	if (!partition("cache", path, sizeof(path)) && !wait_for(path)) {
 		if (!mount(path, "/cache", "ext4", 0, NULL))
 			fd = open("/cache/m9s-result.txt", O_WRONLY | O_CREAT | O_TRUNC | O_SYNC, 0644);
 	}
@@ -87,7 +123,7 @@ static void clear_recovery_command(void)
 	char path[64], command[33] = "";
 	int fd;
 
-	if (partition("misc", path, sizeof(path)) || (fd = open(path, O_RDWR)) < 0 ||
+	if (partition("misc", path, sizeof(path)) || wait_for(path) || (fd = open(path, O_RDWR)) < 0 ||
 	    read(fd, command, sizeof(command) - 1) < 0 || lseek(fd, 0, SEEK_SET) ||
 	    write(fd, zero, sizeof(zero)) != sizeof(zero) || fsync(fd)) {
 		say("could not clear the recovery command", "");
@@ -111,16 +147,296 @@ static void run(const char *program, const char *arg)
 	say(status ? "FAILED" : "ok", arg);
 }
 
+static int load_binder(void)
+{
+	int module = open("/binder64.ko", O_RDONLY), failed;
+
+	failed = syscall(SYS_finit_module, module, "devices=binder,hwbinder,vndbinder", 0);
+	if (failed)
+		say("FAILED to load binder64.ko:", strerror(errno));
+	close(module);
+	return failed;
+}
+
+static void reboot_now(const char *why)
+{
+	say(why, ", rebooting");
+	sync();
+	sleep(2);
+	reboot(RB_AUTOBOOT);
+}
+
+/* stops the boot if a step before Android's init fails, and says which */
+static void must(int failed, const char *what)
+{
+	if (!failed)
+		return;
+	say(what, strerror(errno));
+	reboot_now("the boot test failed");
+}
+
+static void boot_deadline(int signal)
+{
+	(void)signal;
+	clear_recovery_command();
+	reboot_now("deadline");
+}
+
+static int create(const char *name, int flags)
+{
+	char path[128];
+
+	snprintf(path, sizeof(path), BOOT_DIR "/%s", name);
+	return open(path, O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0644);
+}
+
+static void copy_kernel_log(void)
+{
+	static char record[8192];
+	int kmsg = open("/dev/kmsg", O_RDONLY | O_CLOEXEC);
+	int log = create("kmsg.txt", O_TRUNC | O_SYNC);
+	ssize_t n;
+
+	for (;;) {
+		n = read(kmsg, record, sizeof(record));
+		if (n > 0 && write(log, record, n) != n)
+			break;
+		/* EPIPE: records were overwritten before they were read */
+		if (n <= 0 && errno != EPIPE && errno != EINTR)
+			break;
+	}
+	for (;;)
+		pause();
+}
+
+/* starts a program of the newer Android, whose root is init's once it has switched */
+static pid_t in_android(int out, const char *const argv[])
+{
+	pid_t pid = fork();
+
+	if (pid)
+		return pid;
+	if (chroot("/proc/1/root") || chdir("/"))
+		_exit(126);
+	dup2(out, 1);
+	dup2(out, 2);
+	execv(argv[0], (char *const *)argv);
+	_exit(127);
+}
+
+static int property_is(const char *name, const char *value)
+{
+	const char *const argv[] = { "/system/bin/getprop", name, NULL };
+	char got[32] = "";
+	int pipes[2];
+	pid_t pid;
+
+	if (pipe(pipes))
+		return 0;
+	pid = in_android(pipes[1], argv);
+	close(pipes[1]);
+	if (read(pipes[0], got, sizeof(got) - 1) < 0)
+		got[0] = 0;
+	close(pipes[0]);
+	waitpid(pid, NULL, 0);
+	return !strncmp(got, value, strlen(value));
+}
+
+/* one command's output in a file; a hung command must not hold up the reboot */
+static void save(const char *file, const char *const argv[])
+{
+	int out = create(file, O_TRUNC), i;
+	pid_t pid = in_android(out, argv);
+
+	close(out);
+	for (i = 0; i < 300; i++) {
+		if (waitpid(pid, NULL, WNOHANG))
+			return;
+		usleep(100000);
+	}
+	kill(pid, SIGKILL);
+}
+
+static long uptime(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return now.tv_sec;
+}
+
+/* keeps logcat, waits for the boot to complete or for the deadline, saves the state, reboots */
+static void collect(long deadline)
+{
+	static const char *const logcat[] = { "/system/bin/logcat", "-b", "all", NULL };
+	static const char *const getprop[] = { "/system/bin/getprop", NULL };
+	static const char *const ps[] = { "/system/bin/ps", "-A", "-o", "PID,PPID,RSS,NAME", NULL };
+	static const char *const meminfo[] = { "/system/bin/cat", "/proc/meminfo", NULL };
+	static const char *const blocks[] = { "/system/bin/ls", "-lR", "/dev/block", NULL };
+	static const char *const screen[] = { "/system/bin/screencap", "-p", NULL };
+	long start = uptime(), booted = 0;
+	pid_t log = 0;
+
+	while (uptime() - start < deadline && (!booted || uptime() - booted < 90)) {
+		sleep(5);
+		if (access("/proc/1/root/dev/socket/logdr", F_OK))
+			continue; /* init has not switched root, or logd is not up */
+		if (!log || waitpid(log, NULL, WNOHANG) == log) {
+			int out = create("logcat.txt", O_APPEND);
+
+			log = in_android(out, logcat);
+			close(out);
+		}
+		if (!booted && property_is("sys.boot_completed", "1")) {
+			booted = uptime();
+			say("boot completed", "");
+		}
+	}
+	say(booted ? "saving the state" : "no boot_completed by the deadline", "");
+	save("getprop.txt", getprop);
+	save("ps.txt", ps);
+	save("meminfo.txt", meminfo);
+	save("blocks.txt", blocks);
+	save("screen.png", screen);
+	clear_recovery_command();
+	reboot_now("done");
+}
+
+/* children that keep the logs and reboot in the end, whatever the newer Android does */
+static void watch_boot(void)
+{
+	const char *given = strstr(command_line(), "m9s.deadline=");
+	long deadline = given ? atol(given + strlen("m9s.deadline=")) : BOOT_DEADLINE_S;
+	struct sigaction last_resort = { .sa_handler = boot_deadline };
+
+	if (fork())
+		return;
+	if (!fork())
+		copy_kernel_log();
+	/* should a command hang the collector */
+	sigaction(SIGALRM, &last_resort, NULL);
+	alarm(deadline + 200);
+	collect(deadline);
+}
+
+static void attach(const char *image, const char *loop, int mode)
+{
+	int file = open(image, mode), dev = open(loop, mode);
+
+	must(file < 0, image);
+	must(dev < 0 || ioctl(dev, LOOP_SET_FD, file), loop);
+	close(file);
+	close(dev);
+}
+
+static void node(const char *path, mode_t mode, int major, int minor)
+{
+	must(mknod(path, S_IFCHR | mode, makedev(major, minor)), path);
+}
+
+/*
+ * Do what Android 12.1's first-stage init does (system/core init/first_stage_init.cpp), with the
+ * system image as the root, and hand over to its second step.
+ */
+static void boot_android(void)
+{
+	static const gid_t readproc = 3009;
+	char path[64];
+	int fd;
+
+	/* first, so that whatever fails from here on reboots into the installed Android */
+	clear_recovery_command();
+	must(partition("UDISK", path, sizeof(path)) || wait_for(path), "no data partition");
+	mkdir("/store", 0755);
+	mkdir("/newroot", 0755);
+	must(mount(path, "/store", "f2fs", MS_NOATIME, NULL), "mounting the data partition");
+
+	/* a result from this run already: Android came back to recovery, so let it go on */
+	if (!access(BOOT_DIR "/result.txt", F_OK))
+		reboot_now("already tried once");
+	/* close-on-exec: the newer Android must not inherit the file */
+	fd = create("result.txt", O_APPEND | O_SYNC);
+	must(fd < 0, "opening result.txt");
+	dup2(fd, 1);
+	dup2(fd, 2);
+	watch_boot();
+
+	fd = open(BOOT_DIR "/data.img", O_WRONLY | O_CREAT, 0600);
+	/* zeroes: Android's fs_mgr formats it (`formattable` in the fstab) */
+	must(fd < 0 || (lseek(fd, 0, SEEK_END) < DATA_BYTES && ftruncate(fd, DATA_BYTES)),
+	     "making data.img");
+	close(fd);
+	attach(BOOT_DIR "/system.img", "/dev/loop0", O_RDONLY);
+	attach(BOOT_DIR "/data.img", "/dev/loop1", O_RDWR);
+	must(mount("/dev/loop0", "/newroot", "ext4", MS_RDONLY, NULL), "mounting system.img");
+	must(partition("vendor", path, sizeof(path)), "no vendor partition");
+	must(mount(path, "/newroot/vendor", "ext4", MS_RDONLY, NULL), "mounting vendor");
+	/*
+	 * The vendor's fstab names the installed Android's data partition: this one mounts data.img
+	 * instead and knows no misc and no SD card, so Android cannot touch them
+	 */
+	must(mount("/fstab", "/newroot/vendor/etc/fstab.sun8iw15p1", NULL, MS_BIND, NULL),
+	     "replacing the vendor's fstab");
+	must(load_binder(), "no 64-bit binder");
+
+	umask(0);
+	must(mount("tmpfs", "/newroot/dev", "tmpfs", MS_NOSUID, "mode=0755"), "/dev");
+	mkdir("/newroot/dev/pts", 0755);
+	mkdir("/newroot/dev/socket", 0755);
+	mkdir("/newroot/dev/dm-user", 0755);
+	must(mount("devpts", "/newroot/dev/pts", "devpts", 0, NULL), "/dev/pts");
+	must(mount("proc", "/newroot/proc", "proc", 0, "hidepid=2,gid=3009"), "/proc");
+	chmod("/newroot/proc/cmdline", 0440);
+	must(setgroups(1, &readproc), "setgroups");
+	must(mount("sysfs", "/newroot/sys", "sysfs", 0, NULL), "/sys");
+	must(mount("selinuxfs", "/newroot/sys/fs/selinux", "selinuxfs", 0, NULL), "selinuxfs");
+	node("/newroot/dev/kmsg", 0600, 1, 11);
+	node("/newroot/dev/random", 0666, 1, 8);
+	node("/newroot/dev/urandom", 0666, 1, 9);
+	node("/newroot/dev/ptmx", 0666, 5, 2);
+	node("/newroot/dev/null", 0666, 1, 3);
+	must(mount("tmpfs", "/newroot/mnt", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
+		   "mode=0755,uid=0,gid=1000"), "/mnt");
+	mkdir("/newroot/mnt/vendor", 0755);
+	mkdir("/newroot/mnt/product", 0755);
+	must(mount("tmpfs", "/newroot/debug_ramdisk", "tmpfs", MS_NOEXEC | MS_NOSUID | MS_NODEV,
+		   "mode=0755"), "/debug_ramdisk");
+	must(mount("tmpfs", "/newroot/second_stage_resources", "tmpfs",
+		   MS_NOEXEC | MS_NOSUID | MS_NODEV, "mode=0755"), "/second_stage_resources");
+	/* where the newer Android writes its own results */
+	mkdir("/newroot/mnt/m9s", 0755);
+	must(mount(BOOT_DIR, "/newroot/mnt/m9s", NULL, MS_BIND, NULL), "/mnt/m9s");
+
+	say("handing over to Android's init", "");
+	must(chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"),
+	     "switching root");
+	fd = open("/dev/null", O_RDONLY);
+	dup2(fd, 0);
+	fd = open("/dev/kmsg", O_WRONLY);
+	dup2(fd, 1);
+	dup2(fd, 2);
+	clearenv();
+	setenv("PATH", "/system/bin:/system/xbin:/vendor/bin", 1);
+	execl("/system/bin/init", "/system/bin/init", "selinux_setup", (char *)NULL);
+	must(1, "starting /system/bin/init");
+}
+
 int main(void)
 {
-	int module;
-
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
 	mkdir("/dev", 0755);
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, "mode=0755");
+	if (strstr(command_line(), "m9s.boot_android")) {
+		int kmsg = open("/dev/kmsg", O_WRONLY);
+
+		dup2(kmsg, 1);
+		dup2(kmsg, 2);
+		boot_android();
+		return 1;
+	}
 	open_results();
 	clear_recovery_command();
 	say_builtin_devices();
@@ -132,17 +448,10 @@ int main(void)
 		reboot(RB_AUTOBOOT);
 	}
 
-	module = open("/binder64.ko", O_RDONLY);
-	if (syscall(SYS_finit_module, module, "devices=binder,hwbinder,vndbinder", 0)) {
-		say("FAILED to load binder64.ko:", strerror(errno));
-	} else {
-		run("/binder-test", "binder");
-		run("/binder-test", "hwbinder");
-		run("/binder-test", "vndbinder");
-	}
-	say("done, rebooting", "");
-	sync();
-	sleep(2);
-	reboot(RB_AUTOBOOT);
+	load_binder();
+	run("/binder-test", "binder");
+	run("/binder-test", "hwbinder");
+	run("/binder-test", "vndbinder");
+	reboot_now("done");
 	return 1;
 }

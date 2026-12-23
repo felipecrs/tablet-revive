@@ -1,0 +1,10 @@
+# What the boot test adds to the newer Android (see ../README.md).
+
+# The vendor's vndservicemanager only speaks 32-bit binder. The system's init scripts are parsed
+# first, so this definition wins over the vendor's.
+service vndservicemanager /system/bin/servicemanager /dev/vndbinder
+    class core
+    user system
+    group system readproc
+    writepid /dev/cpuset/system-background/tasks
+    shutdown critical

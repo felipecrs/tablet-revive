@@ -1,0 +1,6 @@
+# The boot test's fstab, mounted over the vendor's. The vendor's names the installed Android's data
+# partition, misc and the SD card: none of those are here, so the newer Android cannot touch them.
+# loop1 is data.img, which init.c attaches.
+/dev/block/loop1    /data    ext4    noatime,nosuid,nodev    wait,formattable
+tmpfs               /cache   tmpfs   nosuid,nodev            defaults
+/dev/block/zram0    none     swap    defaults                zramsize=75%

@@ -1,0 +1,72 @@
+#!/bin/bash
+# Make the system image the boot test mounts, from the system.img that ../userspace/prepare.sh
+# made: VNDK 27 for the Android 8.1 vendor, and m9s.rc. On Linux or in WSL,
+# with e2fsprogs.
+#
+#   prepare.sh <system.img> <vndk dir> <out dir>
+#
+# <vndk dir> holds shared/{vndk-core,vndk-sp} (AOSP prebuilts/vndk/v27,
+# arm64/arch-arm-armv7-a-neon) and etc/ with llndk.libraries.27.txt and vndksp.libraries.27.txt
+# from the installed Android's /system/etc.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+vndk=$(realpath "$2")
+tmp=$(mktemp -d "$HOME/boot-image.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+img=$tmp/system.img
+cp --sparse=always "$1" "$img"
+
+# the GSI shares equal blocks between files, which debugfs can't write around
+truncate -s +256M "$img"
+resize2fs "$img" >/dev/null 2>&1
+e2fsck -fy -E unshare_blocks "$img" >/dev/null || [ $? -le 1 ]
+
+printf 'u:object_r:system_file:s0\0' >"$tmp/file"
+printf 'u:object_r:system_lib_file:s0\0' >"$tmp/lib"
+printf '\x0a\x14com.android.vndk.v27\x10\x01' >"$tmp/apex_manifest.pb"
+(cd "$vndk/shared/vndk-core" && ls -- *.so) >"$tmp/vndkcore.libraries.27.txt"
+: >"$tmp/vndkprivate.libraries.27.txt"
+: >"$tmp/vndkproduct.libraries.27.txt"
+cp "$vndk"/etc/{llndk,vndksp}.libraries.27.txt "$tmp/"
+
+cmds=$tmp/debugfs
+label() { # <path in the image> <mode> <file|lib>
+	printf 'set_inode_field %s mode %s\nset_inode_field %s uid 0\nset_inode_field %s gid 0\nea_set -f %s %s security.selinux\n' \
+		"$1" "$2" "$1" "$1" "$tmp/$3" "$1" >>"$cmds"
+}
+dir() {
+	echo "mkdir $1" >>"$cmds"
+	label "$1" 040755 file
+}
+file() { # <host file> <path in the image> <file|lib>
+	printf 'cd %s\nwrite %s %s\ncd /\n' "${2%/*}" "$1" "${2##*/}" >>"$cmds"
+	label "$2" 0100644 "$3"
+}
+
+apex=/system/system_ext/apex/com.android.vndk.v27
+for d in "$apex" "$apex/etc" "$apex/lib" "$apex/lib/hw"; do dir "$d"; done
+file "$tmp/apex_manifest.pb" "$apex/apex_manifest.pb" file
+for f in "$tmp"/*.libraries.27.txt; do
+	file "$f" "$apex/etc/${f##*/}" file
+done
+for f in "$vndk"/shared/vndk-core/*.so "$vndk"/shared/vndk-sp/*.so; do
+	case ${f##*/} in
+	*-impl.so) file "$f" "$apex/lib/hw/${f##*/}" lib ;; # passthrough HALs
+	*) file "$f" "$apex/lib/${f##*/}" lib ;;
+	esac
+done
+file "$here/m9s.rc" /system/etc/init/m9s.rc file
+
+# debugfs exits 0 whatever happens, so its messages are the check
+debugfs -w -f "$cmds" "$img" >"$tmp/log" 2>&1
+if grep -vE '^(debugfs|Allocated inode)' "$tmp/log"; then
+	echo "debugfs failed" >&2
+	exit 1
+fi
+e2fsck -fn "$img" >/dev/null
+libs=$(debugfs -R "ls -p $apex/lib" "$img" 2>/dev/null | grep -c '\.so')
+echo "VNDK 27: $libs libraries, and $(debugfs -R "ls -p $apex/lib/hw" "$img" 2>/dev/null | grep -c '\.so') in hw/"
+mkdir -p "$3"
+cp --sparse=never "$img" "$3/system.img"
+ls -l "$3"

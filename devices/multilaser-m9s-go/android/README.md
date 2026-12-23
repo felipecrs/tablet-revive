@@ -10,7 +10,7 @@ Verified on 2026-12-23:
 - The userspace of Android 12.1 and 13 runs on this kernel next to the installed Android ([how](#running-a-newer-userspace)): toybox, `servicemanager` answering `service list` over 64-bit binder, and a Java program in ART that allocated 312 MB and collected garbage. Android 16's toybox, ART and `servicemanager` start too.
 - In the vendor partition, only `vndservicemanager` speaks 32-bit binder. It needs a stand-in ([below](#the-vendor-under-64-bit-binder)).
 
-A first boot still needs that stand-in, VNDK 27 added to the GSI, a first-stage ramdisk and a flash.
+The [boot test](#boot-test) puts those together.
 
 ## What each version asks of this tablet
 
@@ -59,9 +59,19 @@ Loaded on a running system it adds `/dev/binder64`, `/dev/hwbinder64` and `/dev/
 
 ## Test boot from recovery
 
-[`ramdisk/build.sh <stock boot.img> <out.img>`](ramdisk/build.sh) makes an image for the `recovery` partition: the stock kernel, the command line above, and an [init](ramdisk/init.c) that loads the module under the usual names, runs `binder-test` on all three, writes the results to `m9s-result.txt` on the `cache` partition and reboots. Its only other write is clearing the recovery command in `misc`. If the kernel never reaches that init, the tablet may boot recovery again and again; holding Volume − from off gets fastboot, to flash the stock recovery back.
+The test image is for the `recovery` partition: the boot image the tablet runs, with its kernel kept, the command line above and a ramdisk whose [init](ramdisk/init.c) loads the module under the usual names, runs `binder-test` on all three, writes the results to `m9s-result.txt` on the `cache` partition and reboots. Its only other write is clearing the recovery command in `misc`.
 
-First run, 2026-12-23: the image logged to the kernel log only, and the result was lost. The tablet booted it and was back in Android by itself about 100 s after `adb reboot recovery`, but `pstore` does not survive a reboot here (a marker written before a plain `adb reboot` was gone too). Not run since the results moved to `cache`.
+```
+bash ramdisk/build.sh D:/m9s-gsi/ramdisk                     # Linux or WSL: init, binder64.ko, binder-test
+tablet-revive pack-ramdisk boot.img test.img --file init=D:/m9s-gsi/ramdisk/init \
+    --file binder64.ko=D:/m9s-gsi/ramdisk/binder64.ko --file binder-test=D:/m9s-gsi/ramdisk/binder-test \
+    --append "binder.devices=binder32,hwbinder32,vndbinder32 panic=5 ignore_loglevel printk.devkmsg=on"
+tablet-revive try-recovery test.img --stock stock-recovery.img --result /cache/m9s-result.txt --yes
+```
+
+`try-recovery` flashes the image to `recovery`, boots it once, prints the result file and flashes the stock recovery back. If the kernel never reaches the init, the tablet may boot recovery again and again; holding Volume − from off gets fastboot, to flash the stock recovery back.
+
+Passed on 2026-12-23: the kernel renamed its own devices (`binder32,hwbinder32,vndbinder32`), the init loaded the module as `binder`, `hwbinder` and `vndbinder`, and `binder-test` passed on all three. The tablet was back in Android by itself about 100 s after `adb reboot recovery`. An earlier run that logged to the kernel log only lost its result: `pstore` does not survive a reboot here.
 
 ## Running a newer userspace
 
@@ -69,7 +79,7 @@ First run, 2026-12-23: the image logged to the kernel log only, and the result w
 
 ```
 bash userspace/prepare.sh system-squeak-arm32_binder64-ab-vanilla.img.xz D:/m9s-gsi/a12    # Linux or WSL
-bash userspace/run.sh D:/m9s-gsi/a12                                                      # anywhere with adb
+tablet-revive userspace D:/m9s-gsi/a12                                                    # anywhere with adb
 ```
 
 It mounts the image and its runtime APEXes in a private mount namespace, hands it the 64-bit binder devices, and runs a toybox command, that Android's own `servicemanager` with `service list`, the same `servicemanager` on `vndbinder`, and a Java hello world in its ART. It is not a boot: no init, no HALs, no interface, and the running Android's SELinux policy. Copying the 1.3 GB image to the tablet takes about 11 minutes.
@@ -78,9 +88,24 @@ On Android 16, `service list` times out: its `libbinder` waits for the property 
 
 Setting it up by hand takes a few things Android's init would do, all in [`device.sh`](userspace/device.sh): `linkerconfig` needs `/apex/apex-info-list.xml`, ART needs `libstatssocket` from the statsd APEX, and the tablet's toybox needs explicit loop devices and copied device nodes.
 
-## Next steps
+## Boot test
 
-1. Flash the recovery test image and boot it (`adb reboot recovery`).
-2. Add VNDK 27 from the AOSP snapshot, and the `vndservicemanager` stand-in, to a copy of the 12.1 image.
-3. Extend the ramdisk's init to mount `system` and `vendor` and hand over to 12.1's `init`, with a deadline that reboots into fastboot.
-4. Back up the apps and Wi-Fi settings again, then flash it and wipe data. To go back: the stock recovery, the LineageOS 17.1 image in `system` and its `boot.img`.
+The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, boots a newer Android from the `recovery` partition. Its system and data are files on the data partition, in `/data/local/tmp/boot-android/`. Nothing is wiped, and `system`, `boot` and the installed Android stay as they are.
+
+- [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27 and the [`vndservicemanager` stand-in](boot/m9s.rc) to the GSI.
+- [`boot/fstab`](boot/fstab) replaces the vendor's, which names the real data partition, `misc` and the SD card. The newer Android sees none of the three.
+- The init mounts what first-stage init would and runs the image's own `init` from its `selinux_setup` step, with SELinux permissive.
+- A child of the init stays behind. It runs `logcat` inside the newer Android, and 90 s after `boot_completed`, or after 15 minutes (`m9s.deadline=` seconds), saves the state and a screenshot and reboots.
+
+```
+bash userspace/prepare.sh <gsi.img.xz> D:/m9s-gsi/a12                      # Linux or WSL, also the next two
+bash boot/prepare.sh D:/m9s-gsi/a12/system.img D:/m9s-gsi/vndk27 D:/m9s-gsi/boot-android
+bash ramdisk/build.sh D:/m9s-gsi/ramdisk
+tablet-revive pack-ramdisk boot.img test.img --file init=D:/m9s-gsi/ramdisk/init \
+    --file binder64.ko=D:/m9s-gsi/ramdisk/binder64.ko --file fstab=boot/fstab \
+    --append "binder.devices=binder32,hwbinder32,vndbinder32 panic=5 ignore_loglevel printk.devkmsg=on androidboot.selinux=permissive androidboot.init_fatal_reboot_target=system m9s.boot_android"
+tablet-revive try-recovery test.img --stock stock-recovery.img --files D:/m9s-gsi/boot-android \
+    --result /data/local/tmp/boot-android/result.txt --wait 1200 --yes
+```
+
+The folder afterwards holds `result.txt`, `kmsg.txt`, `logcat.txt`, `getprop.txt`, `blocks.txt`, `ps.txt`, `meminfo.txt` and `screen.png`.
