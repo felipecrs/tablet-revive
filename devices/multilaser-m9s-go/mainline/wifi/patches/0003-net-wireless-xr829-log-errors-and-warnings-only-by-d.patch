@@ -1,0 +1,37 @@
+From d1c9da1245a75f206cf948193dba88c749e064fb Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 02:02:29 -0300
+Subject: [PATCH 3/3] net: wireless: xr829: log errors and warnings only by
+ default
+
+Several categories logged every command and packet. The dbg_* files in
+debugfs still raise them.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/net/wireless/xr829/wlan/debug.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/net/wireless/xr829/wlan/debug.c b/drivers/net/wireless/xr829/wlan/debug.c
+index ef89016..51ed720 100644
+--- a/drivers/net/wireless/xr829/wlan/debug.c
++++ b/drivers/net/wireless/xr829/wlan/debug.c
+@@ -31,13 +31,13 @@
+ #define XRADIO_DBG_DEFAULT (XRADIO_DBG_ALWY|XRADIO_DBG_ERROR|XRADIO_DBG_WARN)
+ #define XRADIO_DBG_VERBOSE (XRADIO_DBG_DEFAULT|XRADIO_DBG_MSG|XRADIO_DBG_NIY)
+ 
+-u8 dbg_common  = XRADIO_DBG_VERBOSE;
++u8 dbg_common  = XRADIO_DBG_DEFAULT;
+ u8 dbg_sbus    = XRADIO_DBG_DEFAULT;
+-u8 dbg_bh      = XRADIO_DBG_VERBOSE;
+-u8 dbg_txrx    = XRADIO_DBG_VERBOSE;
+-u8 dbg_wsm     = XRADIO_DBG_VERBOSE;
++u8 dbg_bh      = XRADIO_DBG_DEFAULT;
++u8 dbg_txrx    = XRADIO_DBG_DEFAULT;
++u8 dbg_wsm     = XRADIO_DBG_DEFAULT;
+ u8 dbg_sta     = XRADIO_DBG_DEFAULT;
+-u8 dbg_scan    = XRADIO_DBG_VERBOSE;
++u8 dbg_scan    = XRADIO_DBG_DEFAULT;
+ u8 dbg_ap      = XRADIO_DBG_DEFAULT;
+ u8 dbg_pm      = XRADIO_DBG_DEFAULT;
+ u8 dbg_itp     = XRADIO_DBG_DEFAULT;
