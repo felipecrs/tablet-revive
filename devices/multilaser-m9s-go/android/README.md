@@ -59,7 +59,9 @@ Loaded on a running system it adds `/dev/binder64`, `/dev/hwbinder64` and `/dev/
 
 ## Test boot from recovery
 
-[`ramdisk/build.sh <stock boot.img> <out.img>`](ramdisk/build.sh) makes an image for the `recovery` partition: the stock kernel, the command line above, and an [init](ramdisk/init.c) that loads the module under the usual names, runs `binder-test` on all three, writes the results to the kernel log and reboots. The only partition it writes is `misc`, to clear the recovery command. The log survives the reboot in `/sys/fs/pstore/console-ramoops-0`. If the kernel never reaches that init, the tablet may boot recovery again and again; holding Volume − from off gets fastboot, to flash the stock recovery back. Not flashed yet.
+[`ramdisk/build.sh <stock boot.img> <out.img>`](ramdisk/build.sh) makes an image for the `recovery` partition: the stock kernel, the command line above, and an [init](ramdisk/init.c) that loads the module under the usual names, runs `binder-test` on all three, writes the results to `m9s-result.txt` on the `cache` partition and reboots. Its only other write is clearing the recovery command in `misc`. If the kernel never reaches that init, the tablet may boot recovery again and again; holding Volume − from off gets fastboot, to flash the stock recovery back.
+
+First run, 2026-12-23: the image logged to the kernel log only, and the result was lost. The tablet booted it and was back in Android by itself about 100 s after `adb reboot recovery`, but `pstore` does not survive a reboot here (a marker written before a plain `adb reboot` was gone too). Not run since the results moved to `cache`.
 
 ## Running a newer userspace
 

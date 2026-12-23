@@ -2,8 +2,8 @@
 /*
  * The test ramdisk's init: load binder64.ko under the usual binder names (the built-in driver is
  * renamed by binder.devices= on the command line), run binder-test on all three, and reboot.
- * It writes nothing but the recovery command in misc, which it clears. Results go to the kernel
- * log, which pstore keeps across the reboot.
+ * The results go to m9s-result.txt on the cache partition (pstore does not survive a reboot
+ * here). The only other write is clearing the recovery command in misc.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -21,8 +21,7 @@
 
 static void say(const char *what, const char *detail)
 {
-	/* <1> passes any console loglevel, so pstore's console log keeps the line */
-	dprintf(1, "<1>m9s-init: %s %s\n", what, detail);
+	dprintf(1, "m9s-init: %s %s\n", what, detail);
 }
 
 /* "partitions=name@device:name@device..." on the command line, set by U-Boot */
@@ -47,6 +46,38 @@ static int partition(const char *name, char *path, size_t size)
 		}
 	}
 	return -1;
+}
+
+/* stdout and stderr, also the tests', go to the result file; the kernel log if that fails */
+static void open_results(void)
+{
+	char path[64];
+	int fd = -1, i;
+
+	mkdir("/cache", 0755);
+	if (!partition("cache", path, sizeof(path))) {
+		/* the NAND partitions may show up a moment after init starts */
+		for (i = 0; i < 100 && access(path, F_OK); i++)
+			usleep(100000);
+		if (!mount(path, "/cache", "ext4", 0, NULL))
+			fd = open("/cache/m9s-result.txt", O_WRONLY | O_CREAT | O_TRUNC | O_SYNC, 0644);
+	}
+	if (fd < 0)
+		fd = open("/dev/kmsg", O_WRONLY);
+	dup2(fd, 1);
+	dup2(fd, 2);
+}
+
+/* says what binder.devices= did to the built-in driver */
+static void say_builtin_devices(void)
+{
+	char names[128] = "";
+	int fd = open("/sys/module/binder/parameters/devices", O_RDONLY);
+
+	if (read(fd, names, sizeof(names) - 1) > 0)
+		names[strcspn(names, "\n")] = 0;
+	close(fd);
+	say("built-in binder devices:", names);
 }
 
 /* a failed run must not come back to recovery on the next boot */
@@ -82,7 +113,7 @@ static void run(const char *program, const char *arg)
 
 int main(void)
 {
-	int log, module;
+	int module;
 
 	mkdir("/proc", 0755);
 	mkdir("/sys", 0755);
@@ -90,14 +121,14 @@ int main(void)
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, "mode=0755");
-	log = open("/dev/kmsg", O_WRONLY);
-	dup2(log, 1);
-	dup2(log, 2);
+	open_results();
 	clear_recovery_command();
+	say_builtin_devices();
 
 	if (fork() == 0) {
 		sleep(DEADLINE_S);
 		say("deadline, rebooting", "");
+		sync();
 		reboot(RB_AUTOBOOT);
 	}
 
