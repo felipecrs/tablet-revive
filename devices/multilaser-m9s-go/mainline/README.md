@@ -229,7 +229,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 
 `patches/sound/` drives the A50's internal codec with mainline's A64 drivers: `sun4i-i2s` for the codec's I2S controller, `sun8i-codec` for the digital part, and a new A50 variant in `sun50i-codec-analog` for the analog part, which on the A50 sits inside the codec block (`0x050967c0`) instead of in the PRCM. The card is a `simple-audio-card`, and the speaker amplifier a `simple-audio-amplifier` on PH5. The register layout and the power-up order come from the vendor's [`sun8iw15-codec.c`](https://github.com/CrealityTech/sonic_pad_os), the interrupts from the datasheet (`Audio Codec` is SPI 27, jack detect `Audio Codec_DET` SPI 26).
 
-The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
+The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
 
 The speaker is fed by the right channel only, so a sound on the left channel alone is silent on it. On the build with everything merged (2026-12-23), a stereo 1 kHz tone recorded at amplitude 16437, against 0 to 2 in silence; the same tone on the left channel alone recorded 0. A later check that read silence had played a mono file, which reaches only the left channel.
 
@@ -259,7 +259,7 @@ tinycap /dev/rec.wav -c 2 -r 48000 -b 16 -t 2            # -c 2 while a stereo f
 - The Cheip card applies these at boot ([`cheip/files/a50.start`](cheip/files/a50.start)), with the headphone volume at 50, and maps the shell's Master slider to it ([`a50.alsa`](cheip/files/a50.alsa)).
 - There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
-- Mono needs two I2S slots on both sides: the card's `dai-tdm-slot-num = <2>` for the CPU side (without it, mono ran at half rate) and `0012` for the codec (without it, a mono recording kept only its upper 8 bits).
+- Mono needs two I2S slots on both sides: the card's `dai-tdm-slot-num = <2>` for the CPU side (without it, mono ran at half rate) and `0012` for the codec (without it, a mono recording kept only its upper 8 bits). With both, a mono recording of a tone read 16593 in all 16 bits (2026-12-23).
 - To hear a mono file on the speaker, set `AIF1 DA0 Stereo Playback Route` to `Sum Mono` with `amixer`, which sets both sides; `tinymix` sets only the left one of a two-sided route. A recording and a playback running together need the same number of channels.
 - Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23); plugging in has not been tried.
 - Not done: the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
@@ -282,17 +282,17 @@ The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr8
 
 The chip often misses its start: `mmc1: Failed to initialize a non-removable card`, and no SDIO function appears. On the first mainline day this was about 1 in 12 cold boots (1 of 12 with `patches/xr829-bt`, 1 of 11 without). Later it was most boots from Android (8 in a row once, with Android's own Wi-Fi working in between). The cause is not known.
 
-What brings it up is restarting the port while the chip's Bluetooth reset is held, which the Cheip card does at boot when the chip is missing ([`a50.start`](cheip/files/a50.start)). By hand:
+What brings it up is restarting the port while the chip's Bluetooth reset is held, which the Cheip card does at boot when the chip is missing, before its Bluetooth loader starts ([`a50-bluetooth`](cheip/files/a50-bluetooth)), and `wifi/scan.sh` on the test kernel. By hand:
 
 ```
 rf=/sys/class/rfkill/rfkill0/soft     # the one named "bluetooth", not hci0's
-echo 1 > $rf
+echo 0 > $rf; sleep 1; echo 1 > $rf           # released, then held
 echo 4021000.mmc > /sys/bus/platform/drivers/sunxi-mmc/unbind; sleep 1
 echo 4021000.mmc > /sys/bus/platform/drivers/sunxi-mmc/bind; sleep 2
 echo 0 > $rf
 ```
 
-Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and the retry brought it up in all 5. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
+Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and these lines (without the first release, which a fresh boot does not need), run by hand on the test kernel, brought it up in all 5. The retry has not run from the card image yet. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
 
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
@@ -384,7 +384,7 @@ The GPU slows down when hot (`patches/thermal/`), after the vendor's stock devic
 | Vendor | 384 MHz | 312 MHz | 240 MHz | off |
 | Here | 300 MHz | 300 MHz | 200 MHz | off |
 
-The points are the rates the module divider makes from the 600 MHz PLL (600, 300, 200), so the PLL never has to relock. With operating points, `lima`'s default governor (`simple_ondemand`) also lowers the clock when the GPU has little to do, which the vendor does not (`dvfs_status = 0`).
+The points are the rates the module divider makes from the 600 MHz PLL (600, 300, 200), so the PLL never has to relock. `0008` below waits for an idle GPU on every `lima` board, but only the A50 was seen to hang: upstream it would have to be an A50 quirk. With operating points, `lima`'s default governor (`simple_ondemand`) also lowers the clock when the GPU has little to do, which the vendor does not (`dvfs_status = 0`).
 
 Checked on the tablet from RAM (2026-12-23), drawing with `glmark2-es2-drm` (`build`, `texture`, `effect2d`), with each trip lowered below the sensor's reading to force its step:
 

@@ -5,10 +5,12 @@
 #   tablet-revive shell --file wifi/scan.sh
 set -e
 cd /
-# a chip that missed its start: the same retry as cheip/files/a50.start (README "Wi-Fi")
+# a chip that missed its start: the same retry as cheip/files/a50-bluetooth (README "Wi-Fi")
 if ! grep -qs SDIO_ID /sys/bus/sdio/devices/*/uevent; then
 	for r in /sys/class/rfkill/rfkill*; do grep -qx bluetooth "$r/name" && bt=$r/soft; done # not hci0's
 	was=$(cat "$bt")
+	echo 0 >"$bt" # released first: only asserting a released reset brings the chip up
+	sleep 1
 	echo 1 >"$bt"
 	echo 4021000.mmc >/sys/bus/platform/drivers/sunxi-mmc/unbind
 	sleep 1

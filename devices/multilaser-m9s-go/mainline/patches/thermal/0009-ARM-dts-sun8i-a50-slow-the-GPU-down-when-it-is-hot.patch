@@ -1,4 +1,4 @@
-From cc066ca064879a6d3649e3471450ce2d66c5c908 Mon Sep 17 00:00:00 2001
+From 8e1ca1a86b81064adbde16faa014079eff1c6c31 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 19:58:10 -0300
 Subject: [PATCH 9/9] ARM: dts: sun8i-a50: slow the GPU down when it is hot
@@ -19,13 +19,13 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  1 file changed, 49 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index 2ecc32f64..b620aabd5 100644
+index 2ecc32f64..14cba3afc 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-@@ -70,6 +70,28 @@ cpu3: cpu@3 {
- 	 * firmware. A board uses it by giving its CPUs operating-points-v2 and
- 	 * cpu-supply: without the supply the voltage would not follow the clock.
- 	 */
+@@ -65,6 +65,28 @@ cpu3: cpu@3 {
+ 		};
+ 	};
+ 
 +	/*
 +	 * The vendor runs the GPU at 600 MHz and steps down to 384, 312 and
 +	 * 240 MHz when it is hot. These are the nearest rates below those that
@@ -48,9 +48,9 @@ index 2ecc32f64..b620aabd5 100644
 +		};
 +	};
 +
- 	cpu_opp_table: opp-table-cpu {
- 		compatible = "operating-points-v2";
- 		opp-shared;
+ 	/*
+ 	 * The vendor tree's opp_l_table0, the pairs its kernel hands the arisc
+ 	 * firmware. A board uses it by giving its CPUs operating-points-v2 and
 @@ -780,6 +802,8 @@ gpu: gpu@1800000 {
  			clocks = <&ccu CLK_BUS_GPU>, <&ccu CLK_GPU>;
  			clock-names = "bus", "core";
