@@ -1,0 +1,23 @@
+# What tablet-revive needs to know about this tablet. Facts and history are in README.md.
+name = "Multilaser M9S-Go"
+# printed when the tool cannot get the tablet into fastboot by itself
+fastboot_keys = "hold power until the screen is off, then hold Volume - and press power (manual-steps.md #3)"
+
+[usb] # what the tablet shows on USB in each state
+fastboot = "1f3a:1010"
+early-boot = "1f3a:efe8"
+android = "1f3a:1001"
+
+[soc]
+boot_flag = 0x07000118 # the RTC word u-boot reads at start
+fastboot_flag = 0x5f # the value there that means "stay in fastboot"
+watchdog = 0x030090a0
+kernel_load = 0x40008000
+
+[mainline] # the test kernel in mainline/
+dtb = "sun8i-a50-multilaser-m9s-go.dtb"
+work = "a50" # $HOME/a50 has the kernel tree and outputs; A50=<name> uses another folder
+mailbox = 0x7fffff00 # mainline/stub/start.S
+sd_card = "/dev/mmcblk0" # `card` erases it: never the internal storage
+root_marker = "/etc/a50-root"
+touch_irq = ["gsl", "silead"]

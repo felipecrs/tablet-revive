@@ -13,7 +13,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$HOME/${A50:-a50}
 cache=$HOME/a50/ccache
-fw=${TOUCH_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/mainline-test/firmware/gsl1680-multilaser-m9s-go.fw}
+fw=${TOUCH_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw}
 mkdir -p "$work/out" "$cache"
 # tagged by the Dockerfile's hash, so an unchanged one costs no build and no registry lookup
 image=a50-build:$(sha256sum "$here/docker/Dockerfile" | cut -c1-12)

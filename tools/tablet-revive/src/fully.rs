@@ -1,6 +1,6 @@
 //! `load-url`: make Fully Kiosk Browser load a page over adb with an Android VIEW intent. No
-//! Remote Admin password is involved. For maintenance on a tablet whose kiosk dashboard has no
-//! sidebar: open one of its pages, then load the start URL again.
+//! Remote Admin password is involved. For maintenance on a tablet whose kiosk page has no
+//! menu: open the page you need, then load the start URL again.
 
 use anyhow::{Context, Result, bail, ensure};
 

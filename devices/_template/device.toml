@@ -1,0 +1,26 @@
+# What tablet-revive needs to know about this tablet. Facts and history go in README.md.
+# Fill in what you measured. Unknown keys and typos are refused (CI loads this file).
+name = "<Vendor> <Model>"
+# printed when the tool cannot get the tablet into fastboot by itself
+fastboot_keys = "<which keys to hold, from a powered-off tablet> (manual-steps.md #3)"
+
+[usb] # `lsusb` or Device Manager, in each state
+fastboot = "0000:0000" # adb reboot bootloader
+early-boot = "0000:0000" # for a few seconds at power-on
+android = "0000:0000" # Android with adb on
+
+# [soc] is for `boot` and `fel reset`. Delete it until you port a mainline kernel.
+# [soc]
+# boot_flag = 0x07000118 # the register the bootloader reads at start
+# fastboot_flag = 0x5f # the value there that means "stay in fastboot"
+# watchdog = 0x030090a0
+# kernel_load = 0x40008000
+
+# [mainline] is for the test kernel in mainline/: `boot`, `dev`, `kexec`, `check`, `card`, `touch-test`.
+# [mainline]
+# dtb = "<soc>-<vendor>-<model>.dtb"
+# work = "<soc>" # $HOME/<soc> has the kernel tree and outputs; <SOC>=<name> uses another folder
+# mailbox = 0x00000000 # where the start stub's watcher reads its deadline
+# sd_card = "/dev/mmcblk0" # `card` erases it: check it is the SD card, not internal storage
+# root_marker = "/etc/<soc>-root"
+# touch_irq = ["<driver name in /proc/interrupts>"]

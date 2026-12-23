@@ -11,8 +11,7 @@ use anyhow::{Context, Result, ensure};
 use crate::shell::Shell;
 use crate::timing::{self, step};
 
-/// The watcher's mailbox (`stub/start.S`): seconds from now at +4, then "DEAD" at +0.
-const MAILBOX: u32 = 0x7fff_ff00;
+/// Written to the watcher's mailbox (`stub/start.S`) after the seconds at +4: "DEAD".
 const DEAD: u32 = 0x4441_4544;
 
 pub struct Kexec<'a> {
@@ -22,12 +21,15 @@ pub struct Kexec<'a> {
     pub safety: u64,
     /// Seconds the session lasts once the new kernel answers
     pub session: u64,
+    /// The start stub's mailbox and the card system's marker file, from the device file
+    pub mailbox: u32,
+    pub root_marker: &'a str,
 }
 
-pub(crate) fn arm(seconds: u64) -> String {
+pub(crate) fn arm(mailbox: u32, seconds: u64) -> String {
     format!(
-        "devmem {:#x} 32 {seconds} && devmem {MAILBOX:#x} 32 {DEAD:#x}",
-        MAILBOX + 4
+        "devmem {:#x} 32 {seconds} && devmem {mailbox:#x} 32 {DEAD:#x}",
+        mailbox + 4
     )
 }
 
@@ -52,7 +54,7 @@ pub fn run(k: &Kexec) -> Result<()> {
         &mut shell,
         "kexec -l /dev/zImage --dtb=/dev/board.dtb --command-line=\"$(cat /proc/cmdline)\"",
     )?;
-    check(&mut shell, &arm(k.safety))?;
+    check(&mut shell, &arm(k.mailbox, k.safety))?;
     // every boot has its own id, so it tells a new kernel from the old one
     let before = check(&mut shell, BOOT_ID)?;
     check(&mut shell, "sync; (sleep 1; kexec -e) >/dev/null 2>&1 &")?;
@@ -68,11 +70,12 @@ pub fn run(k: &Kexec) -> Result<()> {
         "the old kernel is still running: kexec did not jump"
     );
     // a system on the SD card armed its own day-long deadline: leave it
-    let (_, card) = shell.run("test -f /etc/a50-root", Duration::from_secs(20))?;
+    let test = format!("test -f {}", k.root_marker);
+    let (_, card) = shell.run(&test, Duration::from_secs(20))?;
     let session = if card == 0 {
         "the card system's own".into()
     } else {
-        check(&mut shell, &arm(k.session))?;
+        check(&mut shell, &arm(k.mailbox, k.session))?;
         format!("{} s", k.session)
     };
     let release = check(&mut shell, "uname -r")?;
@@ -91,7 +94,7 @@ mod tests {
     #[test]
     fn arms_the_mailbox_seconds_first_then_the_magic() {
         assert_eq!(
-            arm(90),
+            arm(0x7fff_ff00, 90),
             "devmem 0x7fffff04 32 90 && devmem 0x7fffff00 32 0x44414544"
         );
         // the magic spells DEAD in the tablet's little-endian memory

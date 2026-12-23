@@ -5,11 +5,13 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
-clap = { version = "4.6.10", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
 crc32fast = "1.5.6"
 flate2 = "1.1.11"
 nusb = "0.2.9"
+serde = { version = "1.0.230", features = ["derive"] }
 serialport = "4.10.1"
 sha1 = "0.11.0"
 sha2 = "0.11.3"
+toml = "1.2.3"
 ureq = "3.6.0"

@@ -13,6 +13,8 @@ use nusb::descriptors::TransferType;
 use nusb::transfer::{Buffer, Bulk, Direction, In, Out};
 use nusb::{Endpoint, MaybeFuture};
 
+use crate::profile::Soc;
+
 const VID: u16 = 0x1f3a;
 const PID: u16 = 0xefe8;
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -52,16 +54,23 @@ pub enum FelCmd {
     },
 }
 
-/// ARM code run from the scratch area: zero the RTC register that holds the bootloader flag
-/// (0x07000118, general-purpose register 6, as the vendor kernel's reboot hook uses it), then
-/// reset through the watchdog (0x030090a0, sun6i layout). Assembled from `reset.S` in
-/// devices/multilaser-m9s-go/mainline/fel/.
+/// ARM code run from the scratch area: zero the RTC register that holds the bootloader flag, then
+/// reset through the watchdog (sun6i layout). Assembled from `reset.S` in
+/// devices/multilaser-m9s-go/mainline/fel/; `reset_stub` puts the device's two addresses in its
+/// literal pool.
 const RESET_STUB: [u8; 52] = [
     0x1c, 0x00, 0x9f, 0xe5, 0x00, 0x10, 0xa0, 0xe3, 0x00, 0x10, 0x80, 0xe5, 0x14, 0x00, 0x9f, 0xe5,
     0x14, 0x10, 0x9f, 0xe5, 0x14, 0x10, 0x80, 0xe5, 0x10, 0x10, 0x9f, 0xe5, 0x18, 0x10, 0x80, 0xe5,
     0xfe, 0xff, 0xff, 0xea, 0x18, 0x01, 0x00, 0x07, 0xa0, 0x90, 0x00, 0x03, 0x01, 0x00, 0xaa, 0x16,
     0x11, 0x00, 0xaa, 0x16,
 ];
+
+fn reset_stub(soc: &Soc) -> [u8; 52] {
+    let mut stub = RESET_STUB;
+    stub[36..40].copy_from_slice(&soc.boot_flag.to_le_bytes());
+    stub[40..44].copy_from_slice(&soc.watchdog.to_le_bytes());
+    stub
+}
 
 fn parse_u32(s: &str) -> Result<u32, String> {
     let (digits, radix) = match s.strip_prefix("0x") {
@@ -232,7 +241,13 @@ impl Fel {
     }
 }
 
-pub fn run(cmd: FelCmd) -> Result<()> {
+/// `soc` is asked for only by `reset`.
+pub fn run(cmd: FelCmd, soc: impl FnOnce() -> Result<Soc>) -> Result<()> {
+    // before the tablet is touched, so that a missing device file says so
+    let stub = match cmd {
+        FelCmd::Reset => Some(reset_stub(&soc()?)),
+        _ => None,
+    };
     let mut fel = Fel::open()?;
     match cmd {
         FelCmd::Version => {
@@ -266,7 +281,7 @@ pub fn run(cmd: FelCmd) -> Result<()> {
         }
         FelCmd::Reset => {
             let v = fel.version()?;
-            fel.write(v.scratchpad, &RESET_STUB)?;
+            fel.write(v.scratchpad, &stub.context("no reset code")?)?;
             // the SoC resets while answering, so a failed status read is expected
             let _ = fel.exec(v.scratchpad);
             println!("reset requested; the tablet boots from its flash now");
@@ -322,10 +337,22 @@ mod tests {
     }
 
     #[test]
-    fn reset_stub_is_the_assembled_code() {
+    fn reset_stub_is_the_assembled_code_with_the_socs_addresses() {
         assert_eq!(&RESET_STUB[..4], &0xe59f001cu32.to_le_bytes());
-        assert_eq!(&RESET_STUB[36..40], &0x0700_0118u32.to_le_bytes());
-        assert_eq!(&RESET_STUB[40..44], &0x0300_90a0u32.to_le_bytes());
+        let mut soc = Soc {
+            boot_flag: 0x0700_0118,
+            fastboot_flag: 0x5f,
+            watchdog: 0x0300_90a0,
+            kernel_load: 0x4000_8000,
+        };
+        // the A50's own addresses give the bytes as assembled
+        assert_eq!(reset_stub(&soc), RESET_STUB);
+        soc.boot_flag = 0x1111_1111;
+        soc.watchdog = 0x2222_2222;
+        assert_eq!(
+            &reset_stub(&soc)[36..44],
+            &[0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22]
+        );
     }
 
     #[test]

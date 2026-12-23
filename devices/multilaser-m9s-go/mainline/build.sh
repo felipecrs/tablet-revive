@@ -71,7 +71,7 @@ file /init $out/initramfs/init 0755 0 0
 EOF
 # The touchscreen firmware is the vendor's data and stays out of this repository: it comes from the
 # private backup (see README) and goes into the image only, never into git.
-fw=${TOUCH_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/mainline-test/firmware/gsl1680-multilaser-m9s-go.fw}
+fw=${TOUCH_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw}
 if [ -f "$fw" ]; then
 	cat >>"$out/initramfs/list.new" <<EOF
 dir /lib 0755 0 0

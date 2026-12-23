@@ -20,12 +20,14 @@ const ABS_MT_TRACKING_ID: u16 = 0x39;
 /// Raw events stay here on the tablet until the next run, so a failed decode can be repeated.
 const RAW: &str = "/dev/ev.bin";
 
-pub struct TouchTest {
+pub struct TouchTest<'a> {
     /// A serial port to use instead of the network or the one found by USB id
     pub port: Option<String>,
     pub seconds: u64,
     /// Where to keep the `od` dump of the events on this computer
     pub out: PathBuf,
+    /// Names of the touch controller in `/proc/interrupts`
+    pub irq_names: &'a [String],
 }
 
 /// The `eventN` of the first input device with the direct-touch property (`PROP` bit 1).
@@ -45,10 +47,10 @@ fn direct_event(devices: &str) -> Option<String> {
 }
 
 /// Interrupts counted on all CPUs for the touch controller's line in `/proc/interrupts`.
-fn touch_irqs(interrupts: &str) -> Option<u64> {
+fn touch_irqs(interrupts: &str, names: &[String]) -> Option<u64> {
     let line = interrupts
         .lines()
-        .find(|l| l.contains("gsl") || l.contains("silead"))?;
+        .find(|l| names.iter().any(|n| l.contains(n.as_str())))?;
     let (_, counts) = line.split_once(':')?;
     Some(
         counts
@@ -146,7 +148,8 @@ pub fn run(o: &TouchTest) -> Result<()> {
     let event = direct_event(&devices)
         .context("no touchscreen: no input device has the direct-touch property")?;
     let (irq_table, _) = shell.run("cat /proc/interrupts", short)?;
-    let irqs_before = touch_irqs(&irq_table).context("no gsl/silead line in /proc/interrupts")?;
+    let irqs_before = touch_irqs(&irq_table, o.irq_names)
+        .with_context(|| format!("no {} line in /proc/interrupts", o.irq_names.join("/")))?;
 
     if std::io::stdin().is_terminal() {
         say("Press Enter when you are ready to touch the screen.");
@@ -185,7 +188,7 @@ pub fn run(o: &TouchTest) -> Result<()> {
     )?;
     std::fs::write(&o.out, &dump).with_context(|| format!("writing {}", o.out.display()))?;
     let (irq_table, _) = shell.run("cat /proc/interrupts", short)?;
-    let irqs = touch_irqs(&irq_table)
+    let irqs = touch_irqs(&irq_table, o.irq_names)
         .unwrap_or(irqs_before)
         .saturating_sub(irqs_before);
 
@@ -238,8 +241,9 @@ mod tests {
     fn sums_interrupts_over_the_cpus() {
         let text = "           CPU0       CPU1\n 75:  1  2  x 38 Edge 4020000.mmc cd\n\
                     141:          3          4  sunxi_pio_edge  104 Edge      gsl1680\n";
-        assert_eq!(touch_irqs(text), Some(7));
-        assert_eq!(touch_irqs("CPU0\n"), None);
+        let names = ["gsl".to_string(), "silead".to_string()];
+        assert_eq!(touch_irqs(text, &names), Some(7));
+        assert_eq!(touch_irqs("CPU0\n", &names), None);
     }
 
     #[test]

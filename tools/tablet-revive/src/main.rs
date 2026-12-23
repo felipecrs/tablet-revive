@@ -1,7 +1,6 @@
 //! tablet-revive: cross-platform helpers for reviving old Android tablets.
-//! First command: `watch`, which follows the tablet's USB state so nobody waits on adb
-//! while the tablet is really in fastboot (or in a boot loop). See
-//! devices/multilaser-m9s-go/manual-steps.md for the human steps each state maps to.
+//! What differs between tablets comes from `devices/<vendor>-<model>/device.toml` (`profile.rs`);
+//! each device's `manual-steps.md` has the steps that need a person.
 
 mod backup;
 mod bootpack;
@@ -15,13 +14,14 @@ mod kexec;
 mod kosym;
 mod lock;
 mod pattern;
+mod profile;
 mod ramboot;
 mod shell;
 mod timing;
 mod touch;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -29,34 +29,21 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use nusb::MaybeFuture;
 
-/// (vendor id, product id, state name, what it means)
-/// Allwinner ids observed on a Multilaser M9S-Go (A50) on 2026-12-17. Add rows for other SoCs.
-const KNOWN: &[(u16, u16, &str, &str)] = &[
-    (
-        0x1f3a,
-        0x1010,
-        "fastboot",
-        "bootloader fastboot; confirm with `fastboot getvar product` (a hung one does not answer)",
-    ),
-    (
-        0x1f3a,
-        0xefe8,
-        "early-boot",
-        "Allwinner boot ROM / early boot; shows for about 4 s at every power-on, repeating means a boot loop",
-    ),
-    (0x1f3a, 0x1001, "android", "Android running with adb"),
-];
+use crate::profile::{Profile, Usb, UsbId};
 
 #[derive(Parser)]
 #[command(about = "Helpers for reviving old Android tablets")]
 struct Cli {
+    /// The device's folder (devices/<vendor>-<model>), for commands that need to know the tablet
+    #[arg(long, global = true, env = "TABLET_DEVICE")]
+    device: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Print the USB ids this tool knows
+    /// Print the USB ids the device shows in each state
     States,
     /// Follow the tablet's USB state and say what it means
     Watch {
@@ -92,7 +79,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: fel::FelCmd,
     },
-    /// Save a data symbol (a firmware array such as GSL1680_7INCH_FW) from a 32-bit ELF file, e.g. a kernel module, as a file
+    /// Save a data symbol (such as a firmware array) from a 32-bit ELF file, e.g. a kernel module, as a file
     ExtractSymbol {
         elf: PathBuf,
         symbol: String,
@@ -193,32 +180,26 @@ enum Cmd {
     },
     /// Build the test kernel in Docker and run it from RAM with the bootloader (nothing is flashed)
     Boot {
-        /// The device's mainline folder, with docker.sh and build.sh
-        #[arg(default_value = ".")]
-        dir: PathBuf,
+        /// The mainline folder, with docker.sh and build.sh (default: the device's mainline/)
+        dir: Option<PathBuf>,
         /// adb serial, to leave Android when more than one device is attached
         #[arg(long)]
         serial: Option<String>,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
     Dev {
-        /// The device's mainline folder, with docker.sh and build.sh
-        #[arg(default_value = ".")]
-        dir: PathBuf,
+        /// The mainline folder, with docker.sh and build.sh (default: the device's mainline/)
+        dir: Option<PathBuf>,
     },
     /// Build the SD card's Alpine system and write it to the card (erases it)
     Card {
-        #[arg(default_value = ".")]
-        dir: PathBuf,
+        dir: Option<PathBuf>,
         /// The card gets erased: the user said so
         #[arg(long)]
         yes: bool,
     },
     /// Run the kernel's own review checks on the patches (checkpatch, device tree schemas)
-    Check {
-        #[arg(default_value = ".")]
-        dir: PathBuf,
-    },
+    Check { dir: Option<PathBuf> },
     /// Hold the tablet (other TABLET_OWNERs' commands refuse); without a name, say who holds it
     /// and who waits
     Lock {
@@ -355,15 +336,11 @@ fn shell_command(
     Ok(())
 }
 
-/// The folder under `$HOME` (Linux side) with this session's kernel tree and outputs.
-fn a50() -> String {
-    std::env::var("A50").unwrap_or_else(|_| "a50".into())
-}
-
-/// A file of the build's output folder (`$HOME/a50/out` on the Linux side), as a host path.
-fn built(name: &str) -> Result<PathBuf> {
+/// A file of the build's output folder (`$HOME/<work>/out` on the Linux side), as a host path.
+fn built(device: &Profile, name: &str) -> Result<PathBuf> {
     let home = container::linux_output("printenv", &["HOME"])?;
-    let path = format!("{home}/{}/out/{name}", a50());
+    let (_, work) = device.mainline()?.work();
+    let path = format!("{home}/{work}/out/{name}");
     Ok(if cfg!(windows) {
         container::linux_output("wslpath", &["-w", &path])?.into()
     } else {
@@ -371,24 +348,28 @@ fn built(name: &str) -> Result<PathBuf> {
     })
 }
 
-fn build(dir: &std::path::Path, env: &[&str], script: &str) -> Result<()> {
-    if in_build_container(dir, env, script)? != 0 {
+fn build(device: &Profile, dir: &Path, env: &[&str], script: &str) -> Result<()> {
+    if in_build_container(device, dir, env, script)? != 0 {
         bail!("{script} failed");
     }
     Ok(())
 }
 
-fn boot(dir: &std::path::Path, serial: Option<String>) -> Result<()> {
-    timing::step("build", || build(dir, &["BOOT_SECONDS=100000"], "build.sh"))?;
-    timing::step("start stub", || {
-        build(dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
+fn boot(device: &Profile, dir: &Path, serial: Option<String>) -> Result<()> {
+    device.mainline()?;
+    let soc = *device.soc()?;
+    timing::step("build", || {
+        build(device, dir, &["BOOT_SECONDS=100000"], "build.sh")
     })?;
-    let kernel = built("kernel-stub.bin")?;
+    timing::step("start stub", || {
+        build(device, dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
+    })?;
+    let kernel = built(device, "kernel-stub.bin")?;
     timing::step("to the bootloader", || {
-        ramboot::to_fastboot(serial.as_deref())
+        ramboot::to_fastboot(device, serial.as_deref())
     })?;
     let mut shell = timing::step("boot from RAM", || {
-        ramboot::boot(&kernel)?;
+        ramboot::boot(&kernel, soc.kernel_load)?;
         // the network, not the serial port: with a system on the card the port is there long
         // before its login
         shell::Shell::net(Duration::from_secs(120))
@@ -398,14 +379,16 @@ fn boot(dir: &std::path::Path, serial: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn card(dir: &std::path::Path, yes: bool) -> Result<()> {
+fn card(device: &Profile, dir: &Path, yes: bool) -> Result<()> {
     if !yes {
         bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
     }
+    let mainline = device.mainline()?;
+    let (var, work) = mainline.work();
     let script = dir.join("rootfs/build.sh");
     timing::step("card image", || {
         let status = container::linux("env")
-            .arg(format!("A50={}", a50()))
+            .arg(format!("{var}={work}"))
             .args(["bash", &container::guest_path(&script)?])
             .status()?;
         if !status.success() {
@@ -413,22 +396,24 @@ fn card(dir: &std::path::Path, yes: bool) -> Result<()> {
         }
         Ok(())
     })?;
-    let path = built("card/disk.img")?;
+    let path = built(device, "card/disk.img")?;
     let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let mut shell = shell::Shell::net(Duration::from_secs(10))?;
-    let (_, on_card) = shell.run("test -f /etc/a50-root", Duration::from_secs(20))?;
+    let test = format!("test -f {}", mainline.root_marker);
+    let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
     if on_card == 0 {
         bail!("the tablet runs from the card itself: start it with CARD_ROOT=0 first");
     }
     timing::step("write the card and check it", || {
-        shell.write_image(&image, "/dev/mmcblk0")
+        shell.write_image(&image, &mainline.sd_card)
     })?;
     println!("{} MB on the card", image.len() / 1_000_000);
     Ok(())
 }
 
 /// Runs a script of the mainline folder in the build container; returns its exit status.
-fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Result<i32> {
+fn in_build_container(device: &Profile, dir: &Path, env: &[&str], script: &str) -> Result<i32> {
+    let (var, work) = device.mainline()?.work();
     let runner = dir.join("docker.sh");
     if !runner.is_file() {
         bail!(
@@ -438,7 +423,7 @@ fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Resu
     }
     let card_root = std::env::var("CARD_ROOT").unwrap_or_else(|_| "1".into());
     let status = container::linux("env")
-        .arg(format!("A50={}", a50()))
+        .arg(format!("{var}={work}"))
         .arg(format!("CARD_ROOT={card_root}"))
         .args(env)
         .args(["bash", &container::guest_path(&runner)?, "bash", script])
@@ -446,22 +431,28 @@ fn in_build_container(dir: &std::path::Path, env: &[&str], script: &str) -> Resu
     Ok(status.code().unwrap_or(1))
 }
 
-fn dev(dir: &std::path::Path) -> Result<()> {
-    timing::step("build", || build(dir, &["BOOT_SECONDS=100000"], "build.sh"))?;
+fn dev(device: &Profile, dir: &Path) -> Result<()> {
+    let mainline = device.mainline()?;
+    timing::step("build", || {
+        build(device, dir, &["BOOT_SECONDS=100000"], "build.sh")
+    })?;
     kexec::run(&kexec::Kexec {
-        zimage: &built("zImage")?,
-        dtb: &built("sun8i-a50-multilaser-m9s-go.dtb")?,
+        zimage: &built(device, "zImage")?,
+        dtb: &built(device, &mainline.dtb)?,
         safety: 90,
         session: 2700,
+        mailbox: mainline.mailbox,
+        root_marker: &mainline.root_marker,
     })
 }
 
-/// Names of the known states currently on USB; "none" if no known tablet is attached.
-pub(crate) fn current_states() -> Result<BTreeSet<String>> {
+/// Names of the states the tablet shows on USB now; "none" if it is not there.
+pub(crate) fn current_states(usb: &Usb) -> Result<BTreeSet<String>> {
+    let states = usb.states();
     let mut found = BTreeSet::new();
     for dev in nusb::list_devices().wait()? {
-        let (v, p) = (dev.vendor_id(), dev.product_id());
-        if let Some((_, _, name, _)) = KNOWN.iter().find(|k| k.0 == v && k.1 == p) {
+        let id = UsbId(dev.vendor_id(), dev.product_id());
+        if let Some((_, name, _)) = states.iter().find(|s| s.0 == id) {
             found.insert(name.to_string());
         }
     }
@@ -523,6 +514,17 @@ fn run(cli: Cli) -> Result<()> {
     ) {
         lock::check()?;
     }
+    let device = cli.device;
+    // only the commands that need to know the tablet read its file
+    let profile = |near: Option<&Path>| {
+        profile::load(device.as_deref(), near.unwrap_or_else(|| Path::new(".")))
+    };
+    // the mainline folder: the given one, else the device's
+    let mainline_dir = |dir: Option<PathBuf>| -> Result<(Profile, PathBuf)> {
+        let p = profile(dir.as_deref())?;
+        let dir = dir.unwrap_or_else(|| p.dir.join("mainline"));
+        Ok((p, dir))
+    };
     match cli.cmd {
         Cmd::Lock {
             owner,
@@ -532,19 +534,19 @@ fn run(cli: Cli) -> Result<()> {
         } => lock::lock(owner.as_deref(), minutes, wait, first),
         Cmd::Unlock { owner } => lock::unlock(&owner),
         Cmd::States => {
-            for (v, p, name, what) in KNOWN {
+            for (UsbId(v, p), name, what) in profile(None)?.usb.states() {
                 println!("{v:04x}:{p:04x}  {name:<11} {what}");
             }
             Ok(())
         }
-        Cmd::Watch { until, timeout } => watch(until, timeout),
+        Cmd::Watch { until, timeout } => watch(&profile(None)?, until, timeout),
         Cmd::BootPatch {
             input,
             output,
             kernel_base,
             patches,
         } => boot_patch(input, output, kernel_base, patches),
-        Cmd::Fel { cmd } => fel::run(cmd),
+        Cmd::Fel { cmd } => fel::run(cmd, || Ok(*profile(None)?.soc()?)),
         Cmd::ExtractSymbol {
             elf,
             symbol,
@@ -609,12 +611,18 @@ fn run(cli: Cli) -> Result<()> {
             dtb,
             safety,
             session,
-        } => kexec::run(&kexec::Kexec {
-            zimage: &zimage,
-            dtb: &dtb,
-            safety,
-            session,
-        }),
+        } => {
+            let p = profile(None)?;
+            let mainline = p.mainline()?;
+            kexec::run(&kexec::Kexec {
+                zimage: &zimage,
+                dtb: &dtb,
+                safety,
+                session,
+                mailbox: mainline.mailbox,
+                root_marker: &mainline.root_marker,
+            })
+        }
         Cmd::Decompile {
             file,
             function,
@@ -623,21 +631,35 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Download { url, out, sha256 } => {
             download::run(&url, out.as_deref(), sha256.as_deref())
         }
-        Cmd::Boot { dir, serial } => boot(&dir, serial),
-        Cmd::Dev { dir } => dev(&dir),
-        Cmd::Card { dir, yes } => card(&dir, yes),
+        Cmd::Boot { dir, serial } => {
+            let (p, dir) = mainline_dir(dir)?;
+            boot(&p, &dir, serial)
+        }
+        Cmd::Dev { dir } => {
+            let (p, dir) = mainline_dir(dir)?;
+            dev(&p, &dir)
+        }
+        Cmd::Card { dir, yes } => {
+            let (p, dir) = mainline_dir(dir)?;
+            card(&p, &dir, yes)
+        }
         Cmd::Check { dir } => {
-            let status = in_build_container(&dir, &[], "check.sh")?;
+            let (p, dir) = mainline_dir(dir)?;
+            let status = in_build_container(&p, &dir, &[], "check.sh")?;
             if status != 0 {
                 return Err(Exit(status).into());
             }
             Ok(())
         }
-        Cmd::TouchTest { port, seconds, out } => touch::run(&touch::TouchTest {
-            port,
-            seconds,
-            out: out.unwrap_or_else(|| std::env::temp_dir().join("tablet-revive-touch.od")),
-        }),
+        Cmd::TouchTest { port, seconds, out } => {
+            let p = profile(None)?;
+            touch::run(&touch::TouchTest {
+                port,
+                seconds,
+                out: out.unwrap_or_else(|| std::env::temp_dir().join("tablet-revive-touch.od")),
+                irq_names: &p.mainline()?.touch_irq,
+            })
+        }
         Cmd::Pattern { cycle } => pattern::run(cycle),
         Cmd::FlashBoot {
             image,
@@ -648,6 +670,7 @@ fn run(cli: Cli) -> Result<()> {
             dry_run,
             yes,
         } => device::flash_boot(&device::FlashBoot {
+            device: &profile(None)?,
             serial: serial.as_deref(),
             image: &image,
             rollback: &rollback,
@@ -688,9 +711,9 @@ impl LoopDetector {
     }
 }
 
-fn watch(until: Option<String>, timeout: u64) -> Result<()> {
+fn watch(device: &Profile, until: Option<String>, timeout: u64) -> Result<()> {
     if let Some(u) = &until
-        && !KNOWN.iter().any(|k| k.2 == u)
+        && !device.usb.states().iter().any(|s| s.1 == u)
     {
         bail!("unknown state {u:?}; run `tablet-revive states`");
     }
@@ -698,7 +721,7 @@ fn watch(until: Option<String>, timeout: u64) -> Result<()> {
     let mut last: Option<BTreeSet<String>> = None;
     let mut detector = LoopDetector::default();
     while start.elapsed() < Duration::from_secs(timeout) {
-        let now = current_states()?;
+        let now = current_states(&device.usb)?;
         if last.as_ref() != Some(&now) {
             let names: Vec<&str> = now.iter().map(String::as_str).collect();
             println!(
@@ -709,9 +732,7 @@ fn watch(until: Option<String>, timeout: u64) -> Result<()> {
             if let Some(prev) = &last
                 && detector.on_change(prev, &now, Instant::now())
             {
-                println!(
-                    "          boot loop suspected: hold power until the screen is off, then hold Volume - and press power (manual-steps.md #5)"
-                );
+                println!("          boot loop suspected: {}", device.fastboot_keys);
             }
             if let Some(u) = &until
                 && now.contains(u.as_str())

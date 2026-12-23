@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use sha1::{Digest, Sha1};
 
 use crate::current_states;
+use crate::profile::{Profile, Usb};
 
 const BOOT_MAGIC: &[u8] = b"ANDROID!";
 
@@ -83,6 +84,7 @@ pub fn screen(serial: Option<&str>, out: &Path) -> Result<()> {
 }
 
 pub struct FlashBoot<'a> {
+    pub device: &'a Profile,
     pub serial: Option<&'a str>,
     pub image: &'a Path,
     pub rollback: &'a Path,
@@ -127,10 +129,10 @@ pub(crate) fn one_fastboot_device() -> Result<()> {
     Ok(())
 }
 
-fn wait_state(name: &str, timeout: Duration) -> Result<bool> {
+fn wait_state(usb: &Usb, name: &str, timeout: Duration) -> Result<bool> {
     let start = Instant::now();
     while start.elapsed() < timeout {
-        if current_states()?.contains(name) {
+        if current_states(usb)?.contains(name) {
             return Ok(true);
         }
         sleep(Duration::from_millis(300));
@@ -158,7 +160,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         .context("no battery level in dumpsys battery")?;
     ensure!(
         level >= o.min_battery,
-        "battery is {level}%, below {}%: charge first (manual-steps.md #6)",
+        "battery is {level}%, below {}%: charge first",
         o.min_battery
     );
     println!(
@@ -178,9 +180,10 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
 
     let start = Instant::now();
     adb(o.serial, &["reboot", "bootloader"])?;
-    if !wait_state("fastboot", Duration::from_secs(60))? {
+    if !wait_state(&o.device.usb, "fastboot", Duration::from_secs(60))? {
         bail!(
-            "no fastboot USB device after 60 s. Hold power until off, then Volume - and power (manual-steps.md #3), then rerun"
+            "no fastboot USB device after 60 s: {}, then rerun",
+            o.device.fastboot_keys
         );
     }
     let product = (0..10).find_map(|_| {
@@ -194,7 +197,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     });
     ensure!(
         product.is_some(),
-        "fastboot USB device present but `getvar product` does not answer: a hung bootloader (manual-steps.md #4)"
+        "fastboot USB device present but `getvar product` does not answer: a hung bootloader (see manual-steps.md)"
     );
     println!("fastboot answers at +{:.0}s", start.elapsed().as_secs_f32());
     one_fastboot_device()?;
@@ -209,9 +212,9 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     )?;
     println!("flash reported OKAY");
     run("fastboot", &["continue".into()])?;
-    if !wait_state("android", Duration::from_secs(150))? {
+    if !wait_state(&o.device.usb, "android", Duration::from_secs(150))? {
         bail!(
-            "Android did not appear on USB within 150 s: suspect a boot loop (manual-steps.md #5). Roll back: fastboot flash {} {}",
+            "Android did not appear on USB within 150 s: suspect a boot loop (see manual-steps.md). Roll back: fastboot flash {} {}",
             o.partition,
             o.rollback.display()
         );
