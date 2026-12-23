@@ -258,12 +258,18 @@ impl Shell {
         self.verify(data, &format!("sha1sum '{remote}'"), timeout)
     }
 
-    /// Write a disk image to the SD card (`/dev/mmcblk*`, never anything else), compressed on the
-    /// way, then read it back from the card itself and compare.
+    /// Write a disk image to the SD card, compressed on the way, then read it back from the card
+    /// itself and compare. An eMMC has the same kind of name, so the kernel is asked what it is.
     pub fn write_image(&mut self, image: &[u8], device: &str) -> Result<()> {
+        let name = mmc_disk(device)?;
+        let (kind, _) = self.run(
+            &format!("cat /sys/class/block/{name}/device/type"),
+            Duration::from_secs(20),
+        )?;
         ensure!(
-            device.starts_with("/dev/mmcblk") && !device.contains('\''),
-            "only an SD card (/dev/mmcblk*), not {device}"
+            kind.trim() == "SD",
+            "{device} is not an SD card (the kernel says {:?}); nothing was written",
+            kind.trim()
         );
         let (_, mounted) = self.run(
             &format!("grep -q '^{device}' /proc/mounts"),
@@ -289,9 +295,36 @@ impl Shell {
     }
 }
 
+/// `mmcblk<N>` from `/dev/mmcblk<N>`: a whole disk, never `boot0`, `rpmb` or a partition.
+fn mmc_disk(device: &str) -> Result<&str> {
+    device
+        .strip_prefix("/dev/")
+        .filter(|name| {
+            name.strip_prefix("mmcblk")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .with_context(|| format!("only an SD card (/dev/mmcblk<N>), not {device}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_whole_mmc_disk_can_be_written() {
+        assert_eq!(mmc_disk("/dev/mmcblk0").unwrap(), "mmcblk0");
+        for bad in [
+            "/dev/mmcblk0boot0",
+            "/dev/mmcblk0p1",
+            "/dev/mmcblk0rpmb",
+            "/dev/mmcblk<N>",
+            "/dev/mmcblk",
+            "/dev/sda",
+            "/dev/mmcblk0';reboot;'",
+        ] {
+            assert!(mmc_disk(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn reply_is_what_lies_between_the_markers() {

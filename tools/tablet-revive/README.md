@@ -74,11 +74,11 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `shell` runs a command on the test kernel and exits with its status: over TCP when the tablet's network adapter is up, else over its serial port. `--file` sends a script, which avoids the host shell's quoting rules. `push` copies over the network only and compares SHA-1 on both sides; in Git Bash set `MSYS_NO_PATHCONV=1`. `kexec` pushes a zImage and device tree, arms the start stub's watcher to reset the tablet if the new kernel stays silent, jumps and waits.
 
-`card` writes the image over the network and reads it back from the card to compare. It refuses a mounted card and needs `--yes`.
+`card` writes the image over the network and reads it back from the card to compare. It refuses a mounted card and anything the kernel does not call an SD card (an eMMC, a partition), and needs `--yes`.
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 
-`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot`, `dev`, `check` and `decompile` need only Docker (inside WSL on Windows). `flash-boot`, `backup`, `restore` and `boot` also need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
 
 A command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` report each step, all on stderr.
 

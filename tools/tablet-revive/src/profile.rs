@@ -15,7 +15,7 @@ pub struct Profile {
     /// The folder the file is in
     #[serde(skip)]
     pub dir: PathBuf,
-    name: String,
+    pub name: String,
     /// How to reach fastboot by hand, printed when the tool cannot do it
     pub fastboot_keys: String,
     pub usb: Usb,

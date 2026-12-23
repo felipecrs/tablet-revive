@@ -47,7 +47,7 @@ Done when: the stock boot image and the partition table are saved, and the rollb
 4. **Fix what breaks.** Read the vendor kernel instead of guessing: [Reading a vendor kernel](reading-vendor-kernels.md). The M9S-Go's freezes were a four-word kernel patch found that way.
 5. **Flash.** `tablet-revive flash-boot` for a boot image; `system` and the rest by the device page's steps.
 6. **Bring the data back.** `tablet-revive restore <folder> --wifi --yes` installs the app, makes it device owner again and puts its data back, so nothing has to be configured twice. Verified on the M9S-Go only as far as unpacking and ownership on a scratch folder; the first real restore after a flash is the real test.
-7. **Hand it over.** The checklist is in the device page.
+7. **Hand it over.** Remove your test files and tracing, keep a `tablet-revive backup` of the app and Wi-Fi outside the repository, and write in the device page what you left on and how to get maintenance access.
 
 ## Maintenance access on a kiosk tablet
 

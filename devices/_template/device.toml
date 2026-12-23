@@ -11,16 +11,16 @@ android = "0000:0000" # Android with adb on
 
 # [soc] is for `boot` and `fel reset`. Delete it until you port a mainline kernel.
 # [soc]
-# boot_flag = 0x07000118 # the register the bootloader reads at start
-# fastboot_flag = 0x5f # the value there that means "stay in fastboot"
-# watchdog = 0x030090a0
-# kernel_load = 0x40008000
+# boot_flag = <the register the bootloader reads at start>
+# fastboot_flag = <the value there that means "stay in fastboot">
+# watchdog = <the watchdog register that resets the SoC>
+# kernel_load = <where the bootloader loads a kernel>
 
 # [mainline] is for the test kernel in mainline/: `boot`, `dev`, `kexec`, `check`, `card`, `touch-test`.
 # [mainline]
 # dtb = "<soc>-<vendor>-<model>.dtb"
 # work = "<soc>" # $HOME/<soc> has the kernel tree and outputs; <SOC>=<name> uses another folder
-# mailbox = 0x00000000 # where the start stub's watcher reads its deadline
-# sd_card = "/dev/mmcblk0" # `card` erases it: check it is the SD card, not internal storage
+# mailbox = <the address where the start stub's watcher reads its deadline>
+# sd_card = "/dev/mmcblk<N>" # `card` erases it; it refuses anything the kernel does not call SD
 # root_marker = "/etc/<soc>-root"
 # touch_irq = ["<driver name in /proc/interrupts>"]

@@ -519,10 +519,12 @@ fn run(cli: Cli) -> Result<()> {
     let profile = |near: Option<&Path>| {
         profile::load(device.as_deref(), near.unwrap_or_else(|| Path::new(".")))
     };
-    // the mainline folder: the given one, else the device's
+    // the mainline folder: the given one, else the one you are in, else the device's
     let mainline_dir = |dir: Option<PathBuf>| -> Result<(Profile, PathBuf)> {
+        let dir = dir.or_else(|| Path::new("docker.sh").is_file().then(|| ".".into()));
         let p = profile(dir.as_deref())?;
         let dir = dir.unwrap_or_else(|| p.dir.join("mainline"));
+        eprintln!("{}: {}", p.name, dir.display());
         Ok((p, dir))
     };
     match cli.cmd {
