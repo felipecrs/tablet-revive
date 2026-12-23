@@ -1,0 +1,100 @@
+From cc066ca064879a6d3649e3471450ce2d66c5c908 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 19:58:10 -0300
+Subject: [PATCH 9/9] ARM: dts: sun8i-a50: slow the GPU down when it is hot
+
+The GPU zone had only its critical trip. Add three operating points and
+two passive trips: 300 MHz from 95 C and 200 MHz from 105 C.
+
+The vendor steps down to 384, 312 and 240 MHz at 95, 100 and 105 C. The
+points here are rates that the module divider makes from the 600 MHz
+PLL, so the PLL never has to relock. All points work at the same voltage.
+
+With operating points lima also lowers the clock when the GPU has little
+to do.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 49 ++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 2ecc32f64..b620aabd5 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -70,6 +70,28 @@ cpu3: cpu@3 {
+ 	 * firmware. A board uses it by giving its CPUs operating-points-v2 and
+ 	 * cpu-supply: without the supply the voltage would not follow the clock.
+ 	 */
++	/*
++	 * The vendor runs the GPU at 600 MHz and steps down to 384, 312 and
++	 * 240 MHz when it is hot. These are the nearest rates below those that
++	 * the module divider makes from a 600 MHz PLL, so the PLL never has to
++	 * relock. All points work at the same voltage.
++	 */
++	gpu_opp_table: opp-table-gpu {
++		compatible = "operating-points-v2";
++
++		opp-200000000 {
++			opp-hz = /bits/ 64 <200000000>;
++		};
++
++		opp-300000000 {
++			opp-hz = /bits/ 64 <300000000>;
++		};
++
++		opp-600000000 {
++			opp-hz = /bits/ 64 <600000000>;
++		};
++	};
++
+ 	cpu_opp_table: opp-table-cpu {
+ 		compatible = "operating-points-v2";
+ 		opp-shared;
+@@ -780,6 +802,8 @@ gpu: gpu@1800000 {
+ 			clocks = <&ccu CLK_BUS_GPU>, <&ccu CLK_GPU>;
+ 			clock-names = "bus", "core";
+ 			resets = <&ccu RST_BUS_GPU>;
++			operating-points-v2 = <&gpu_opp_table>;
++			#cooling-cells = <2>;
+ 			status = "disabled";
+ 		};
+ 
+@@ -922,12 +946,37 @@ gpu-thermal {
+ 			thermal-sensors = <&ths 1>;
+ 
+ 			trips {
++				gpu_hot: gpu-hot {
++					temperature = <95000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				gpu_very_hot: gpu-very-hot {
++					temperature = <105000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
+ 				gpu-crit {
+ 					temperature = <110000>;
+ 					hysteresis = <0>;
+ 					type = "critical";
+ 				};
+ 			};
++
++			/* cooling state 1 is 300 MHz, 2 is 200 */
++			cooling-maps {
++				map0 {
++					trip = <&gpu_hot>;
++					cooling-device = <&gpu 1 1>;
++				};
++
++				map1 {
++					trip = <&gpu_very_hot>;
++					cooling-device = <&gpu 2 2>;
++				};
++			};
+ 		};
+ 	};
+ };

@@ -1,0 +1,111 @@
+From 3f50ac9b628f1bcabebcd11bf121879c3b0295ae Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 20:40:01 -0300
+Subject: [PATCH 8/8] drm/lima: change the GPU clock only while the GPU is idle
+
+lima's devfreq sets a new rate while jobs run. On the Allwinner A50 that
+hangs the Mali-400: under glmark2, 2820 rate changes made 12 jobs time
+out, with L2 cache and bus stop timeouts, and the score fell to 9.
+
+Wait for the running jobs and let none start until the rate is set. With
+this, 3348 changes under the same load made no error, and glmark2 scored
+343.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/gpu/drm/lima/lima_devfreq.c | 25 ++++++++++++++++++++++++-
+ drivers/gpu/drm/lima/lima_devfreq.h |  3 +++
+ 2 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/lima/lima_devfreq.c b/drivers/gpu/drm/lima/lima_devfreq.c
+index bc8fb4e38..af7121741 100644
+--- a/drivers/gpu/drm/lima/lima_devfreq.c
++++ b/drivers/gpu/drm/lima/lima_devfreq.c
+@@ -9,6 +9,7 @@
+ #include <linux/devfreq.h>
+ #include <linux/devfreq_cooling.h>
+ #include <linux/device.h>
++#include <linux/iopoll.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_opp.h>
+ #include <linux/property.h>
+@@ -34,14 +35,33 @@ static void lima_devfreq_update_utilization(struct lima_devfreq *devfreq)
+ static int lima_devfreq_target(struct device *dev, unsigned long *freq,
+ 			       u32 flags)
+ {
++	struct lima_device *ldev = dev_get_drvdata(dev);
++	struct lima_devfreq *devfreq = &ldev->devfreq;
+ 	struct dev_pm_opp *opp;
++	int busy, ret;
+ 
+ 	opp = devfreq_recommended_opp(dev, freq, flags);
+ 	if (IS_ERR(opp))
+ 		return PTR_ERR(opp);
+ 	dev_pm_opp_put(opp);
+ 
+-	return dev_pm_opp_set_rate(dev, *freq);
++	/* devfreq asks for a rate at every poll, mostly the current one */
++	if (*freq == clk_get_rate(ldev->clk_gpu))
++		return 0;
++
++	/*
++	 * A rate change while a job runs hangs the Mali-400 of the Allwinner
++	 * A50 (job and L2 cache timeouts): wait for the running jobs, and
++	 * start none until the rate is set.
++	 */
++	mutex_lock(&devfreq->rate_lock);
++	ret = read_poll_timeout(READ_ONCE, busy, !busy, 100, 100 * USEC_PER_MSEC,
++				false, devfreq->busy_count);
++	if (!ret)
++		ret = dev_pm_opp_set_rate(dev, *freq);
++	mutex_unlock(&devfreq->rate_lock);
++
++	return ret;
+ }
+ 
+ static void lima_devfreq_reset(struct lima_devfreq *devfreq)
+@@ -118,6 +138,7 @@ int lima_devfreq_init(struct lima_device *ldev)
+ 		return 0;
+ 
+ 	spin_lock_init(&ldevfreq->lock);
++	mutex_init(&ldevfreq->rate_lock);
+ 
+ 	/*
+ 	 * clkname is set separately so it is not affected by the optional
+@@ -182,6 +203,7 @@ void lima_devfreq_record_busy(struct lima_devfreq *devfreq)
+ 	if (!devfreq->devfreq)
+ 		return;
+ 
++	mutex_lock(&devfreq->rate_lock);
+ 	spin_lock_irqsave(&devfreq->lock, irqflags);
+ 
+ 	lima_devfreq_update_utilization(devfreq);
+@@ -189,6 +211,7 @@ void lima_devfreq_record_busy(struct lima_devfreq *devfreq)
+ 	devfreq->busy_count++;
+ 
+ 	spin_unlock_irqrestore(&devfreq->lock, irqflags);
++	mutex_unlock(&devfreq->rate_lock);
+ }
+ 
+ void lima_devfreq_record_idle(struct lima_devfreq *devfreq)
+diff --git a/drivers/gpu/drm/lima/lima_devfreq.h b/drivers/gpu/drm/lima/lima_devfreq.h
+index b8e50feae..c4714514b 100644
+--- a/drivers/gpu/drm/lima/lima_devfreq.h
++++ b/drivers/gpu/drm/lima/lima_devfreq.h
+@@ -5,6 +5,7 @@
+ #define __LIMA_DEVFREQ_H__
+ 
+ #include <linux/devfreq.h>
++#include <linux/mutex.h>
+ #include <linux/spinlock.h>
+ #include <linux/ktime.h>
+ 
+@@ -28,6 +29,8 @@ struct lima_devfreq {
+ 	 * and PP interrupts.
+ 	 */
+ 	spinlock_t lock;
++	/* held over a clock change, so that no job starts during it */
++	struct mutex rate_lock;
+ };
+ 
+ int lima_devfreq_init(struct lima_device *ldev);

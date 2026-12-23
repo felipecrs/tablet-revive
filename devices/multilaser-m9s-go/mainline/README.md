@@ -375,7 +375,29 @@ On the build with everything merged, and no card in the tablet: `kmscube` with A
 
 Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer).
 
-Known limit: the GPU is not slowed down by temperature. The vendor does that (`temp_ctrl_status = 1`); here the GPU always runs at 600 MHz.
+### GPU speed and temperature
+
+The GPU slows down when hot (`patches/thermal/`), after the vendor's stock device tree:
+
+| GPU sensor | 95 °C | 100 °C | 105 °C | 110 °C |
+| --- | --- | --- | --- | --- |
+| Vendor | 384 MHz | 312 MHz | 240 MHz | off |
+| Here | 300 MHz | 300 MHz | 200 MHz | off |
+
+The points are the rates the module divider makes from the 600 MHz PLL (600, 300, 200), so the PLL never has to relock. With operating points, `lima`'s default governor (`simple_ondemand`) also lowers the clock when the GPU has little to do, which the vendor does not (`dvfs_status = 0`).
+
+Checked on the tablet from RAM (2026-12-23), drawing with `glmark2-es2-drm` (`build`, `texture`, `effect2d`), with each trip lowered below the sensor's reading to force its step:
+
+| | Clock | Score |
+| --- | --- | --- |
+| Automatic | 600 MHz in 71 of 74 readings | 377 |
+| Held at 600 MHz | 600 MHz | 379 |
+| Past the first trip | 300 MHz | 350 |
+| Past the second trip | 200 MHz | 291 |
+
+A throttle lifts only while the temperature is falling (the `step_wise` governor). In a minute and a half of `glmark2` the sensor reached 52 °C.
+
+`lima` as it is changes the rate while jobs run, which hangs this GPU: switching between 200, 300 and 600 MHz under `glmark2`, 2820 changes made 12 jobs time out (L2 cache and bus stop timeouts) and the score fell to 9. Stopping the GPU clock around each change was worse, the tablet reset (one try). `patches/thermal/0008` waits for the running jobs and starts none until the rate is set: 3348 changes then made no kernel error, and the score was 343.
 
 ### Cheip's shell, with and without the GPU
 
@@ -431,7 +453,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
-| 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it (2026-12-23), see [GPU](#gpu-2026-12-23) | frequency scaling and throttling by temperature |
+| 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and [Bluetooth](#bluetooth) come up; no video decode | try keys, rotation and headphones by hand |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
