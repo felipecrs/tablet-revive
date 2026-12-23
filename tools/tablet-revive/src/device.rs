@@ -243,8 +243,9 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         "adb state is {:?}, not `device`; see manual-steps.md",
         state.trim()
     );
-    let level = battery_level(&adb(o.serial, &["shell", "dumpsys battery"])?)
-        .context("no battery level in dumpsys battery")?;
+    let battery = adb(o.serial, &["shell", "dumpsys battery"])?;
+    let level = battery_level(&battery)
+        .with_context(|| format!("no battery level in dumpsys battery: {battery:?}"))?;
     ensure!(
         level >= o.min_battery,
         "battery is {level}%, below {}%: charge first",
@@ -379,7 +380,10 @@ pub(crate) fn push_new(serial: Option<&str>, file: &Path, to: &str) -> Result<()
         return Ok(());
     }
     println!("copying {name} ({} MB)", meta.len() / 1_000_000);
-    push(serial, file, to)
+    push(serial, file, to)?;
+    // on slow flash Android stalls while a big file is written back, and dumpsys then times out
+    adb(serial, &["shell", "sync"])?;
+    Ok(())
 }
 
 pub(crate) fn push(serial: Option<&str>, file: &Path, to: &str) -> Result<()> {
