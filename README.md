@@ -10,7 +10,7 @@ Bringing old Android tablets back to use: a newer Android, a patched vendor kern
 
 ## Quick start
 
-You need Rust, `adb` and `fastboot` on `PATH`, and Docker (inside WSL on Windows) for builds.
+You need Rust, `adb` and `fastboot` on `PATH`, and Docker (inside WSL on Windows) for builds. On Linux, also `libudev-dev`.
 
 ```
 cargo install --path tools/tablet-revive

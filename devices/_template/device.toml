@@ -19,7 +19,7 @@ android = "0000:0000" # Android with adb on
 # [mainline] is for the test kernel in mainline/: `boot`, `dev`, `kexec`, `check`, `card`, `touch-test`.
 # [mainline]
 # dtb = "<soc>-<vendor>-<model>.dtb"
-# work = "<soc>" # $HOME/<soc> has the kernel tree and outputs; <SOC>=<name> uses another folder
+# work = "<soc>" # $HOME/<soc> has the kernel tree and outputs; the scripts must read <SOC>=<name> too
 # mailbox = <the address where the start stub's watcher reads its deadline>
 # sd_card = "/dev/mmcblk<N>" # `card` erases it; it refuses anything the kernel does not call SD
 # root_marker = "/etc/<soc>-root"

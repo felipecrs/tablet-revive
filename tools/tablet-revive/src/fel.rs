@@ -339,14 +339,16 @@ mod tests {
     #[test]
     fn reset_stub_is_the_assembled_code_with_the_socs_addresses() {
         assert_eq!(&RESET_STUB[..4], &0xe59f001cu32.to_le_bytes());
-        let mut soc = Soc {
-            boot_flag: 0x0700_0118,
-            fastboot_flag: 0x5f,
-            watchdog: 0x0300_90a0,
-            kernel_load: 0x4000_8000,
-        };
+        // the file the tool really reads: a typo in an address must fail here
+        let m9s = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../devices/multilaser-m9s-go");
+        let p = crate::profile::load(Some(&m9s), std::path::Path::new(".")).unwrap();
+        let mut soc = *p.soc().unwrap();
         // the A50's own addresses give the bytes as assembled
         assert_eq!(reset_stub(&soc), RESET_STUB);
+        assert_eq!((soc.fastboot_flag, soc.kernel_load), (0x5f, 0x4000_8000));
+        // stub/start.S polls this one
+        assert_eq!(p.mainline().unwrap().mailbox, 0x7fff_ff00);
         soc.boot_flag = 0x1111_1111;
         soc.watchdog = 0x2222_2222;
         assert_eq!(

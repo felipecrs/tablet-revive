@@ -308,6 +308,9 @@ fn mmc_disk(device: &str) -> Result<&str> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
     use super::*;
 
     #[test]
@@ -324,6 +327,48 @@ mod tests {
         ] {
             assert!(mmc_disk(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A tablet whose disk is an eMMC: it answers a command with `MMC` and keeps what it was sent.
+    struct Emmc {
+        sent: Rc<RefCell<String>>,
+        reply: std::collections::VecDeque<u8>,
+    }
+
+    impl Write for Emmc {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let text = String::from_utf8_lossy(buf);
+            if let Some((_, rest)) = text.split_once("@@B ") {
+                let n = rest.split_whitespace().next().unwrap_or_default();
+                self.reply
+                    .extend(format!("@@B{n}\nMMC\n\n@@E{n} 0\n").into_bytes());
+            }
+            self.sent.borrow_mut().push_str(&text);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for Emmc {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.reply.read(buf)
+        }
+    }
+
+    #[test]
+    fn nothing_is_written_to_a_disk_that_is_not_an_sd_card() {
+        let sent = Rc::new(RefCell::new(String::new()));
+        let tablet = Emmc {
+            sent: sent.clone(),
+            reply: Default::default(),
+        };
+        let mut shell = Shell::new(Box::new(tablet), true);
+        let error = shell.write_image(b"image", "/dev/mmcblk0").unwrap_err();
+        assert!(error.to_string().contains("not an SD card"), "{error}");
+        assert!(!sent.borrow().contains("gunzip"));
     }
 
     #[test]

@@ -524,6 +524,7 @@ fn run(cli: Cli) -> Result<()> {
         let dir = dir.or_else(|| Path::new("docker.sh").is_file().then(|| ".".into()));
         let p = profile(dir.as_deref())?;
         let dir = dir.unwrap_or_else(|| p.dir.join("mainline"));
+        p.owns(&dir)?;
         eprintln!("{}: {}", p.name, dir.display());
         Ok((p, dir))
     };
@@ -734,7 +735,10 @@ fn watch(device: &Profile, until: Option<String>, timeout: u64) -> Result<()> {
             if let Some(prev) = &last
                 && detector.on_change(prev, &now, Instant::now())
             {
-                println!("          boot loop suspected: {}", device.fastboot_keys);
+                println!(
+                    "          boot loop suspected: {}, then flash the stock boot image back",
+                    device.fastboot_keys
+                );
             }
             if let Some(u) = &until
                 && now.contains(u.as_str())

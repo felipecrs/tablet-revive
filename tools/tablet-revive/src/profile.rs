@@ -133,6 +133,22 @@ impl Profile {
             .with_context(|| format!("{}: {FILE} has no [soc] section", self.name))
     }
 
+    /// Refuses a folder under another device's file: its scripts would get this device's values.
+    pub fn owns(&self, dir: &Path) -> Result<()> {
+        let dir = std::path::absolute(dir)?;
+        if let Some(other) = dir.ancestors().find(|d| d.join(FILE).is_file()) {
+            ensure!(
+                other.canonicalize()? == self.dir.canonicalize()?,
+                "{} belongs to {}, not to {} (--device or TABLET_DEVICE names {})",
+                dir.display(),
+                other.display(),
+                self.dir.display(),
+                self.name
+            );
+        }
+        Ok(())
+    }
+
     pub fn mainline(&self) -> Result<&Mainline> {
         self.mainline
             .as_ref()
@@ -207,6 +223,17 @@ mod tests {
             }
         }
         assert!(seen >= 2, "the template and at least one device");
+    }
+
+    #[test]
+    fn a_folder_of_another_device_is_refused() {
+        let m9s = devices().join("multilaser-m9s-go");
+        let p = load(Some(&m9s), Path::new(".")).unwrap();
+        p.owns(&m9s.join("mainline")).unwrap();
+        assert!(
+            p.owns(&devices().join("_template").join("mainline"))
+                .is_err()
+        );
     }
 
     #[test]

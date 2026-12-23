@@ -23,7 +23,7 @@ The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-1
 
 `build.sh` applies `patches/*.patch`, then each `patches/<topic>/` folder in alphabetical order, then `patches/test/`. A driver gets its own `patches/<topic>/` and a section below.
 
-The GSL1680 touch firmware is the vendor's and is not in this repository. `build.sh` looks for it at `$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw` (inside WSL on Windows), or where `TOUCH_FIRMWARE` says when you start the build inside WSL or Linux (`tablet-revive` does not forward it); without it the image has no touchscreen.
+The GSL1680 touch firmware is the vendor's and is not in this repository. `build.sh` looks for it at `$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw` (inside WSL on Windows), or where `TOUCH_FIRMWARE` says when you start the build inside WSL or Linux (on Windows, `tablet-revive` does not forward it); without it the image has no touchscreen.
 
 ## How the first boot works
 
@@ -37,7 +37,7 @@ The GSL1680 touch firmware is the vendor's and is not in this repository. `build
 
 ## The test loop
 
-Needs `tablet-revive` (`cargo install --path tools/tablet-revive`), `adb` and `fastboot`, root on the Android side (`su`), and Docker (in WSL on Windows). The compilers, `ccache` and the schema checker live in the build container (`docker/`, run by `docker.sh`), so nothing else is installed. Run from the repository root; no one has to touch the tablet.
+Needs `tablet-revive` (`cargo install --path tools/tablet-revive`), `adb` and `fastboot`, root on the Android side (`su`), and Docker (in WSL on Windows). The compilers, `ccache` and the schema checker live in the build container (`docker/`, run by `docker.sh`), so nothing else is installed. Run from the device folder, `devices/multilaser-m9s-go/`; no one has to touch the tablet.
 
 ```
 tablet-revive boot        # from Android, the test kernel or fastboot
