@@ -202,7 +202,7 @@ Still not checked:
 
 Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order, a steady full-screen picture, and the backlight at full, low and off. The text console reads well too. The TCON runs at 288 MHz for a 48 MHz pixel clock, the display engine at 300 MHz, and `dmesg` has no DRM errors.
 
-- The card is `/dev/dri/card1`, not `card0`: `simpledrm` still holds the first number when `sun4i-drm` allocates its own.
+- The card is not `card0`: `simpledrm` still holds the first number when `sun4i-drm` allocates its own. It is `card2` since the [GPU](#gpu-2026-12-23) took `card1`.
 - The connector reads `Unknown-2`, because mainline `sun4i` sets no type for parallel panels.
 
 ## Battery, charging and power key (2026-12-23)
