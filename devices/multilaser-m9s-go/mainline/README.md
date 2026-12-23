@@ -281,7 +281,7 @@ The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr8
 
 Known limit: on about 1 in 12 cold boots the chip does not come up (`mmc1: Failed to initialize a non-removable card`), and there is no Wi-Fi until the next boot. Counted on 2026-12-23: 1 of 12 cold boots with `patches/xr829-bt`, 1 of 11 without. Cause not looked into.
 
-It can also stay missing across warm boots. After the tablet had been forced off with the power button (2026-12-23), 8 boots in a row missed it, with Android's Wi-Fi working in between, and unbinding and binding `4021000.mmc` under `/sys/bus/platform/drivers/sunxi-mmc` did not help. It did after `xr829-bt` had loaded the Bluetooth firmware (seen once), and the next 3 boots found it at boot. The same day, on the build with everything above merged, `wlan0` came up and heard 4 networks.
+It can also stay missing across warm boots. With the microSD card out, after the tablet had been forced off with the power button (2026-12-23), 8 boots in a row missed it, with Android's Wi-Fi working in between, and unbinding and binding `4021000.mmc` under `/sys/bus/platform/drivers/sunxi-mmc` did not help. It did once `xr829-bt` had loaded the Bluetooth firmware (seen twice). The next 3 boots from the test kernel found it at boot, and a later boot from Android missed it again. The same day, on the build with everything above merged, `wlan0` came up and heard 4 networks.
 
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
@@ -359,6 +359,8 @@ rc-service cheip-shell stop; sleep 3
 (sleep 6 | kmscube -D /dev/dri/card2)          # kmscube quits when stdin is readable
 glmark2-es2-drm --winsys-options drm-device=/dev/dri/card2 -b build:duration=3 -b texture:duration=3 -b effect2d:duration=3
 ```
+
+On the build with everything merged, and no card in the tablet: `kmscube` with Alpine 3.25's Mesa, in a chroot in RAM with `/dev`, `/proc` and `/sys` mounted, rendered on `Mali400` at 56 frames/s with no kernel error.
 
 Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer).
 
