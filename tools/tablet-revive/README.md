@@ -23,6 +23,7 @@ cargo run --release -- check MAINLINE_DIR              # checkpatch and device t
 cargo run --release -- decompile driver.ko function    # zword, then Ghidra where zword has gaps
 cargo run --release -- download URL --sha256 HEX       # resume and verify; SourceForge links work
 cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then reports the coordinates
+cargo run --release -- pattern --cycle                 # colour bars and an edge frame to check by eye; bright, dim, off
 ```
 
 `watch` exists so nobody waits on `adb` while the tablet is really in fastboot or looping. Exit code 2 on timeout.
@@ -35,7 +36,7 @@ cargo run --release -- touch-test --seconds 45        # says TOUCH NOW, then rep
 
 `fel` speaks the Allwinner FEL protocol (the one `sunxi-fel` uses) over USB with `nusb`: `version`, `read ADDR LEN FILE`, `write ADDR FILE`, `exec ADDR` and `reset` (clears the bootloader flag in the RTC, then resets through the watchdog so the tablet boots from its flash). On Windows the FEL device needs a WinUSB driver once ([manual-steps.md](../../devices/multilaser-m9s-go/manual-steps.md) row 9). Only the packet layouts and the reset stub are unit-tested; nothing has talked to a real tablet yet.
 
-With several agents on one tablet, `lock <name>` holds it (30 minutes, renewed by locking again) and `unlock <name>` frees it: `shell`, `push`, `kexec`, `boot`, `dev`, `touch-test`, `flash-boot` and `restore` refuse for any other `TABLET_OWNER`. `A50=<name>` builds in `$HOME/<name>` (its own kernel tree and outputs) instead of `$HOME/a50`.
+With several agents on one tablet, `lock <name>` holds it (30 minutes, renewed by locking again) and `unlock <name>` frees it: `shell`, `push`, `kexec`, `boot`, `dev`, `touch-test`, `pattern`, `flash-boot` and `restore` refuse for any other `TABLET_OWNER`. `A50=<name>` builds in `$HOME/<name>` (its own kernel tree and outputs) instead of `$HOME/a50`.
 
 Timing is on by default: a command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` also report each step, all on stderr.
 
