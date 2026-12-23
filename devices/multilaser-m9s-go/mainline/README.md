@@ -280,9 +280,19 @@ The chip's efuse holds no MAC address, so the driver makes one up at each load (
 
 The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
 
-Known limit: on about 1 in 12 cold boots the chip does not come up (`mmc1: Failed to initialize a non-removable card`), and there is no Wi-Fi until the next boot. Counted on 2026-12-23: 1 of 12 cold boots with `patches/xr829-bt`, 1 of 11 without. Cause not looked into.
+The chip often misses its start: `mmc1: Failed to initialize a non-removable card`, and no SDIO function appears. On the first mainline day this was about 1 in 12 cold boots (1 of 12 with `patches/xr829-bt`, 1 of 11 without). Later it was most boots from Android (8 in a row once, with Android's own Wi-Fi working in between). The cause is not known.
 
-It can also stay missing across warm boots. With the microSD card out, after the tablet had been forced off with the power button (2026-12-23), 8 boots in a row missed it, with Android's Wi-Fi working in between, and unbinding and binding `4021000.mmc` under `/sys/bus/platform/drivers/sunxi-mmc` did not help. It did once `xr829-bt` had loaded the Bluetooth firmware (seen twice). The next 3 boots from the test kernel found it at boot, and a later boot from Android missed it again. The same day, on the build with everything above merged, `wlan0` came up and heard 4 networks.
+What brings it up is restarting the port while the chip's Bluetooth reset is held, which the Cheip card does at boot when the chip is missing ([`a50.start`](cheip/files/a50.start)). By hand:
+
+```
+rf=/sys/class/rfkill/rfkill0/soft     # the one named "bluetooth", not hci0's
+echo 1 > $rf
+echo 4021000.mmc > /sys/bus/platform/drivers/sunxi-mmc/unbind; sleep 1
+echo 4021000.mmc > /sys/bus/platform/drivers/sunxi-mmc/bind; sleep 2
+echo 0 > $rf
+```
+
+Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and the retry brought it up in all 5. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
 
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
@@ -422,7 +432,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it (2026-12-23), see [GPU](#gpu-2026-12-23) | frequency scaling and throttling by temperature |
-| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why some cold boots miss it |
+| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and [Bluetooth](#bluetooth) come up; no video decode | try keys, rotation and headphones by hand |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
