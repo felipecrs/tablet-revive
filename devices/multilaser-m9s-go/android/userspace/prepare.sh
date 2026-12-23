@@ -1,5 +1,5 @@
 #!/bin/bash
-# Get a GSI ready for run.sh. On Linux or in WSL, with Docker, debugfs and python3.
+# Get a GSI ready for `tablet-revive userspace`. On Linux or in WSL, with Docker, debugfs and python3.
 #
 #   prepare.sh <gsi.img.xz> <out dir>     after ../binder64/build.sh
 #

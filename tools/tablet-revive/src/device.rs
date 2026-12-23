@@ -169,6 +169,7 @@ pub fn screen(serial: Option<&str>, out: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Copy)]
 pub struct FlashBoot<'a> {
     pub device: &'a Profile,
     pub serial: Option<&'a str>,
@@ -313,6 +314,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
             o.rollback.display()
         )
     })?;
+    verify_flash(o.serial, o.partition, o.image)?;
     println!(
         "booted at +{:.0}s. Rollback if needed: fastboot flash {} {}",
         start.elapsed().as_secs_f32(),
@@ -320,6 +322,157 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         o.rollback.display()
     );
     Ok(())
+}
+
+/// Reads the partition back and compares it with the file. Where that can't be done, says so.
+fn verify_flash(serial: Option<&str>, partition: &str, image: &Path) -> Result<()> {
+    let data = std::fs::read(image).with_context(|| format!("reading {}", image.display()))?;
+    let node = format!("/dev/block/by-name/{partition}");
+    let read = format!(
+        "su 0 sh -c 'test -e {node} && head -c {} {node} | sha1sum'",
+        data.len()
+    );
+    let want: String = Sha1::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    match adb(serial, &["shell", &read]) {
+        Ok(got) => {
+            ensure!(
+                got.split_whitespace().next() == Some(&want),
+                "the {partition} partition does not hold {}: flash it again",
+                image.display()
+            );
+            println!("{partition} read back: it holds the image");
+        }
+        Err(_) => println!("{partition} not read back (needs root and {node})"),
+    }
+    Ok(())
+}
+
+/// `/data/local/tmp/<prefix><folder name>` for a host folder, in a shell command: nothing that a
+/// shell would read as more than a name.
+pub(crate) fn tablet_dir(dir: &Path, prefix: &str) -> Result<String> {
+    let name = dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .context("the folder needs a name")?;
+    ensure!(
+        name.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)),
+        "rename {name:?}: letters, digits, '-', '_' and '.' only"
+    );
+    Ok(format!("/data/local/tmp/{prefix}{name}"))
+}
+
+/// Copies a file into a folder on the tablet, unless it is there already with the same size and
+/// time (`adb push` keeps the time).
+pub(crate) fn push_new(serial: Option<&str>, file: &Path, to: &str) -> Result<()> {
+    let name = file.file_name().context("a file")?.to_string_lossy();
+    let meta = std::fs::metadata(file).with_context(|| format!("reading {}", file.display()))?;
+    let time = meta.modified()?.duration_since(std::time::UNIX_EPOCH)?;
+    let there = adb(
+        serial,
+        &["shell", &format!("stat -c '%s %Y' '{to}/{name}'")],
+    );
+    if there.is_ok_and(|s| s.trim() == format!("{} {}", meta.len(), time.as_secs())) {
+        return Ok(());
+    }
+    println!("copying {name} ({} MB)", meta.len() / 1_000_000);
+    push(serial, file, to)
+}
+
+pub(crate) fn push(serial: Option<&str>, file: &Path, to: &str) -> Result<()> {
+    let file = file.to_str().context("a path adb can read")?;
+    adb(serial, &["push", file, &format!("{to}/")])?;
+    Ok(())
+}
+
+pub struct TryRecovery<'a> {
+    /// The file on the tablet the test image writes
+    pub result: &'a str,
+    /// A folder to copy to `/data/local/tmp/<its name>` before anything is flashed
+    pub files: Option<&'a Path>,
+    /// How long the test may take until the installed Android is back
+    pub wait: Duration,
+}
+
+/// Flashes a test image to `recovery`, boots it once, reads the file it left behind, and puts the
+/// stock image back. The test image reboots by itself and writes the result where the installed
+/// Android can see it.
+pub fn try_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<()> {
+    let result = t.result;
+    let files = t
+        .files
+        .map(|d| Ok::<_, anyhow::Error>((d, tablet_dir(d, "")?)));
+    let files = files.transpose()?;
+    if !o.dry_run {
+        adb(o.serial, &["shell", "su 0 true"]).context("reading the result needs root (su)")?;
+        if let Some((dir, to)) = &files {
+            adb(o.serial, &["shell", &format!("mkdir -p {to}")])?;
+            for entry in std::fs::read_dir(dir).with_context(|| format!("{}", dir.display()))? {
+                push_new(o.serial, &entry?.path(), to)?;
+            }
+        }
+    }
+    flash_boot(o)?;
+    if o.dry_run {
+        println!("dry run: would then boot recovery, read {result} and flash the rollback image");
+        return Ok(());
+    }
+    let ran = boot_recovery(o, t);
+    flash_boot(&FlashBoot {
+        image: o.rollback,
+        rollback: o.image,
+        ..*o
+    })
+    .with_context(|| {
+        format!(
+            "the test image is still on recovery: fastboot flash recovery {}",
+            o.rollback.display()
+        )
+    })?;
+    print!("{}", ran?);
+    Ok(())
+}
+
+/// Whether `getprop sys.boot_completed; getprop ro.build.fingerprint` describes a booted `system`.
+fn booted_as(answer: &str, system: &str) -> bool {
+    answer.lines().map(str::trim).eq(["1", system])
+}
+
+fn boot_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<String> {
+    let result = t.result;
+    // the test may boot another Android that shows up in adb too: wait for this one
+    let system = adb(o.serial, &["shell", "getprop ro.build.fingerprint"])?;
+    let system = system.trim();
+    // an older run's file must not pass for this one's
+    adb(o.serial, &["shell", &format!("su 0 rm -f '{result}'")])?;
+    adb(o.serial, &["reboot", "recovery"])?;
+    println!("booting recovery");
+    let start = Instant::now();
+    // Android stays on USB for a moment after the command
+    while current_states(&o.device.usb)?.contains("android") {
+        ensure!(
+            start.elapsed() < Duration::from_secs(60),
+            "the tablet did not leave Android"
+        );
+        sleep(Duration::from_millis(300));
+    }
+    let state = "getprop sys.boot_completed; getprop ro.build.fingerprint";
+    while !adb(o.serial, &["shell", state]).is_ok_and(|a| booted_as(&a, system)) {
+        ensure!(
+            start.elapsed() < t.wait,
+            "Android is not back {} s after booting recovery: {}, then fastboot flash recovery {}",
+            t.wait.as_secs(),
+            o.device.fastboot_keys,
+            o.rollback.display()
+        );
+        sleep(Duration::from_secs(3));
+    }
+    println!("Android is back at +{:.0}s", start.elapsed().as_secs_f32());
+    adb(o.serial, &["shell", &format!("su 0 cat '{result}'")])
+        .with_context(|| format!("no {result}: the image did not get as far as writing it"))
 }
 
 #[cfg(test)]
@@ -359,6 +512,24 @@ mod tests {
             ["-s", "abc", "get-state"]
         );
         assert_eq!(adb_args(None, &["get-state"]), ["get-state"]);
+    }
+
+    #[test]
+    fn only_plain_folder_names_reach_the_tablets_shell() {
+        assert_eq!(
+            tablet_dir(Path::new("x/sandbox-a12"), "userspace-").unwrap(),
+            "/data/local/tmp/userspace-sandbox-a12"
+        );
+        assert!(tablet_dir(Path::new("x/a;reboot"), "").is_err());
+        assert!(tablet_dir(Path::new("x/two words"), "").is_err());
+        assert!(tablet_dir(Path::new(".."), "").is_err());
+    }
+
+    #[test]
+    fn waits_for_the_installed_android_only() {
+        assert!(booted_as("1\r\nphh/lineage\r\n", "phh/lineage"));
+        assert!(!booted_as("1\nphh/newer\n", "phh/lineage"));
+        assert!(!booted_as("\nphh/lineage\n", "phh/lineage"));
     }
 
     #[test]

@@ -7,6 +7,9 @@ tablet-revive states                      # the USB ids the tablet shows in each
 tablet-revive watch --until fastboot      # follow the tablet's USB state; warns on a boot loop
 tablet-revive boot-patch in.img out.img --kernel-base 0xc0008000 --patch 0xADDR:OLD:NEW
 tablet-revive pack-boot stock-boot.img zImage-dtb out.img --cmdline "console=tty0"   # new kernel, same ramdisk and addresses
+tablet-revive pack-ramdisk stock-boot.img out.img --file init=out/init --append panic=5   # same kernel, new ramdisk
+tablet-revive try-recovery test.img --stock stock-recovery.img --result /cache/result.txt --dry-run   # add --yes: flash, boot once, read, restore
+tablet-revive userspace D:/gsi/a12        # a newer Android's programs next to the installed one, no flash
 tablet-revive extract-symbol driver.ko FW_ARRAY out.fw   # a firmware array from a kernel module, as a file
 tablet-revive fel version                 # boot-ROM USB mode (adb reboot efex); also read, write, exec, reset
 tablet-revive backup $HOME/tablet-backup --wifi       # an app's data, apk and device-owner setup (holds logins)
@@ -36,7 +39,7 @@ What was checked on real hardware is in each device's README.
 
 ## The device file
 
-`states`, `watch`, `flash-boot`, `boot`, `dev`, `android`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
+`states`, `watch`, `flash-boot`, `try-recovery`, `boot`, `dev`, `android`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
 
 1. `--device <folder>` or `TABLET_DEVICE`.
 2. The folder you work on or run in, and its parents.
@@ -64,6 +67,14 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 `boot-patch` writes a new boot image with instruction words replaced inside its kernel (header v0 with a raw kernel, as on Allwinner tablets) and the `id` hash rewritten. `OLD` and `NEW` are 8 hex digits (a 32-bit word as the disassembler prints it) or 4; `OLD` must match the image or nothing is written.
 
 `pack-boot` builds a boot image from a stock one: the kernel is replaced (for a 32-bit ARM kernel, a `zImage` with its device tree appended), the command line optionally, and the ramdisk, load addresses, page size and OS version stay. It writes a new file and refuses a stock image that is not a plain v0 header.
+
+`pack-ramdisk` is the other way round: the kernel stays, and the ramdisk becomes a new one holding the named files (executables at its root, next to `/dev/console`, `/proc` and `/sys`). `--append` adds to the stock command line.
+
+`flash-boot` reads the partition back after Android is up and compares it with the file, on a tablet with root. `try-recovery` is two such flashes around one `adb reboot recovery`: the test image must reboot by itself and leave its results in the `--result` file. It needs root (`su`).
+
+`try-recovery --files <folder>` first copies the folder to `/data/local/tmp/<its name>`, skipping files already there with the same size and time; `--wait` is how long the test may take. It waits for the installed Android (by its build fingerprint), so a test image that boots another Android is not taken for the end.
+
+`userspace` copies a folder made by a device's `userspace/prepare.sh` to the tablet, loads its binder module and runs its checks. It needs root.
 
 `extract-symbol` saves the bytes of one data symbol from a 32-bit little-endian ELF file (a kernel module keeps its symbols).
 

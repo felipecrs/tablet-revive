@@ -21,6 +21,7 @@ mod ramboot;
 mod shell;
 mod timing;
 mod touch;
+mod userspace;
 mod wifi;
 
 use std::collections::BTreeSet;
@@ -76,6 +77,17 @@ enum Cmd {
         /// Kernel command line; the stock one is kept without this
         #[arg(long)]
         cmdline: Option<String>,
+    },
+    /// Build a boot image from a stock one with a ramdisk made of the given files, keeping its kernel (writes a new file)
+    PackRamdisk {
+        stock: PathBuf,
+        output: PathBuf,
+        /// NAME=PATH: an executable at the ramdisk's root, such as init=out/init; repeatable
+        #[arg(long = "file", required = true)]
+        files: Vec<String>,
+        /// Added to the stock kernel command line
+        #[arg(long)]
+        append: Option<String>,
     },
     /// Talk to the boot ROM over USB (FEL mode): read and write memory, run code
     Fel {
@@ -275,6 +287,39 @@ enum Cmd {
         #[arg(long)]
         cycle: bool,
     },
+    /// Run a newer Android's userspace next to the installed one, from a folder its prepare.sh made
+    Userspace {
+        dir: PathBuf,
+        #[arg(long)]
+        serial: Option<String>,
+    },
+    /// Flash a test image to `recovery`, boot it once, print the result file it left, flash the stock image back
+    TryRecovery {
+        image: PathBuf,
+        /// The stock recovery image, flashed back afterwards
+        #[arg(long)]
+        stock: PathBuf,
+        /// The file on the tablet the test image writes
+        #[arg(long)]
+        result: String,
+        /// A folder to copy to /data/local/tmp/<its name> first, for the test image to use
+        #[arg(long)]
+        files: Option<PathBuf>,
+        /// Seconds the test may take until the installed Android is back
+        #[arg(long, default_value_t = 300)]
+        wait: u64,
+        #[arg(long)]
+        serial: Option<String>,
+        /// Refuse to flash below this battery percentage
+        #[arg(long, default_value_t = 50)]
+        min_battery: u8,
+        /// Check everything and print the plan, change nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// The user said yes to these two flashes in chat (required unless --dry-run)
+        #[arg(long)]
+        yes: bool,
+    },
     /// Flash a boot image and wait until Android is back; checks the battery and both images first
     FlashBoot {
         image: PathBuf,
@@ -342,6 +387,29 @@ fn pack_boot(
     let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
     let img = bootpack::pack(&read(&stock)?, &read(&kernel)?, cmdline.as_deref())?;
     std::fs::write(&output, &img).with_context(|| format!("writing {}", output.display()))?;
+    println!("{} bytes written: {}", img.len(), output.display());
+    Ok(())
+}
+
+fn pack_ramdisk(
+    stock: &Path,
+    output: &PathBuf,
+    files: &[String],
+    append: Option<&str>,
+) -> Result<()> {
+    if same_file(stock, output) {
+        bail!("output must be a new file; keep the stock image as the rollback image");
+    }
+    let read = |p: &Path| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
+    let files = files
+        .iter()
+        .map(|f| {
+            let (name, path) = f.split_once('=').context("--file takes NAME=PATH")?;
+            Ok((name.to_string(), read(Path::new(path))?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let img = bootpack::with_ramdisk(&read(stock)?, &bootpack::ramdisk(&files)?, append)?;
+    std::fs::write(output, &img).with_context(|| format!("writing {}", output.display()))?;
     println!("{} bytes written: {}", img.len(), output.display());
     Ok(())
 }
@@ -538,6 +606,17 @@ impl std::fmt::Display for Exit {
 impl std::error::Error for Exit {}
 
 fn main() {
+    // clap's derived parser overflows Windows' 1 MB main thread in a debug build
+    let code = std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(command_line)
+        .expect("starting the main thread")
+        .join()
+        .unwrap_or(101);
+    std::process::exit(code);
+}
+
+fn command_line() -> i32 {
     let cli = Cli::parse();
     let start = Instant::now();
     let code = match run(cli) {
@@ -553,7 +632,7 @@ fn main() {
     if start.elapsed() >= Duration::from_secs(1) {
         eprintln!("[took {}]", timing::human(start.elapsed()));
     }
-    std::process::exit(code);
+    code
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -568,6 +647,8 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::TouchTest { .. }
             | Cmd::Pattern { .. }
             | Cmd::FlashBoot { .. }
+            | Cmd::TryRecovery { .. }
+            | Cmd::Userspace { .. }
             | Cmd::Restore { .. }
             | Cmd::Backup { .. }
             | Cmd::LoadUrl { .. }
@@ -647,6 +728,42 @@ fn run(cli: Cli) -> Result<()> {
             output,
             cmdline,
         } => pack_boot(stock, kernel, output, cmdline),
+        Cmd::PackRamdisk {
+            stock,
+            output,
+            files,
+            append,
+        } => pack_ramdisk(&stock, &output, &files, append.as_deref()),
+        Cmd::Userspace { dir, serial } => {
+            userspace::run(&device::usb_serial(serial.as_deref())?, &dir)
+        }
+        Cmd::TryRecovery {
+            image,
+            stock,
+            result,
+            files,
+            wait,
+            serial,
+            min_battery,
+            dry_run,
+            yes,
+        } => device::try_recovery(
+            &device::FlashBoot {
+                device: &profile(None)?,
+                serial: Some(&device::usb_serial(serial.as_deref())?),
+                image: &image,
+                rollback: &stock,
+                partition: "recovery",
+                min_battery,
+                dry_run,
+                yes,
+            },
+            &device::TryRecovery {
+                result: &msys::unmangle(result),
+                files: files.as_deref(),
+                wait: Duration::from_secs(wait),
+            },
+        ),
         Cmd::Backup {
             out,
             serial,

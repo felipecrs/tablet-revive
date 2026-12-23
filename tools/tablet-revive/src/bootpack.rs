@@ -1,9 +1,12 @@
-//! Build a boot image (header v0, the format Allwinner tablets use) from a stock one: a new
-//! kernel (for a 32-bit ARM kernel, the zImage with its device tree appended) in place of the old
-//! one, optionally a new command line, and the same ramdisk, load addresses and page size. The
-//! `id` hash is recomputed.
+//! Build a boot image (header v0, the format Allwinner tablets use) from a stock one: either a new
+//! kernel (for a 32-bit ARM kernel, the zImage with its device tree appended) with the same
+//! ramdisk, or a new ramdisk with the same kernel. Load addresses and page size stay, the command
+//! line can change, and the `id` hash is recomputed.
+
+use std::io::Write;
 
 use anyhow::{Result, ensure};
+use flate2::{Compression, write::GzEncoder};
 use sha1::{Digest, Sha1};
 
 const MAGIC: &[u8; 8] = b"ANDROID!";
@@ -15,8 +18,8 @@ fn u32_at(b: &[u8], off: usize) -> usize {
     u32::from_le_bytes(b[off..off + 4].try_into().unwrap()) as usize
 }
 
-/// A copy of `stock` with `kernel` as its kernel, and `cmdline` as its command line when given.
-pub fn pack(stock: &[u8], kernel: &[u8], cmdline: Option<&str>) -> Result<Vec<u8>> {
+/// The kernel and ramdisk of a plain v0 image, and its page size.
+fn parts(stock: &[u8]) -> Result<(&[u8], &[u8], usize)> {
     ensure!(
         stock.len() > ID_OFFSET + 32 && &stock[..8] == MAGIC,
         "not an Android boot image"
@@ -35,18 +38,81 @@ pub fn pack(stock: &[u8], kernel: &[u8], cmdline: Option<&str>) -> Result<Vec<u8
         page.is_power_of_two() && stock.len() >= page,
         "bad page size {page}"
     );
-    ensure!(!kernel.is_empty(), "the kernel is empty");
-    let align = |n: usize| n.div_ceil(page) * page;
-    let r0 = page + align(ksize);
+    let r0 = page + ksize.div_ceil(page) * page;
     ensure!(
         r0 + rsize <= stock.len(),
         "image is shorter than its header says"
     );
-    let ramdisk = &stock[r0..r0 + rsize];
+    Ok((&stock[page..page + ksize], &stock[r0..r0 + rsize], page))
+}
 
+/// A copy of `stock` with `kernel` as its kernel, and `cmdline` as its command line when given.
+pub fn pack(stock: &[u8], kernel: &[u8], cmdline: Option<&str>) -> Result<Vec<u8>> {
+    let (_, ramdisk, page) = parts(stock)?;
+    ensure!(!kernel.is_empty(), "the kernel is empty");
+    assemble(&stock[..page], kernel, ramdisk, cmdline)
+}
+
+/// A copy of `stock` with `ramdisk` as its ramdisk, and `append` added to its command line.
+pub fn with_ramdisk(stock: &[u8], ramdisk: &[u8], append: Option<&str>) -> Result<Vec<u8>> {
+    let (kernel, _, page) = parts(stock)?;
+    let cmdline = append.map(|extra| {
+        let old = &stock[CMDLINE_OFFSET..ID_OFFSET];
+        let old = &old[..old.iter().position(|&c| c == 0).unwrap_or(old.len())];
+        format!("{} {extra}", String::from_utf8_lossy(old))
+    });
+    assemble(&stock[..page], kernel, ramdisk, cmdline.as_deref())
+}
+
+/// Name, mode, contents and, for a device node, its major and minor numbers.
+type Entry<'a> = (&'a str, u32, &'a [u8], (u32, u32));
+
+/// A gzipped `newc` archive the kernel unpacks as its root: `/dev` with the console (init's first
+/// stdout), `/proc`, `/sys`, and the files as executables.
+pub fn ramdisk(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>> {
+    const DIR: u32 = 0o040755;
+    let mut entries: Vec<Entry> = ["dev", "proc", "sys"]
+        .map(|d| (d, DIR, &[][..], (0, 0)))
+        .to_vec();
+    entries.push(("dev/console", 0o020600, &[], (5, 1)));
+    for (name, data) in files {
+        entries.push((name, 0o100755, data, (0, 0)));
+    }
+    entries.push(("TRAILER!!!", 0, &[], (0, 0)));
+
+    let mut cpio = Vec::new();
+    for (inode, (name, mode, data, (major, minor))) in (1u32..).zip(entries) {
+        let (size, name_size) = (u32::try_from(data.len())?, u32::try_from(name.len() + 1)?);
+        let fields = [
+            inode, mode, 0, 0, 1, 0, size, 0, 0, major, minor, name_size, 0,
+        ];
+        cpio.extend_from_slice(b"070701");
+        for field in fields {
+            write!(cpio, "{field:08x}")?;
+        }
+        cpio.extend_from_slice(name.as_bytes());
+        cpio.push(0);
+        cpio.resize(cpio.len().next_multiple_of(4), 0);
+        cpio.extend_from_slice(data);
+        cpio.resize(cpio.len().next_multiple_of(4), 0);
+    }
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::best());
+    gzip.write_all(&cpio)?;
+    Ok(gzip.finish()?)
+}
+
+fn assemble(
+    header: &[u8],
+    kernel: &[u8],
+    ramdisk: &[u8],
+    cmdline: Option<&str>,
+) -> Result<Vec<u8>> {
+    let page = header.len();
+    let align = |n: usize| n.div_ceil(page) * page;
     // The header page carries the load addresses, os version, name and the extra command line.
-    let mut out = stock[..page].to_vec();
+    let mut out = header.to_vec();
     out[8..12].copy_from_slice(&(kernel.len() as u32).to_le_bytes());
+    out[16..20].copy_from_slice(&(ramdisk.len() as u32).to_le_bytes());
     if let Some(c) = cmdline {
         ensure!(
             c.len() < CMDLINE_LEN,
@@ -113,6 +179,28 @@ mod tests {
         let img = pack(&stock(), &[1, 2, 3], Some("console=tty0")).unwrap();
         assert_eq!(&img[CMDLINE_OFFSET..CMDLINE_OFFSET + 13], b"console=tty0\0");
         assert!(pack(&stock(), &[1], Some(&"x".repeat(512))).is_err());
+    }
+
+    #[test]
+    fn swaps_the_ramdisk_and_appends_to_the_command_line() {
+        let files = [("init".to_string(), b"#!x".to_vec())];
+        let ramdisk = ramdisk(&files).unwrap();
+        let img = with_ramdisk(&stock(), &ramdisk, Some("panic=5")).unwrap();
+        assert_eq!(&img[2048..2048 + 3000], &[0xaau8; 3000][..], "kernel kept");
+        assert_eq!(u32_at(&img, 16), ramdisk.len());
+        assert_eq!(
+            &img[CMDLINE_OFFSET..CMDLINE_OFFSET + 17],
+            b"root=old panic=5\0"
+        );
+
+        let mut cpio = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&ramdisk[..]), &mut cpio)
+            .unwrap();
+        assert_eq!(cpio.len() % 4, 0);
+        let text = String::from_utf8_lossy(&cpio);
+        for name in ["dev/console\0", "init\0", "TRAILER!!!\0", "#!x"] {
+            assert!(text.contains(name), "{name:?} is missing");
+        }
     }
 
     #[test]
