@@ -1,0 +1,51 @@
+From 48b34556a982c09a8d42ee67a07e34c7177593b7 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:56:51 -0300
+Subject: [PATCH 07/11] ASoC: sun8i-codec: report the headphone jack
+
+jack_type was never assigned, so every report carried an empty mask, and
+without get_jack_type no card could hand the codec a jack. Report a
+headphone jack: simple-card then creates one for a codec listed in its
+aux-devs.
+
+Signed-off-by: builder <builder@localhost>
+---
+ sound/soc/sunxi/sun8i-codec.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/sound/soc/sunxi/sun8i-codec.c b/sound/soc/sunxi/sun8i-codec.c
+index ae146495e..b13395c31 100644
+--- a/sound/soc/sunxi/sun8i-codec.c
++++ b/sound/soc/sunxi/sun8i-codec.c
+@@ -1520,6 +1520,8 @@ static int sun8i_codec_enable_jack_detect(struct snd_soc_component *component,
+ 		return 0;
+ 
+ 	scodec->jack = jack;
++	/* without this every report had an empty mask */
++	scodec->jack_type = SND_JACK_HEADPHONE;
+ 
+ 	scodec->jack_irq = platform_get_irq(pdev, 0);
+ 	if (scodec->jack_irq < 0)
+@@ -1573,6 +1575,14 @@ static void sun8i_codec_disable_jack_detect(struct snd_soc_component *component)
+ 	scodec->jack = NULL;
+ }
+ 
++static int sun8i_codec_component_get_jack_type(struct snd_soc_component *component)
++{
++	struct sun8i_codec *scodec = snd_soc_component_get_drvdata(component);
++
++	/* a headset microphone needs "HBIAS", which the card's analog codec may not have */
++	return scodec->quirks->jack_detection ? SND_JACK_HEADPHONE : 0;
++}
++
+ static int sun8i_codec_component_set_jack(struct snd_soc_component *component,
+ 					  struct snd_soc_jack *jack, void *data)
+ {
+@@ -1594,6 +1604,7 @@ static const struct snd_soc_component_driver sun8i_soc_component = {
+ 	.dapm_routes		= sun8i_codec_dapm_routes,
+ 	.num_dapm_routes	= ARRAY_SIZE(sun8i_codec_dapm_routes),
+ 	.set_jack		= sun8i_codec_component_set_jack,
++	.get_jack_type		= sun8i_codec_component_get_jack_type,
+ 	.probe			= sun8i_codec_component_probe,
+ 	.idle_bias_on		= 1,
+ 	.suspend_bias_off	= 1,

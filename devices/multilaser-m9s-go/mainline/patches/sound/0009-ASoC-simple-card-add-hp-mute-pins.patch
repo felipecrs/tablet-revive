@@ -1,0 +1,68 @@
+From 5bb89658b4bcc83df8605d8b712434bc5aa74572 Mon Sep 17 00:00:00 2001
+From: builder <builder@localhost>
+Date: Wed, 23 Dec 2026 11:56:52 -0300
+Subject: [PATCH 09/11] ASoC: simple-card: add hp-mute-pins
+
+A board whose speaker amplifier hangs off the headphone output has to
+switch the speaker off while headphones are in. The jacks that simple-card
+creates for aux devices had no DAPM pins: let the device tree name the
+pins to disable.
+
+Signed-off-by: builder <builder@localhost>
+---
+ sound/soc/generic/simple-card-utils.c | 35 +++++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/sound/soc/generic/simple-card-utils.c b/sound/soc/generic/simple-card-utils.c
+index 2316ab3e7..b66a8376e 100644
+--- a/sound/soc/generic/simple-card-utils.c
++++ b/sound/soc/generic/simple-card-utils.c
+@@ -835,6 +835,35 @@ void simple_util_remove_jack(struct simple_util_jack *sjack)
+ }
+ EXPORT_SYMBOL_GPL(simple_util_remove_jack);
+ 
++/* <prefix>hp-mute-pins: DAPM pins that are off while the headphones are in */
++static int simple_util_add_hp_mute_pins(struct snd_soc_card *card,
++					struct snd_soc_jack *jack, char *prefix)
++{
++	struct device_node *np = card->dev->of_node;
++	struct snd_soc_jack_pin *pins;
++	char prop[128];
++	int i, num, ret;
++
++	snprintf(prop, sizeof(prop), "%shp-mute-pins", prefix);
++	num = of_property_count_strings(np, prop);
++	if (num <= 0)
++		return 0;
++
++	pins = devm_kcalloc(card->dev, num, sizeof(*pins), GFP_KERNEL);
++	if (!pins)
++		return -ENOMEM;
++
++	for (i = 0; i < num; i++) {
++		ret = of_property_read_string_index(np, prop, i, &pins[i].pin);
++		if (ret)
++			return ret;
++		pins[i].mask = SND_JACK_HEADPHONE;
++		pins[i].invert = 1;
++	}
++
++	return snd_soc_jack_add_pins(jack, num, pins);
++}
++
+ int simple_util_init_aux_jacks(struct snd_soc_card *card, char *prefix)
+ {
+ 	struct simple_util_priv *priv = snd_soc_card_get_drvdata(card);
+@@ -877,6 +906,12 @@ int simple_util_init_aux_jacks(struct snd_soc_card *card, char *prefix)
+ 		if (ret)
+ 			continue;
+ 
++		if (type & SND_JACK_HEADPHONE) {
++			ret = simple_util_add_hp_mute_pins(card, jack, prefix);
++			if (ret)
++				return simple_ret(priv, ret);
++		}
++
+ 		(void)snd_soc_component_set_jack(component, jack, NULL);
+ 	}
+ 	return 0;
