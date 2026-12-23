@@ -9,7 +9,8 @@
  *   local/tmp/boot-android/ (system.img, and data.img, which it makes), in place of the installed
  *   one. A child stays behind to collect result.txt, kmsg.txt, logcat.txt and, before it reboots,
  *   getprop.txt, ps.txt, meminfo.txt, blocks.txt and screen.png in that folder. Nothing else is
- *   written but misc, where the recovery command is cleared, and data.img.
+ *   written but misc, where the recovery command is cleared, data.img and frp.img, which stands in
+ *   for the factory reset protection partition. The other NAND partitions are made read-only.
  */
 #define _FILE_OFFSET_BITS 64 /* data.img is over 2 GiB, more than a 32-bit off_t */
 #define _GNU_SOURCE
@@ -36,6 +37,10 @@
 #define BOOT_DEADLINE_S 900
 #define BOOT_DIR "/store/local/tmp/boot-android"
 #define DATA_BYTES (3LL << 30) /* sparse: only what Android writes takes room */
+#define FRP_BYTES (512 << 10) /* the real partition's size */
+#define AID_SYSTEM 1000
+/* from <linux/fs.h>, which clashes with <sys/mount.h> */
+#define BLKROSET _IO(0x12, 93)
 /* init reads this before the image's own property files, which win */
 #define RAMDISK_PROP "/newroot/second_stage_resources/system/etc/ramdisk/build.prop"
 
@@ -226,7 +231,7 @@ static pid_t in_android(int out, const char *const argv[])
 	_exit(127);
 }
 
-static int property_is(const char *name, const char *value)
+static long property_number(const char *name)
 {
 	const char *const argv[] = { "/system/bin/getprop", name, NULL };
 	char got[32] = "";
@@ -241,7 +246,7 @@ static int property_is(const char *name, const char *value)
 		got[0] = 0;
 	close(pipes[0]);
 	waitpid(pid, NULL, 0);
-	return !strncmp(got, value, strlen(value));
+	return atol(got);
 }
 
 /* one command's output in a file; a hung command must not hold up the reboot */
@@ -292,12 +297,15 @@ static void collect(long deadline)
 			log = in_android(out, logcat);
 			close(out);
 		}
-		if (!booted && property_is("sys.boot_completed", "1")) {
+		if (!booted && property_number("sys.boot_completed") == 1) {
 			booted = uptime();
 			say("boot completed", "");
 		}
+		/* restarting over and over gets it no further */
+		if (!booted && property_number("sys.system_server.start_count") > 3)
+			break;
 	}
-	say(booted ? "saving the state" : "no boot_completed by the deadline", "");
+	say(booted ? "saving the state" : "no boot_completed", "");
 	save("getprop.txt", getprop);
 	save("ps.txt", ps);
 	save("meminfo.txt", meminfo);
@@ -337,6 +345,42 @@ static void attach(const char *image, const char *loop, int mode)
 static void node(const char *path, mode_t mode, int major, int minor)
 {
 	must(mknod(path, S_IFCHR | mode, makedev(major, minor)), path);
+}
+
+/*
+ * Android wants a factory reset protection partition. A blank one, which it formats itself, so that
+ * the real one is left alone.
+ */
+static void add_frp(void)
+{
+	int fd = open(BOOT_DIR "/frp.img", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+
+	must(fd < 0 || ftruncate(fd, FRP_BYTES), "making frp.img");
+	close(fd);
+	attach(BOOT_DIR "/frp.img", "/dev/loop2", O_RDWR);
+	mkdir("/newroot/dev/block", 0755);
+	mkdir("/newroot/dev/block/by-name", 0755);
+	must(mknod("/newroot/dev/block/by-name/frp", S_IFBLK | 0660, makedev(7, 2)) ||
+		     chown("/newroot/dev/block/by-name/frp", AID_SYSTEM, AID_SYSTEM),
+	     "/dev/block/by-name/frp");
+}
+
+/* the newer Android runs as root: keep it off the real partitions, the bootloader's among them */
+static void protect_nand(void)
+{
+	char data[64], misc[64], path[64] = "/dev/nand0";
+	int i, fd, on = 1;
+
+	must(partition("UDISK", data, sizeof(data)) || partition("misc", misc, sizeof(misc)),
+	     "no partition list");
+	for (i = 1; i < 32; i++) {
+		if (strcmp(path, data) && strcmp(path, misc) && !access(path, F_OK)) {
+			fd = open(path, O_RDONLY | O_CLOEXEC);
+			must(fd < 0 || ioctl(fd, BLKROSET, &on), path);
+			close(fd);
+		}
+		snprintf(path, sizeof(path), "/dev/nand0p%d", i);
+	}
 }
 
 /*
@@ -412,6 +456,8 @@ static void boot_android(void)
 	mkdir("/newroot/second_stage_resources/system/etc/ramdisk", 0755);
 	close(open(RAMDISK_PROP, O_WRONLY | O_CREAT, 0644));
 	must(mount("/m9s.prop", RAMDISK_PROP, NULL, MS_BIND, NULL), "/m9s.prop");
+	add_frp();
+	protect_nand();
 	/* where the newer Android writes its own results */
 	mkdir("/newroot/mnt/m9s", 0755);
 	must(mount(BOOT_DIR, "/newroot/mnt/m9s", NULL, MS_BIND, NULL), "/mnt/m9s");

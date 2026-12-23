@@ -424,7 +424,14 @@ pub fn try_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<()> {
         println!("dry run: would then boot recovery, read {result} and flash the rollback image");
         return Ok(());
     }
-    let ran = boot_recovery(o, t);
+    // adb has dropped for a few seconds just after a boot: wait it out before each next step
+    let ran = wait_booted(o.serial, Duration::from_secs(180)).and_then(|()| boot_recovery(o, t));
+    // said now, or a failing rollback would hide it
+    if let Err(e) = &ran {
+        println!("the test failed: {e:#}");
+    }
+    // if this gives up, the rollback says what is wrong
+    let _ = wait_booted(o.serial, Duration::from_secs(60));
     flash_boot(&FlashBoot {
         image: o.rollback,
         rollback: o.image,

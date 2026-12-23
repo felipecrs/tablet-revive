@@ -90,12 +90,13 @@ Setting it up by hand takes a few things Android's init would do, all in [`devic
 
 ## Boot test
 
-The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, boots a newer Android from the `recovery` partition. Its system and data are files on the data partition, in `/data/local/tmp/boot-android/`. Nothing is wiped, and `system`, `boot` and the installed Android stay as they are.
+The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, boots a newer Android from the `recovery` partition. Its system and data are files on the data partition, in `/data/local/tmp/boot-android/`. Nothing is wiped, and `system`, `boot` and the installed Android stay as they are. The init makes every NAND partition but the data partition and `misc` read-only, so the newer Android, running as root, cannot write them.
 
 - [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27, the [`vndservicemanager` stand-in](boot/m9s.rc), the tablet's [device permissions](boot/ueventd.sun8iw15p1.rc), a few [properties](boot/m9s.prop) and Android 10's `healthd` to the GSI. Its `<vndk dir>` and `<healthd dir>` are described at the top of the script.
 - [`boot/fstab`](boot/fstab) replaces the vendor's, which names the real data partition, `misc` and the SD card. The newer Android sees none of the three.
+- Android wants a factory reset protection partition. The init gives it a blank file as `/dev/block/by-name/frp`, so the real one is left alone.
 - The init mounts what first-stage init would and runs the image's own `init` from its `selinux_setup` step, with SELinux permissive.
-- A child of the init stays behind. It runs `logcat` inside the newer Android, and 90 s after `boot_completed`, or after 15 minutes (`m9s.deadline=` seconds), saves the state and a screenshot and reboots.
+- A child of the init stays behind. It runs `logcat` inside the newer Android, and 90 s after `boot_completed`, or after 15 minutes (`m9s.deadline=` seconds) or a fourth start of `system_server`, saves the state and a screenshot and reboots.
 
 ```
 bash userspace/prepare.sh <gsi.img.xz> D:/m9s-gsi/a12                      # Linux or WSL, also the next two
@@ -112,10 +113,12 @@ The folder afterwards holds `result.txt`, `kmsg.txt`, `logcat.txt`, `getprop.txt
 
 ### Results
 
-Android 12.1 (phh v416), 2026-12-23. The screen showed only the boot logo, and the tablet returned to Android 10 by itself each time.
+Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself each time. The first seven runs could write any NAND partition. Afterwards `bootloader`, `env`, `private`, `frp`, `dto`, `empty`, `media_data` and `metadata` still matched the backup of 2026-12-17 (sha256 of each).
 
 - **First two runs:** init, SELinux, formatting `data.img` and the three service managers worked. The vendor's services and the system's `adbd` and `statsd` then restarted in a loop: `CANNOT LINK EXECUTABLE`. The only `linkerconfig` run, at early-init, had aborted with `SANITIZER_DEFAULT_VENDOR is not defined`, because the 8.1 vendor leaves `ro.vndk.version` unset until post-fs. `boot/prepare.sh` now sets it in `build.prop`.
 - **Third run:** everything linked. SurfaceFlinger then found no usable GPU setup, and the graphics allocator could not open `/dev/ion` (`Permission denied`): the device permissions live in the stock boot ramdisk, which this boot does not use. The TEE keymaster crashed, likely for the same reason, and the audio and camera HALs lacked `libeffectsconfig.so` and `libstdc++.so`. All three are now added.
 - **Fourth run:** the graphics allocator, composer and keymaster stayed up and zygote finished preloading once. SurfaceFlinger segfaulted in the Mali driver: its shader warm-up asks for a 16-bit float buffer, which Mali-400 refuses. [`boot/m9s.prop`](boot/m9s.prop) turns the warm-up off.
 - **Fifth run:** SurfaceFlinger composed a (black) frame and zygote preloaded every time, then aborted before starting `system_server`: `Not allowlisted (3): /dev/kmsg`. The test init had leaked that file into Android.
 - **Sixth run:** `system_server` started, the package manager finished its scan, and `BatteryService` then found no `IHealth` service. Android 12 [dropped](https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/7e5913e73e7c4387eb23c51784b8d7740e7fc615) `healthd`, and the 8.1 vendor has no health HAL. `boot/prepare.sh` now adds Android 10's.
+- **Seventh run:** `system_server` got the health service and reached boot phase 500, then died with `invalid checksum`: the test boot had no `/dev/block/by-name/frp`, which first-stage init would have made. The init now makes one over a blank file.
+- **Eighth run:** **Android 12.1 booted** (`sys.boot_completed=1`, `system_server` started once), 4 min 44 s after the kernel on a first boot. It has 496 MB of 1006 MB available afterwards. The screen timed out before the screenshot, so nobody has seen it yet. The camera HAL and the Bluetooth HAL keep crashing. Wi-Fi, touch and sound are untested.
