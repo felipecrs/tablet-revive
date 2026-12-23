@@ -72,7 +72,7 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `flash-boot` reads the partition back after Android is up and compares it with the file, on a tablet with root. `try-recovery` is two such flashes around one `adb reboot recovery`: the test image must reboot by itself and leave its results in the `--result` file. It needs root (`su`).
 
-`try-recovery --files <folder>` first copies the folder to `/data/local/tmp/<its name>`, skipping files already there with the same size and time; `--wait` is how long the test may take. It waits for the installed Android (by its build fingerprint), so a test image that boots another Android is not taken for the end.
+`try-recovery --files <folder>` first copies the folder to `/data/local/tmp/<its name>`, skipping files already there with the same size and time; `--wait` is how long the test may take. `--pull <folder>` copies the result file's folder back once the installed Android is up, also when there is no result file. It waits for the installed Android (by its build fingerprint), so a test image that boots another Android is not taken for the end.
 
 `userspace` copies a folder made by a device's `userspace/prepare.sh` to the tablet, loads its binder module and runs its checks. It needs root.
 

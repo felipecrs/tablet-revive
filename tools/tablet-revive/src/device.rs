@@ -337,7 +337,13 @@ fn verify_flash(serial: Option<&str>, partition: &str, image: &Path) -> Result<(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    match adb(serial, &["shell", &read]) {
+    // adb has dropped for a few seconds just after a boot: one more try
+    let got = adb(serial, &["shell", &read]).or_else(|_| {
+        sleep(Duration::from_secs(5));
+        wait_booted(serial, Duration::from_secs(60))?;
+        adb(serial, &["shell", &read])
+    });
+    match got {
         Ok(got) => {
             ensure!(
                 got.split_whitespace().next() == Some(&want),
@@ -397,6 +403,8 @@ pub struct TryRecovery<'a> {
     pub result: &'a str,
     /// A folder to copy to `/data/local/tmp/<its name>` before anything is flashed
     pub files: Option<&'a Path>,
+    /// A folder here to copy the result file's folder into, once the installed Android is back
+    pub pull: Option<&'a Path>,
     /// How long the test may take until the installed Android is back
     pub wait: Duration,
 }
@@ -447,6 +455,33 @@ pub fn try_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<()> {
     Ok(())
 }
 
+/// Copies the folder of `file` on the tablet into `to`. It goes through a copy that `adb` can read,
+/// since what a test image writes has no SELinux label.
+fn pull_folder(serial: Option<&str>, file: &str, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to).with_context(|| format!("making {}", to.display()))?;
+    adb(serial, &["shell", &copy_for_pull(file)?])?;
+    let to = to.to_str().context("a path adb can read")?;
+    adb(serial, &["pull", &format!("{PULL_COPY}/."), to])?;
+    adb(serial, &["shell", &format!("su 0 rm -rf {PULL_COPY}")])?;
+    Ok(())
+}
+
+const PULL_COPY: &str = "/data/local/tmp/tablet-revive-pull";
+
+fn copy_for_pull(file: &str) -> Result<String> {
+    let folder = file.rsplit_once('/').map(|(folder, _)| folder);
+    let folder = folder.filter(|f| {
+        !f.is_empty()
+            && f.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c))
+    });
+    let folder = folder.with_context(|| format!("{file:?}: no folder that can be copied"))?;
+    Ok(format!(
+        "su 0 sh -c 'rm -rf {PULL_COPY} && cp -r {folder} {PULL_COPY} && \
+         chcon -R u:object_r:shell_data_file:s0 {PULL_COPY} && chmod -R a+rX {PULL_COPY}'"
+    ))
+}
+
 /// Whether `getprop sys.boot_completed; getprop ro.build.fingerprint` describes a booted `system`.
 fn booted_as(answer: &str, system: &str) -> bool {
     answer.lines().map(str::trim).eq(["1", system])
@@ -482,6 +517,10 @@ fn boot_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<String> {
         sleep(Duration::from_secs(3));
     }
     println!("Android is back at +{:.0}s", start.elapsed().as_secs_f32());
+    if let Some(to) = t.pull {
+        // also when there is no result: the other files may say why
+        pull_folder(o.serial, result, to)?;
+    }
     adb(o.serial, &["shell", &format!("su 0 cat '{result}'")])
         .with_context(|| format!("no {result}: the image did not get as far as writing it"))
 }
@@ -489,6 +528,20 @@ fn boot_recovery(o: &FlashBoot, t: &TryRecovery) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copies_only_a_plain_folder_for_pull() {
+        let copy = copy_for_pull("/data/local/tmp/boot-android/out/result.txt").unwrap();
+        assert!(copy.contains("cp -r /data/local/tmp/boot-android/out /data"));
+        for bad in [
+            "result.txt",
+            "/result.txt",
+            "/a b/result.txt",
+            "/a';x/result.txt",
+        ] {
+            assert!(copy_for_pull(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_dumpsys_output() {

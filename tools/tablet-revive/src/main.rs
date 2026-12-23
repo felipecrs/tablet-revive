@@ -305,6 +305,9 @@ enum Cmd {
         /// A folder to copy to /data/local/tmp/<its name> first, for the test image to use
         #[arg(long)]
         files: Option<PathBuf>,
+        /// A folder on this computer to copy the result file's folder into, after the test
+        #[arg(long)]
+        pull: Option<PathBuf>,
         /// Seconds the test may take until the installed Android is back
         #[arg(long, default_value_t = 300)]
         wait: u64,
@@ -742,6 +745,7 @@ fn run(cli: Cli) -> Result<()> {
             stock,
             result,
             files,
+            pull,
             wait,
             serial,
             min_battery,
@@ -761,6 +765,7 @@ fn run(cli: Cli) -> Result<()> {
             &device::TryRecovery {
                 result: &msys::unmangle(result),
                 files: files.as_deref(),
+                pull: pull.as_deref(),
                 wait: Duration::from_secs(wait),
             },
         ),
