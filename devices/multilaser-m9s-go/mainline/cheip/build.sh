@@ -13,9 +13,11 @@ name=${A50:-a50}
 work=$HOME/$name
 out=$work/out/cheip
 cache=$work/cheip-cache
-# the vendor's touch firmware, from the private backup: it goes on the card, never into git
+# the vendor's touch and Wi-Fi firmware, from the private backup: they go on the card, never into git
 fw=${TOUCH_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw}
 [ -f "$fw" ] || { echo "no touch firmware at $fw (set TOUCH_FIRMWARE)" >&2; exit 1; }
+wifi_fw=${XR829_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/xr829}
+[ -f "$wifi_fw/fw_xr829.bin" ] || { echo "no XR829 firmware in $wifi_fw (set XR829_FIRMWARE)" >&2; exit 1; }
 
 # Cheip OS's stable release (its STABLE file): the same packages its phones update to
 cheip=0.6.40
@@ -31,10 +33,22 @@ fetch postmarketos-ui-cheip-$cheip-r0.apk 74e3dab0db57abaddee81b0428eae362a675cb
 
 # the kernel, the same one `tablet-revive boot` starts, as a package's content
 bash "$mainline/docker.sh" bash build.sh
+# an option whose dependency is missing is dropped without an error
+grep -E '^CONFIG_[A-Z0-9_]+=' "$here/kernel/config-additions" | while read -r option; do
+	grep -qxF "$option" "$work/linux/.config" || { echo "the kernel lacks $option" >&2; exit 1; }
+done
 root=$out/kpkg/root
 bash "$mainline/docker.sh" bash -c \
 	'make -s -C "$HOME/${A50:-a50}/linux" ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- INSTALL_MOD_PATH="$1/usr" INSTALL_MOD_STRIP=1 modules_install' \
 	- "$root"
+# the Wi-Fi driver, built out of tree against that kernel, and its firmware
+A50=$name bash "$mainline/wifi/build.sh"
+bash "$mainline/docker.sh" bash -c \
+	'make -s -C "$HOME/${A50:-a50}/linux" M="$HOME/${A50:-a50}/xr829/drivers/net/wireless/xr829" \
+		ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- INSTALL_MOD_PATH="$1/usr" INSTALL_MOD_STRIP=1 modules_install &&
+	depmod -b "$1/usr" "$(cat "$HOME/${A50:-a50}/linux/include/config/kernel.release")"' \
+	- "$root"
+install -Dm644 -t "$root/usr/lib/firmware" "$wifi_fw"/{boot,fw,sdd}_xr829.bin
 rm -f "$root"/usr/lib/modules/*/build
 install -Dm644 "$work/out/zImage" "$root/boot/vmlinuz"
 install -Dm644 "$work/out/sun8i-a50-multilaser-m9s-go.dtb" -t "$root/boot/dtbs/allwinner"
