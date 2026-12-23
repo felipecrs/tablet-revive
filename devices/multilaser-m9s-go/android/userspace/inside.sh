@@ -7,7 +7,7 @@ export PATH=/system/bin ANDROID_ROOT=/system ANDROID_DATA=/data \
 fail=0
 check() { "$@" || { echo "FAILED ($?): $*"; fail=1; }; }
 
-linkerconfig --target /linkerconfig >/dev/null 2>&1 || echo "linkerconfig failed, using the linker's defaults"
+/apex/com.android.runtime/bin/linkerconfig --target /linkerconfig >/dev/null 2>&1 || echo "linkerconfig failed, using the linker's defaults"
 grep -E '^ro.system.build.version.release=' /system/build.prop
 echo "== bionic and toybox"
 check toybox uname -rm
@@ -16,6 +16,8 @@ echo "== binder: this Android's servicemanager and service command"
 servicemanager >/data/local/tmp/servicemanager.log 2>&1 &
 manager=$!
 sleep 2
+# Android 14 and up wait for servicemanager.ready first. Android 16 can't look it up in the running
+# Android 10's properties, so this times out there.
 check timeout 15 service list
 kill $manager 2>/dev/null || { echo "servicemanager had died:"; cat /data/local/tmp/servicemanager.log; fail=1; }
 
