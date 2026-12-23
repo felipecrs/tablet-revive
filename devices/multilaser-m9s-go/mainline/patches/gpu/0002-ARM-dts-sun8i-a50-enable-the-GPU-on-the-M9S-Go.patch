@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 12:06:33 -0300
+Subject: [PATCH 2/2] ARM: dts: sun8i-a50: enable the GPU on the M9S-Go
+
+Lima renders and the sun4i display engine scans the buffers out, so the
+GPU can be on. Run it at 600 MHz, as the vendor does.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../dts/allwinner/sun8i-a50-multilaser-m9s-go.dts     | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 67241dc56..d582f8087 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -155,6 +155,17 @@ tcon_lcd0_out_panel: endpoint@0 {
+ 	};
+ };
+ 
++/*
++ * The vendor's sys_config.fex lists 144 to 600 MHz, all at 900 mV, with
++ * frequency scaling off: it runs the GPU at 600 MHz. Its rail is the
++ * SoC's own supply, which the boot loader leaves at that voltage or above.
++ */
++&gpu {
++	assigned-clocks = <&ccu CLK_GPU>;
++	assigned-clock-rates = <600000000>;
++	status = "okay";
++};
++
+ /*
+  * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
+  * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), the firmware the vendor calls "7inch".

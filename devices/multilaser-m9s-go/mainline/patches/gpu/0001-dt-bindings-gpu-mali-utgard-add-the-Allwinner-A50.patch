@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 12:06:33 -0300
+Subject: [PATCH 1/2] dt-bindings: gpu: mali-utgard: add the Allwinner A50
+
+The A50 has a Mali-400 MP2 with one bus clock, one module clock and one
+reset.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ Documentation/devicetree/bindings/gpu/arm,mali-utgard.yaml | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/gpu/arm,mali-utgard.yaml b/Documentation/devicetree/bindings/gpu/arm,mali-utgard.yaml
+index d68fe8c7d..a03336ce6 100644
+--- a/Documentation/devicetree/bindings/gpu/arm,mali-utgard.yaml
++++ b/Documentation/devicetree/bindings/gpu/arm,mali-utgard.yaml
+@@ -24,6 +24,7 @@ properties:
+           - enum:
+               - allwinner,sun4i-a10-mali
+               - allwinner,sun7i-a20-mali
++              - allwinner,sun8i-a50-mali
+               - allwinner,sun8i-h3-mali
+               - allwinner,sun8i-r40-mali
+               - allwinner,sun50i-a64-mali
+@@ -160,6 +161,7 @@ allOf:
+             enum:
+               - allwinner,sun4i-a10-mali
+               - allwinner,sun7i-a20-mali
++              - allwinner,sun8i-a50-mali
+               - allwinner,sun8i-r40-mali
+               - allwinner,sun50i-a64-mali
+               - allwinner,sun50i-h5-mali
