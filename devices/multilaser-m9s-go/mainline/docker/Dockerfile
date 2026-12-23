@@ -2,8 +2,8 @@
 # nothing but Docker is installed on the computer. Used by ../docker.sh.
 FROM debian:trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends \
-		bc bison bzip2 ca-certificates ccache cpio curl device-tree-compiler flex gcc \
-		gcc-arm-linux-gnueabihf git kmod libc6-dev libc6-dev-armhf-cross libelf-dev libssl-dev \
+		bc binutils-or1k-elf bison bzip2 ca-certificates ccache cpio curl device-tree-compiler flex \
+		gcc gcc-arm-linux-gnueabihf git kmod libc6-dev libc6-dev-armhf-cross libelf-dev libssl-dev \
 		make perl python3 python3-dev python3-ply swig xz-utils yamllint \
 	&& rm -rf /var/lib/apt/lists/*
 # The device tree schema checker for check.sh (Debian does not package it), installed with uv
