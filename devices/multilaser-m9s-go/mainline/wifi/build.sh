@@ -12,7 +12,7 @@ a50=$HOME/$A50
 linux=$a50/linux
 src=$a50/xr829
 mod=$src/drivers/net/wireless/xr829
-fw=${XR829_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/stock-vendor/m9s-vendor/etc/firmware}
+fw=${XR829_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/xr829}
 out=${OUT:-$a50/out}/wifi
 # TaterLi's port of the vendor XR829 driver to mac80211 on Linux 6.18; patches/ applies to this commit.
 # TODO: drop this out-of-tree driver once mainline's cw1200 drives the XR829. The XR819 series

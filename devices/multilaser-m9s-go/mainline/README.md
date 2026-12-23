@@ -270,7 +270,7 @@ The chip needs the 32 kHz clock, against which it measures its 24 MHz reference 
 
 The chip's efuse holds no MAC address, so the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets a fixed one (not tried).
 
-The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository.
+The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
 
 ```
 bash devices/multilaser-m9s-go/mainline/docker.sh bash build.sh   # the kernel, in Linux or WSL

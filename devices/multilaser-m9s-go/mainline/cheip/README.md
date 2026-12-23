@@ -13,7 +13,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 `boot` again after every power off: the tablet's `boot` partition still starts Android. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
-`build.sh` needs Docker and the vendor's touch firmware (`TOUCH_FIRMWARE`, from the private backup). It builds the kernel with `../build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's touch firmware.
+`build.sh` needs Docker and the vendor's touch firmware (`TOUCH_FIRMWARE`, default `$HOME/tablet-private/multilaser-m9s-go/`). It builds the kernel with `../build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's touch firmware.
 
 ## What is here
 
@@ -42,6 +42,12 @@ Checked on the tablet on 2026-12-23:
 
 Limits:
 
-- There is no power button yet, and Cheip wakes the screen only with it. The image sets the screen timeout to "Never" (`files/data.json`). If the screen does go black, write `0` to `/sys/class/backlight/*/bl_power` and restart `cheip-shell`.
+The image checked above was built before the kernel had the power button, sound, Wi-Fi and battery patches, and it has not been rebuilt with them.
+
+- Cheip wakes the screen only with the power button, so the image sets the screen timeout to "Never" (`files/data.json`). TODO: drop that once Cheip is seen to wake with the port's power key (`patches/power/`). If the screen does go black, write `0` to `/sys/class/backlight/*/bl_power` and restart `cheip-shell`.
 - The kernel has no netfilter, so the image is installed without postmarketOS's firewall.
-- No Wi-Fi, sound or battery reading. The `bluetooth` and `modemmanager` services fail, and the clock starts in 1970.
+- No Wi-Fi, sound or battery reading in that image. The `bluetooth` and `modemmanager` services fail, and the clock starts in 1970.
+
+## Issue not filed yet
+
+For [alpine/aports](https://gitlab.alpinelinux.org/alpine/aports/-/issues) (none found on 2026-12-23): "testing/wl-clipboard-x11: 5-r4 cannot be installed". On armv7 edge, `apk add py3-pyclip` fails with `wl-clipboard-x11-5-r4: conflicts: wl-clipboard-x11-5-r4[cmd:xclip]`: the package provides `cmd:xclip` and `cmd:xsel` twice, from its `provides=` line (added in [!34090](https://gitlab.alpinelinux.org/alpine/aports/-/merge_requests/34090)) and from abuild's own `cmd:xclip=5-r4`. Removing the line is the likely fix (not tried). `apk add py3-pyclip xclip` works, and `pmos.sh` does that until it's fixed.

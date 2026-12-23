@@ -66,7 +66,7 @@ pmb build --force --arch armv7 linux-multilaser-m9s-go device-multilaser-m9s-go 
 # pmbootstrap wants a password; a random one that build throws away again below.
 # TODO: drop xclip once Alpine's wl-clipboard-x11 stops listing `cmd:xclip` in provides=, which
 # clashes with the automatic cmd:xclip=<version> and makes apk refuse it (pulled in by waydroid's
-# py3-pyclip). No issue yet: it is drafted in docs/open-items.md.
+# py3-pyclip). No issue yet: the draft is in README.md.
 pmb -y install --zap --single-partition --no-sshd --no-firewall \
 	--password "$(openssl rand -hex 16)" \
 	--add postmarketos-ui-cheip,cheip-device-multilaser-m9s-go,xclip

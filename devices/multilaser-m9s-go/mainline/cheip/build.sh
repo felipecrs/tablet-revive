@@ -14,7 +14,7 @@ work=$HOME/$name
 out=$work/out/cheip
 cache=$work/cheip-cache
 # the vendor's touch firmware, from the private backup: it goes on the card, never into git
-fw=${TOUCH_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/mainline-test/firmware/gsl1680-multilaser-m9s-go.fw}
+fw=${TOUCH_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/gsl1680-multilaser-m9s-go.fw}
 [ -f "$fw" ] || { echo "no touch firmware at $fw (set TOUCH_FIRMWARE)" >&2; exit 1; }
 
 # Cheip OS's stable release (its STABLE file): the same packages its phones update to
