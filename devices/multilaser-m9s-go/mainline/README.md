@@ -159,8 +159,8 @@ Settled since the first boot: the CPU, PSI, AHB3 and APB muxes are two bits wide
 Still not checked:
 
 1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
-2. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled).
-3. Wi-Fi, audio and sensors have no mainline support yet.
+2. The DMA controller (`sun50i-a100-dma` is the closest match) has only moved audio, see [Sound](#sound-2026-12-23).
+3. Wi-Fi and sensors have no mainline support yet.
 
 ## Display (2026-12-23)
 
@@ -189,6 +189,40 @@ Charging: the boot loader leaves the PMIC at 1350 mA. The stock configuration as
 
 Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
 
+## Sound (2026-12-23)
+
+`patches/sound/` drives the A50's internal codec with mainline's A64 drivers: `sun4i-i2s` for the codec's I2S controller, `sun8i-codec` for the digital part, and a new A50 variant in `sun50i-codec-analog` for the analog part, which on the A50 sits inside the codec block (`0x050967c0`) instead of in the PRCM. The card is a `simple-audio-card`, and the speaker amplifier a `simple-audio-amplifier` on PH5. The register layout and the power-up order come from the vendor's [`sun8iw15-codec.c`](https://github.com/CrealityTech/sonic_pad_os), the interrupts from the datasheet (`Audio Codec` is SPI 27, jack detect `Audio Codec_DET` SPI 26).
+
+The speaker and the microphone work. Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
+
+```
+docker.sh bash initramfs/tinyalsa.sh $HOME/a50/out      # static tinymix, tinyplay, tinycap
+tablet-revive push <out>/tinymix /dev/tinymix           # same for tinyplay, tinycap and a WAV
+tablet-revive shell 'chmod +x /dev/tiny*'               # the rest runs in `tablet-revive shell`, from /dev
+
+# speaker (the digital volumes start muted; 160 is 0 dB)
+tinymix set 'AIF1 DA0 Playback Volume' 160 160
+tinymix set 'DAC Playback Volume' 160 160
+tinymix set 'AIF1 Slot 0 Digital DAC Playback Switch' 1 1
+tinymix set 'Headphone Playback Switch' 1 1
+tinymix set 'Headphone Playback Volume' 57              # 0 to 63, 1 dB steps; stock Android uses 63
+tinyplay /dev/tone.wav
+
+# microphone, on MIC3
+tinymix set 'AIF1 AD0 Capture Volume' 160 160
+tinymix set 'ADC Capture Volume' 160 160
+tinymix set 'Mic2 Source' MIC3
+tinymix set 'Right ADC Mixer Mic2 Capture Switch' 1
+tinymix set 'AIF1 Data Digital ADC Capture Switch' 1 1
+tinymix set 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
+tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
+```
+
+- There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
+- Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
+- Mono playback needs the card's `dai-tdm-slot-num = <2>`; without it, mono ran at half rate.
+- Not done: the headphone jack (no detection, and the speaker amplifier follows the headphone output), and the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -201,7 +235,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | none in mainline | an out-of-tree driver or a port of the vendor one |
-| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | none | after the above |
+| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
 | 10 | Cheip packaging | none | a `devices/multilaser-m9s-go` folder as in Cheip's [`samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte): `device.json`, `APKBUILD`, `kernel/` with these patches and the config. The boot image goes in the 32 MB `boot` partition. |
 
 Newer Android is a separate path; see the device README.
