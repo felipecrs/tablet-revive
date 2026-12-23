@@ -193,7 +193,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 
 `patches/sound/` drives the A50's internal codec with mainline's A64 drivers: `sun4i-i2s` for the codec's I2S controller, `sun8i-codec` for the digital part, and a new A50 variant in `sun50i-codec-analog` for the analog part, which on the A50 sits inside the codec block (`0x050967c0`) instead of in the PRCM. The card is a `simple-audio-card`, and the speaker amplifier a `simple-audio-amplifier` on PH5. The register layout and the power-up order come from the vendor's [`sun8iw15-codec.c`](https://github.com/CrealityTech/sonic_pad_os), the interrupts from the datasheet (`Audio Codec` is SPI 27, jack detect `Audio Codec_DET` SPI 26).
 
-The speaker and the microphone work. Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
+The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
 
 ```
 docker.sh bash initramfs/tinyalsa.sh $HOME/a50/out      # static tinymix, tinyplay, tinycap
