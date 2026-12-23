@@ -54,7 +54,7 @@ Limits:
 - The rule that keeps the USB logins off the Wi-Fi was not tested from a network.
 - The clock is right only after a first network time sync (or setting it by hand), which the RTC then keeps. It was 86 s slow after an hour in Android, cause not looked into; a network sync corrects it.
 - The volume is not saved across reboots.
-- The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Everything above was checked on images from before them.
+- The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted from a card: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Its files, laid over the card's older image in RAM and started from the merged kernel, put the Cheip shell on the screen (seen by eye, 2026-12-23); nothing else of it was checked. Everything above was checked on images from before them.
 - No camera. The `modemmanager` service fails (there is no modem). The `bluetooth` service failed too, before the kernel had Bluetooth.
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
 - Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
