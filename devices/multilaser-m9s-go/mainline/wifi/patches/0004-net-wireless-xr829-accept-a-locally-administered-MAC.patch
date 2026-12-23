@@ -1,0 +1,38 @@
+From a21f12a09951399b332e2c8cfeb933c13186aa4f Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 11:49:19 -0300
+Subject: [PATCH 4/4] net: wireless: xr829: accept a locally administered MAC
+ address
+
+The chip has no address of its own, so the system has to make one up and
+pass it as macaddr. An address made up like that belongs in the locally
+administered range, which the driver refused and replaced with a random one
+under XRadio's OUI. Refuse only multicast addresses.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/net/wireless/xr829/wlan/main.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/net/wireless/xr829/wlan/main.c b/drivers/net/wireless/xr829/wlan/main.c
+index 91ea40e..1ce6b06 100644
+--- a/drivers/net/wireless/xr829/wlan/main.c
++++ b/drivers/net/wireless/xr829/wlan/main.c
+@@ -368,12 +368,12 @@ static int xradio_macaddr_char2val(u8 *v_mac, const char *c_mac)
+ #endif
+ 
+ /*bit0: 1=multicast, 0=unicast*/
+-/*bit1: 1=locally, 0=universally(vendor use)*/
++/*bit1: 1=locally, 0=universally; a locally administered one is as good*/
+ #define MACADDR_VAILID(a) ( \
+ (a[0] != 0 || a[1] != 0 ||  \
+  a[2] != 0 || a[3] != 0 ||  \
+  a[4] != 0 || a[5] != 0) && \
+- !(a[0] & 0x3))
++ !(a[0] & 0x1))
+ 
+ /* This function is only applicable to XR829 */
+ static int align_mac_addr(u8 *mac_data)
+-- 
+2.56.1
+
