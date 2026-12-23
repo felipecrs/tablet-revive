@@ -1,0 +1,31 @@
+From cd34f94c1c47ca37a48f0931279d98e729f993f5 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 02:43:47 -0300
+Subject: [PATCH] ARM: dts: sun8i-a50: use the physical arch timer
+
+The vendor secure monitor does not set CNTVOFF on the cores. On a
+Multilaser M9S-Go the four cores read the same CNTPCT but offsets to
+CNTVCT between 6.4e9 and 9.2e18 ticks. Linux picks the virtual timer
+when it is not told otherwise, and then the secondary cores fail to come
+online: they stall in the kernel after PSCI CPU_ON.
+
+Say that the firmware did not configure the registers, as the vendor
+device tree does, so Linux uses the physical timer.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 2ad3af474..30040abe2 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -149,6 +149,7 @@ timer {
+ 			     <GIC_PPI 11 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+ 			     <GIC_PPI 10 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
+ 		clock-frequency = <24000000>;
++		arm,cpu-registers-not-fw-configured;
+ 		arm,no-tick-in-suspend;
+ 	};
+ 

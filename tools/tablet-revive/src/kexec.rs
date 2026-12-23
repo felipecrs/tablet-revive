@@ -1,6 +1,7 @@
 //! Start another test kernel on the running one, over the USB network: no flash, no Android boot.
-//! Before the jump it shortens the CPU1 watcher's deadline, so a kernel that hangs resets the tablet
-//! back to Android instead of sitting there for the rest of the session.
+//! Before the jump it shortens the test loop's deadline, so a kernel that hangs resets the tablet
+//! back to Android instead of sitting there for the rest of the session. An early hang is caught by
+//! the watchdog, which the old kernel arms again for the new one.
 
 use std::path::Path;
 use std::thread::sleep;
@@ -11,7 +12,8 @@ use anyhow::{Context, Result, ensure};
 use crate::shell::Shell;
 use crate::timing::{self, step};
 
-/// Written to the watcher's mailbox (`stub/start.S`) after the seconds at +4: "DEAD".
+/// Written to the deadline's mailbox (`stub/start.S`, `patches/test/`) after the seconds at +4:
+/// "DEAD".
 const DEAD: u32 = 0x4441_4544;
 
 pub struct Kexec<'a> {
@@ -63,7 +65,7 @@ pub fn run(k: &Kexec) -> Result<()> {
     let mut shell = step("jump and boot", || {
         sleep(Duration::from_secs(4));
         Shell::net(Duration::from_secs(k.safety.saturating_sub(4).max(1)))
-            .context("the new kernel did not come up; the watcher now resets the tablet to Android")
+            .context("the new kernel did not come up; the tablet now resets to Android")
     })?;
     ensure!(
         check(&mut shell, BOOT_ID)? != before,

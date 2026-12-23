@@ -18,7 +18,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Config fragment `a50.config` on top of `sunxi_defconfig` | `patches/0005` | builds a 6.5 MB `zImage` |
 | Test `init`: shows the kernel, CPUs, memory and shell address on the screen, logs what the kernel found to the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
-| Start stub: logs a breadcrumb, starts a CPU1 watcher that dumps the printk buffer and resets through the firmware after `WATCH_SECONDS` | `stub/start.S`, `stub/build.sh` | works |
+| Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans on the tablet (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -34,8 +34,8 @@ The GSL1680 touch firmware is the vendor's and is not in this repository. `build
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
-- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The test kernel runs on one of the four cores (the reset watcher has the second) and leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
-- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then shows one still screen: kernel version, CPU count, memory, the shell's address and when it reboots. After 30 s it writes to `/dev/pmsg0` (the ramoops pmsg zone) only: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. It then reboots after `BOOT_SECONDS`, and the stub's watcher resets the tablet anyway, so a test image can't leave it stuck.
+- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The test kernel runs on all [four cores](#four-cores-and-hang-recovery-2026-12-23) and leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
+- `init` mounts proc, sys, devtmpfs, debugfs and pstore, then shows one still screen: kernel version, CPU count, memory, the shell's address and when it reboots. After 30 s it writes to `/dev/pmsg0` (the ramoops pmsg zone) only: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. It then reboots after `BOOT_SECONDS`, and the deadline resets the tablet anyway, so a test image can't leave it stuck.
 - The clock tree in that log is the most useful check of the new clock driver: the bootloader's register values go through it, and the rates can be compared with `devices/.../hardware-dump` `clk-summary.txt` from the running stock kernel.
 
 ## The test loop
@@ -49,12 +49,12 @@ tablet-revive check       # checkpatch and the device tree schema check
 tablet-revive shell 'dmesg | tail'                           # also: push <file> <path>, kexec <zImage> <dtb>
 ```
 
-- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the watcher reset the tablet, which works even when the kernel is stuck; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
+- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the deadline reset the tablet, which works even when a reboot would hang; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
 - The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
-- `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it tells the watcher to reset the tablet in 90 s unless the new kernel answers (tested by arming 20 s: the tablet was back in Android 91 s later, the log kept).
+- `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it sets the deadline to 90 s, so the tablet resets unless the new kernel answers. The new kernel gets the running one's command line, so a change to the device tree's `bootargs` needs `boot`.
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
 - A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
-- `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
+- `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets the deadline: the kernel resets the tablet that long after it starts (default 45).
 - Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
@@ -70,7 +70,7 @@ CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
 
 - `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).
 - The test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
-- At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` gives the start stub's watcher a day instead of the session.
+- At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` moves the deadline a day ahead.
 - `dev` works from the card system too (23.5 s).
 - After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
 - Unexplained: after the first write, the first boot found a bad journal checksum and 16 MB differing from the image, although the read-back right after writing had matched. Writing again fixed it; neither a 30 s wait nor an immediate restart reproduced it.
@@ -78,6 +78,28 @@ CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
 ## The A50's MMC controller
 
 The vendor tree's `sunxi-mmc-v4p1x`, not the A100's: DMA addresses unshifted, and a 16-bit descriptor size field (the vendor writes a full 32 KiB segment literally). With the A100 entry the first data command never finished; with 15 bits configured, a full segment is written as 0 and read as 64 KiB, and large reads failed with FIFO errors (`cmd 18, RD FE`, 1 MB/s). `patches/0012` has the fix: 128 MB reads in 9.6 s at 50 MHz, 4 bit, no errors.
+
+## Four cores and hang recovery (2026-12-23)
+
+Mainline runs on all four cores. The secondary cores failed to start because the vendor's secure monitor (OP-TEE) leaves `CNTVOFF` unset: the four cores read the same physical counter, but the virtual one was off by 2.1e13, 9.2e18, -1.2e12 and 6.4e9 ticks. Linux picks the virtual timer unless told otherwise, so `patches/smp/` marks the timer `arm,cpu-registers-not-fw-configured`, as the vendor device tree does. The monitor's `CPU_ON` itself works.
+
+The reset watcher that held the second core is gone. The test kernel (`patches/test/`) recovers like this:
+
+| What hangs | What resets the tablet | Log in pstore |
+| --- | --- | --- |
+| One or more cores, not all | the soft or hard lockup detector panics (`watchdog_thresh=3`) and the panic uses the crash dump | kept |
+| Nothing, but the deadline passes (`WATCH_SECONDS`, `tablet-revive kexec`) | a timer on each core panics | kept |
+| All four cores with interrupts off, or anything before the watchdog driver starts | the hardware watchdog, after 16 s | lost |
+
+Tested on the tablet (2026-12-23):
+
+- Four busy loops and two writers that check their data across cores ran for over 4 minutes: no mismatch and no kernel warning.
+- One core hung with interrupts off (`insmod` of a test module), under that load: `Hard LOCKUP` panic about 8 s later, and Android came back with the log.
+- All four cores hung: back in Android 44 s later, through the watchdog.
+- Deadline of 5 s: back in Android with `A50 test deadline` in the log.
+- `tablet-revive kexec`: the new kernel is up with four cores in 9.5 s, and it finds the watchdog still running, although the old kernel stops it on reboot.
+
+Moving the watcher to the arisc coprocessor does not work: its SRAM at `0x00100000` is secure (it reads as zeros from Linux), and it is not among the regions OP-TEE's register calls (`0xB2000011`, `0xB2000012`) reach. Trying to read it through them hung the calling core.
 
 ## First mainline boot (2026-12-22)
 

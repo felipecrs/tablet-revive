@@ -214,7 +214,7 @@ static void show_screen(void)
 	say("shell: 172.16.42.1 port 2323, over the USB cable");
 	if (BOOT_SECONDS < 3600)
 		say("reboots to Android in %d s", BOOT_SECONDS);
-	else // tablet-revive leaves the reset to the start stub's 45 minute timer
+	else // tablet-revive leaves the reset to the 45 minute deadline
 		say("back to Android: run reboot -f, or wait (45 min after tablet-revive boot or dev)");
 }
 

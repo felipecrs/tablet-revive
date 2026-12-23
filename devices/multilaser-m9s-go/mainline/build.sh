@@ -10,7 +10,7 @@
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
 # appended and a test init as built-in initramfs. Pack it into a boot image with
 #   tablet-revive pack-boot stock-boot.img zImage-dtb test-boot.img
-# or, with the stub that runs a watcher on CPU1 (stub/build.sh), with `tablet-revive boot`.
+# or, with the start stub in front (stub/build.sh), with `tablet-revive boot`.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

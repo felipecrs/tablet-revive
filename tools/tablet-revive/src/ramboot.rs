@@ -45,8 +45,8 @@ fn wait_for_fastboot(usb: &Usb, keys: &str, timeout: Duration) -> Result<()> {
 }
 
 /// Gets the tablet into its bootloader's fastboot mode from wherever it is: already there, in the
-/// test kernel (set the flag and let the watcher reset it, which works with a stuck kernel too) or
-/// in Android.
+/// test kernel (set the flag and let its deadline reset it, which works even when a reboot would
+/// hang) or in Android.
 pub fn to_fastboot(device: &Profile, serial: Option<&str>) -> Result<()> {
     let (soc, mailbox) = (device.soc()?, device.mainline()?.mailbox);
     if current_states(&device.usb)?.contains("fastboot") {
