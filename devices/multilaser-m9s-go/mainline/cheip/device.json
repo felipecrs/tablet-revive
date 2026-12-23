@@ -8,16 +8,16 @@
   "works": [
     "display",
     "touch",
-    "usb"
+    "usb",
+    "wifi",
+    "audio",
+    "battery",
+    "charging",
+    "power-key"
   ],
   "missing": [
     "gpu",
-    "wifi",
-    "audio",
     "bluetooth",
-    "charging",
-    "battery",
-    "power-key",
     "volume-keys",
     "rotation",
     "sensors",

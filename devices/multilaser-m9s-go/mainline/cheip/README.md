@@ -8,18 +8,19 @@ The device folder for [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (
 tablet-revive boot devices/multilaser-m9s-go/mainline                   # the test environment, from RAM
 tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes     # build the image and write it (erases the card)
 tablet-revive boot devices/multilaser-m9s-go/mainline --card            # starts postmarketOS on the card
+tablet-revive wifi-join devices/multilaser-m9s-go/mainline              # optional: asks on the PC for a network
 ssh user@172.16.42.1                                                    # no password; only the USB cable reaches it
 ```
 
 `boot` again after every power off: the tablet's `boot` partition still starts Android. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
-`build.sh` needs Docker and the vendor's touch firmware (`TOUCH_FIRMWARE`, default `$HOME/tablet-private/multilaser-m9s-go/`). It builds the kernel with `../build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's touch firmware.
+`build.sh` needs Docker and the vendor's touch and Wi-Fi firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh` and the Wi-Fi driver with `../wifi/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
 ## What is here
 
 | Path | What |
 | --- | --- |
-| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial and SSH services, the watcher reset delay |
+| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial and SSH services, and at boot the reset delay, the Wi-Fi driver with its MAC address, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |
@@ -29,25 +30,34 @@ ssh user@172.16.42.1                                                    # no pas
 - Cheip's released stable packages (0.6.40) are installed instead of compiling the Rust shell: they are the ones its phones update to, built for `armv7` with NEON.
 - The kernel package wraps the output of `../build.sh`, so the card system runs the same kernel as the test loop. A port sent to Cheip or postmarketOS would need an `APKBUILD` that builds it from source.
 - The GPU stays off: the shell picks Slint's software renderer when there is no render node.
-- The USB gadget is Cheip's (`cheip-usb`: CDC NCM and serial). Root shell on TCP 2323 and `dropbear` without a password, both on the USB address only, as on the Alpine image.
+- The USB gadget is Cheip's (`cheip-usb`: CDC NCM and serial). Root shell on TCP 2323 and `dropbear` without a password, both on the USB address only, as on the Alpine image. Linux takes a packet for any of its addresses on any interface, so `files/a50.nft` drops traffic to `172.16.42.1` that does not come over USB, before postmarketOS's rules (which accept ssh everywhere) see it.
+- Cheip's own remote-repair login is off (`/var/lib/cheip/remote-off`): it would let its developer's key in as root over the cable, and its `dropbear` competed for port 22.
+- The firewall is postmarketOS's (`nftables`, which normally comes with `postmarketos-base-ui`, not installed here). It needs `CONFIG_IPV6`, which `sunxi_defconfig` leaves off.
 
 ## Status
 
-Checked on the tablet on 2026-12-23:
+Checked on the tablet on 2026-12-23, on a card written from this image and started with `boot --card` (from the bootloader, not `kexec`). The Wi-Fi module was then rebuilt from clean, copied to the card (same SHA-256 as in the rebuilt image) and booted again.
 
-- postmarketOS (pmaports `f4fe4e6d`, edge) boots from the card on mainline 7.4, and `ssh user@172.16.42.1` logs in.
-- Cheip OS 0.6.40 draws its welcome screen at 1024x600 on `/dev/dri/card1` with the software renderer.
-- It reacts to a finger: tapping went through the setup pages to the year list on the date page, the taps landed where they should and the picture looked normal.
-- The root partition grows to the whole 8 GB card. With the shell running, 834 of 980 MB of RAM are available.
+- postmarketOS (pmaports `f4fe4e6d`, edge) boots on mainline 7.4, and Cheip OS 0.6.40 draws on `/dev/dri/card1` with the software renderer.
+- Wi-Fi: the driver loads with the address from the chip ID and NetworkManager keeps it. Scans found 4 networks, also after three NetworkManager restarts and after the radio was turned off and on. The shell's user may scan, join and save networks. `wifi/join.sh` saved a correct profile for a made-up network.
+- The driver's scan fix: 11 scans lost their interface during NetworkManager restarts and nothing hung. Without the fix, one did.
+- Sound: after boot, the microphone records a 1 kHz tone from the speaker at 5 times the level of silence (mean amplitude 4509 against 854), and the Master control is the headphone volume.
+- Battery: `axp20x-battery` reports level and state, and the lock screen shows the battery icon charging.
+- Power key: Cheip turns the screen off and on for `KEY_POWER`. The check wrote the event into the PMIC key's input device; that the key itself sends it was checked by hand before (see [`../README.md`](../README.md#battery-charging-and-power-key-2026-12-23)).
+- Clock: the RTC was unset (it read 2022). After it was set once, the time was right to the second after a cold boot, and the lock screen showed the date with no network.
+- Firewall: `nftables` runs postmarketOS's rules and ours.
+- On the first image the same day, not repeated on this one: `ssh user@172.16.42.1` logs in (its `dropbear` runs here too), the shell reacts to a finger, and the root partition grows to the whole 8 GB card.
 
 Limits:
 
-The image checked above was built before the kernel had the power button, sound, Wi-Fi and battery patches, and it has not been rebuilt with them.
+- Joining a real network from this image was not tried: it needs the user to type its password (`wifi-join` or the shell's settings).
+- The rule that keeps the USB logins off the Wi-Fi was not tested from a network.
+- The clock is right only after a first network time sync (or setting it by hand), which the RTC then keeps. It was 86 s slow after an hour in Android, cause not looked into; a network sync corrects it.
+- The volume is not saved across reboots.
+- No headphone jack, Bluetooth, sensors or camera. The `bluetooth` and `modemmanager` services fail.
 
-- Cheip wakes the screen only with the power button, so the image sets the screen timeout to "Never" (`files/data.json`). TODO: drop that once Cheip is seen to wake with the port's power key (`patches/power/`). If the screen does go black, write `0` to `/sys/class/backlight/*/bl_power` and restart `cheip-shell`.
-- The kernel has no netfilter, so the image is installed without postmarketOS's firewall.
-- No Wi-Fi, sound or battery reading in that image. The `bluetooth` and `modemmanager` services fail, and the clock starts in 1970.
-
-## Issue not filed yet
+## Issues not filed yet
 
 For [alpine/aports](https://gitlab.alpinelinux.org/alpine/aports/-/issues) (none found on 2026-12-23): "testing/wl-clipboard-x11: 5-r4 cannot be installed". On armv7 edge, `apk add py3-pyclip` fails with `wl-clipboard-x11-5-r4: conflicts: wl-clipboard-x11-5-r4[cmd:xclip]`: the package provides `cmd:xclip` and `cmd:xsel` twice, from its `provides=` line (added in [!34090](https://gitlab.alpinelinux.org/alpine/aports/-/merge_requests/34090)) and from abuild's own `cmd:xclip=5-r4`. Removing the line is the likely fix (not tried). `apk add py3-pyclip xclip` works, and `pmos.sh` does that until it's fixed.
+
+For [pmbootstrap](https://gitlab.nura.eco/nura/pmbootstrap/-/issues), seen on 2026-12-23 with 3.13.0 (`main` at `c062aa7` has the same code): "install fails with `Key provides specified twice in block` on `ocaml-compiler-libs`". Alpine edge's armv7 index now splits that package's `p:` field over two lines (32716 and 3139 characters), and `ApkPackage.from_apkindex_block` rejects a repeated key. `pmbootstrap-split-fields.patch` joins the lines for `provides` and `depends`, and `pmos.sh` applies it until it's fixed.

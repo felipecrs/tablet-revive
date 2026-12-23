@@ -77,7 +77,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
@@ -251,6 +251,7 @@ tinymix set 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
 tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
 ```
 
+- The Cheip card applies these at boot ([`cheip/files/a50.start`](cheip/files/a50.start)), with the headphone volume at 50, and maps the shell's Master slider to it ([`a50.alsa`](cheip/files/a50.alsa)).
 - There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
 - Mono playback needs the card's `dai-tdm-slot-num = <2>`; without it, mono ran at half rate.
@@ -260,7 +261,7 @@ tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
 
 The chip is an XRadio XR829 (SDIO `0A9E:2282`) on the second MMC host. `patches/wifi/` takes its wiring from the stock tree: power from the PMIC (`dldo3`, and `dldo2` for the I/O lines and port G), reset through `mmc-pwrseq-simple` (PL5 `wlan_regon`, PL7 `chip_en`) and PL6 (`wlan_hostwake`) as its interrupt.
 
-Mainline has no driver for it. `wifi/` builds the vendor driver out of tree, as TaterLi ported it to mainline's `mac80211` on Linux 6.18 ([repository](https://github.com/nickfox-taterli/yuzuki-chameleon-linux-6.18.29) at `313eb63`, [notes](https://www.taterli.com/11069): station and access point tested on an H616 board). Three patches go on top: power and interrupt from the device tree, the 7.4 API changes, and a log with only errors and warnings. 802.11n is off, as at that commit; the author found only MCS0 stable on their board.
+Mainline has no driver for it. `wifi/` builds the vendor driver out of tree, as TaterLi ported it to mainline's `mac80211` on Linux 6.18 ([repository](https://github.com/nickfox-taterli/yuzuki-chameleon-linux-6.18.29) at `313eb63`, [notes](https://www.taterli.com/11069): station and access point tested on an H616 board). Five patches go on top: power and interrupt from the device tree, the 7.4 API changes, a log with only errors and warnings, a locally administered MAC address allowed, and the scan lock released when the interface goes away during a scan (without that, a NetworkManager restart left the driver hung, and no scan or restart worked again until a reboot; 2026-12-23). 802.11n is off, as at that commit; the author found only MCS0 stable on their board.
 
 Not chosen: [YuzukiHD/Xradio-XR829](https://github.com/YuzukiHD/Xradio-XR829) (the older vendor driver, with its own copy of `mac80211`), [fifteenhex/xradio](https://github.com/fifteenhex/xradio) (XR819 only), and mainline `cw1200`. The XR819 is being added to `cw1200` ([series v3](https://lkml.iu.edu/2612.0/04858.html), 2026-12-02). Once the XR829 follows, that is the way upstream.
 
@@ -268,9 +269,11 @@ Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the 
 
 The chip needs the 32 kHz clock, against which it measures its 24 MHz reference ([datasheet](../README.md#manuals-and-protocols) §4). With the RTC's output gated (`LOSC_OUT_GATING`, `0x07000060` = 0) and the module power-cycled, the firmware never woke (`-110`). The first test only worked because Android had left the output on, so `patches/wifi/` adds the RTC and hands its `osc32k-out` to the power sequence. With those patches, a kernel started by `kexec` with the output gated turns it on again, and `wlan0` comes up.
 
-The chip's efuse holds no MAC address, so the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets a fixed one (not tried).
+The chip's efuse holds no MAC address, so the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets a fixed one: the Cheip card derives a locally administered address from the A50's chip ID (the SID words at `0x03006200`), so it stays the same across boots and card writes, and tells NetworkManager not to use a random one while scanning.
 
 The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
+
+On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
 ```
 bash devices/multilaser-m9s-go/mainline/docker.sh bash build.sh   # the kernel, in Linux or WSL
@@ -292,8 +295,8 @@ tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima`; the Cheip shell runs without it | enable if the software renderer is too slow |
-| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot, then Bluetooth |
-| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
+| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | Bluetooth |
+| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.
