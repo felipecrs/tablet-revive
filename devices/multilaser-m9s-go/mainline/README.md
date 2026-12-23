@@ -138,7 +138,16 @@ Not checked, and the places a first boot can disagree:
 5. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled) and the USB PHY (A100-like, same addresses).
 6. Whether the PLL enable bit is 31 alone (the vendor driver) or also needs an output-enable bit 27 as on the A100.
 7. Whether the old kernel's ramoops layout and the mainline one agree, so the log can be read from Android.
-8. Everything that is not the clock, pin and device-tree code: the real display engine, backlight, Wi-Fi, audio and sensors have no mainline support yet.
+8. Wi-Fi, audio and sensors have no mainline support yet.
+
+## Display (2026-12-23)
+
+`patches/display/` drives the panel with mainline's `sun4i-drm` (mixer 0, TCON TOP, TCON LCD0), `panel-simple` and `pwm-backlight`. No new driver was needed: new compatibles with their per-chip settings, a panel entry, one clock rename and the device tree. `build.sh` does not apply the folder yet, because the patches were made on top of the newer SD card controller patches.
+
+Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order, a steady full-screen picture, and the backlight at full, low and off. The text console reads well too. The TCON runs at 288 MHz for a 48 MHz pixel clock, the display engine at 300 MHz, and `dmesg` has no DRM errors.
+
+- The card is `/dev/dri/card1`, not `card0`: `simpledrm` still holds the first number when `sun4i-drm` allocates its own.
+- The connector reads `Unknown-2`, because mainline `sun4i` sets no type for parallel panels.
 
 ## What is missing for Cheip OS, in order
 
@@ -149,7 +158,7 @@ Not checked, and the places a first boot can disagree:
 | 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`) | serial gadget works; ECM and RNDIS are in the kernel | a network function (`ecm` or `rndis`) next to the serial one, then `ssh` |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | works in regulator-only mode (2026-12-22) | the interrupt (power key, plug events) goes through the arisc; the battery and charger classes need that or polling |
-| 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | `simpledrm` on the bootloader framebuffer; Cheip's shell renders in software there | not needed for the first Cheip boot, but there is no screen-off and no brightness without it. The vendor code (`lowlevel_v2x`) describes a DE2-style engine: one display, 4 channels (1 video + 3 UI), scalers, LCD output only. That is the shape of the A64's mixer 0, which mainline's `sun8i-mixer` and `sun4i-tcon` already drive; the live device tree maps blocks at `0x01000000` (engine), `0x06510000` and `0x06511000` (TCON top and TCON LCD0, order not checked), `0x06504000` (DSI) and `0x01400000`. So the work looks like new compatible entries plus the clock and reset wiring, not a new driver. Not verified: nothing was run, and the register blocks were matched by address only. |
+| 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | make `build.sh` apply `patches/display/` |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | none in mainline | an out-of-tree driver or a port of the vendor one |
 | 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | none | after the above |
