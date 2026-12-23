@@ -83,8 +83,9 @@ pub fn boot(kernel: &Path) -> Result<()> {
         .context("running fastboot: is Android platform-tools on PATH?")?;
     let text = String::from_utf8_lossy(&out.stderr);
     // the bootloader drops USB as it jumps, so "Booting" may end in a read error: the data
-    // arriving is what counts, and the shell that follows is the proof
-    if !text.contains("Sending") || !text.contains("OKAY") {
+    // arriving is what counts, and the shell that follows is the proof. A refusal from the
+    // bootloader itself reads "FAILED (remote".
+    if !text.contains("Sending") || !text.contains("OKAY") || text.contains("FAILED (remote") {
         bail!("fastboot boot failed: {}", text.trim());
     }
     let _ = std::fs::remove_file(&image);

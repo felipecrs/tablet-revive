@@ -60,8 +60,23 @@ fn complete_tar(bytes: &[u8]) -> bool {
         && bytes[bytes.len() - 1024..].iter().all(|&b| b == 0)
 }
 
-/// Root shell commands that unpack the archive over `base/pkg`, give the files to the app's
-/// (new) uid, relabel them for SELinux and delete the archive. `base` is `/data/data` for real.
+/// An Android package name: dot-separated words that start with a letter. It ends up in a root
+/// `rm`, where a name such as `.` or `..` would take every app's data with it.
+fn package_name(name: &str) -> Result<&str> {
+    let word = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_alphabetic())
+            && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    ensure!(
+        name.contains('.') && name.split('.').all(word),
+        "not a package name: {name:?}"
+    );
+    Ok(name)
+}
+
+/// Root shell commands that replace the data of `base/pkg` with the archive's, give the files to
+/// the app's (new) uid, relabel them for SELinux and delete the archive. The old files go first:
+/// a journal left over next to a restored database corrupts it. `base` is `/data/data` for real.
 fn extract_script(base: &str, pkg: &str, uid: &str, tar: &str) -> String {
     let skip_tar: String = SKIP
         .iter()
@@ -69,7 +84,7 @@ fn extract_script(base: &str, pkg: &str, uid: &str, tar: &str) -> String {
         .collect();
     let keep: String = SKIP.iter().map(|d| format!(" ! -name {d}")).collect();
     format!(
-        "cd {base} && tar -xf {tar}{skip_tar} && find {pkg} -mindepth 1 -maxdepth 1{keep} -exec chown -R {uid}:{uid} {{}} + && restorecon -R {pkg}; s=$?; rm -f {tar}; exit $s"
+        "cd {base} && tar -tf {tar} >/dev/null && find {pkg} -mindepth 1 -maxdepth 1{keep} -exec rm -rf {{}} + && tar -xf {tar}{skip_tar} && find {pkg} -mindepth 1 -maxdepth 1{keep} -exec chown -R {uid}:{uid} {{}} + && restorecon -R {pkg}; s=$?; rm -f {tar}; exit $s"
     )
 }
 
@@ -103,7 +118,7 @@ pub fn backup(b: &Backup) -> Result<()> {
         "tablet is not in Android with adb on"
     );
     need_root(s)?;
-    let pkg = b.package;
+    let pkg = package_name(b.package)?;
     let paths = adb(s, &["shell", &format!("pm path {pkg}")])?;
     let apks: Vec<&str> = paths
         .lines()
@@ -189,13 +204,19 @@ pub fn backup(b: &Backup) -> Result<()> {
 pub fn restore(r: &Restore) -> Result<()> {
     let s = r.serial;
     let m = read_manifest(r.from)?;
-    let pkg = get(&m, "package").context("manifest.txt has no package")?;
+    let pkg = package_name(get(&m, "package").context("manifest.txt has no package")?)?;
     let owner = get(&m, "device_owner").filter(|o| !o.is_empty());
     let tar = r.from.join("data.tar");
     ensure!(
         complete_tar(&std::fs::read(&tar)?),
         "{} is truncated",
         tar.display()
+    );
+    // before anything changes on the tablet
+    let store = r.from.join("WifiConfigStore.xml");
+    ensure!(
+        !r.wifi || store.exists(),
+        "the backup has no Wi-Fi settings"
     );
     ensure!(
         adb(s, &["get-state"])?.trim() == "device",
@@ -266,8 +287,6 @@ pub fn restore(r: &Restore) -> Result<()> {
         println!("{}", out.trim());
     }
     if r.wifi {
-        let store = r.from.join("WifiConfigStore.xml");
-        ensure!(store.exists(), "the backup has no Wi-Fi settings");
         adb(
             s,
             &[
@@ -322,7 +341,10 @@ mod tests {
     #[test]
     fn extract_script_skips_rebuilt_dirs_and_hands_files_to_the_new_uid() {
         let s = extract_script("/data/data", "com.x", "10200", "/t.tar");
-        assert!(s.starts_with("cd /data/data && tar -xf /t.tar"));
+        // the old files are removed only after the archive reads, and before it unpacks
+        let at = |part: &str| s.find(part).unwrap_or_else(|| panic!("no {part}: {s}"));
+        assert!(s.starts_with("cd /data/data && tar -tf /t.tar"));
+        assert!(at("tar -tf") < at("-exec rm -rf") && at("-exec rm -rf") < at("tar -xf"));
         // a failed step must not be hidden by the archive's removal
         assert!(s.ends_with("s=$?; rm -f /t.tar; exit $s"));
         for d in SKIP {
@@ -334,6 +356,16 @@ mod tests {
             !s.contains('\''),
             "it is wrapped in single quotes by `root`"
         );
+    }
+
+    #[test]
+    fn only_a_package_name_reaches_the_root_commands() {
+        assert!(package_name("com.fullykiosk.emm").is_ok());
+        for bad in [
+            "", ".", "..", "a", "com..x", "com.x/..", "com.x y", "com.x;id", "com.$x",
+        ] {
+            assert!(package_name(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

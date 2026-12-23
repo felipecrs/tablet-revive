@@ -103,7 +103,14 @@ pub fn run(url: &str, out: Option<&Path>, sha256: Option<&str>) -> Result<()> {
         return Ok(());
     }
 
-    let part = PathBuf::from(format!("{}.part", out.display()));
+    // named after the URL too: the bytes left by another one must not be continued
+    let tag = Sha256::digest(url.as_bytes());
+    let part = PathBuf::from(format!(
+        "{}.{:02x}{:02x}.part",
+        out.display(),
+        tag[0],
+        tag[1]
+    ));
     let have = std::fs::metadata(&part).map_or(0, |m| m.len());
     println!("{url}");
     let mut request = ureq::get(&url).header("User-Agent", agent);

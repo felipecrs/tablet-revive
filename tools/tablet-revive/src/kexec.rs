@@ -37,10 +37,7 @@ fn check(shell: &mut Shell, script: &str) -> Result<String> {
     Ok(out)
 }
 
-/// Seconds since boot, from `/proc/uptime`.
-fn uptime(text: &str) -> Option<f64> {
-    text.split_whitespace().next()?.parse().ok()
-}
+const BOOT_ID: &str = "cat /proc/sys/kernel/random/boot_id";
 
 pub fn run(k: &Kexec) -> Result<()> {
     let read = |p: &Path| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
@@ -56,7 +53,8 @@ pub fn run(k: &Kexec) -> Result<()> {
         "kexec -l /dev/zImage --dtb=/dev/board.dtb --command-line=\"$(cat /proc/cmdline)\"",
     )?;
     check(&mut shell, &arm(k.safety))?;
-    let before = uptime(&check(&mut shell, "cat /proc/uptime")?).context("no uptime")?;
+    // every boot has its own id, so it tells a new kernel from the old one
+    let before = check(&mut shell, BOOT_ID)?;
     check(&mut shell, "sync; (sleep 1; kexec -e) >/dev/null 2>&1 &")?;
     drop(shell);
     println!("jumping into the new kernel...");
@@ -65,9 +63,8 @@ pub fn run(k: &Kexec) -> Result<()> {
         Shell::net(Duration::from_secs(k.safety.saturating_sub(4).max(1)))
             .context("the new kernel did not come up; the watcher now resets the tablet to Android")
     })?;
-    let after = uptime(&check(&mut shell, "cat /proc/uptime")?).context("no uptime")?;
     ensure!(
-        after < before,
+        check(&mut shell, BOOT_ID)? != before,
         "the old kernel is still running: kexec did not jump"
     );
     // a system on the SD card armed its own day-long deadline: leave it
@@ -99,11 +96,5 @@ mod tests {
         );
         // the magic spells DEAD in the tablet's little-endian memory
         assert_eq!(&DEAD.to_le_bytes(), b"DEAD");
-    }
-
-    #[test]
-    fn reads_uptime() {
-        assert_eq!(uptime("12.50 40.00\n"), Some(12.5));
-        assert_eq!(uptime(""), None);
     }
 }
