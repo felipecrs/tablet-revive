@@ -20,7 +20,7 @@ tablet-revive kexec zImage board.dtb      # start another kernel on the running 
 tablet-revive boot                        # build and run from RAM with fastboot boot
 tablet-revive dev                         # rebuild in Docker and kexec
 tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel
-tablet-revive card --yes                  # build the SD card system and write it (erases the card)
+tablet-revive card --yes                  # build the SD card system and write it (erases the card); --cheip for Cheip OS
 tablet-revive check                       # checkpatch and device tree schemas
 tablet-revive decompile driver.ko function   # zword, then Ghidra where zword has gaps
 tablet-revive download URL --sha256 HEX   # resume and verify; SourceForge links work
@@ -49,6 +49,7 @@ They run scripts in the device's `mainline/` folder (the M9S-Go's is the example
 | `build.sh` | `$HOME/<work>/out/zImage` and the device tree |
 | `stub/build.sh` | `out/kernel-stub.bin`, which `boot` runs |
 | `rootfs/build.sh` | `out/card/disk.img`, for `card` |
+| `cheip/build.sh` | `out/cheip/disk.img`, for `card --cheip` |
 | `check.sh` | exit status of the kernel's own checks |
 
 The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.16.42.1:2323`.
@@ -77,7 +78,7 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `wifi-join` asks for a network's name and password here (hidden as typed), sends the tablet only the derived WPA2 key and runs `wifi/join.sh` from the device's mainline folder, after its driver is loaded. `--save FILE` only asks and writes that file, with no tablet, and `--conf FILE` joins with it later: for typing now and testing when the tablet is free. Run on the M9S-Go on 2026-12-23 with `--conf`.
 
-`card` writes the image over the network and reads it back from the card to compare. It refuses a mounted card and anything the kernel does not call an SD card (an eMMC, a partition), and needs `--yes`.
+`card` builds the SD card's Alpine image (`rootfs/`), or with `--cheip` the postmarketOS one with the Cheip OS shell (`cheip/`), writes it over the network and reads it back from the card to compare. It refuses a mounted card and anything the kernel does not call an SD card (an eMMC, a partition), and needs `--yes`.
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 

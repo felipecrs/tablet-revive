@@ -192,9 +192,13 @@ enum Cmd {
         /// The mainline folder, with docker.sh and build.sh (default: the device's mainline/)
         dir: Option<PathBuf>,
     },
-    /// Build the SD card's Alpine system and write it to the card (erases it)
+    /// Build the SD card's system (Alpine, or with --cheip postmarketOS and Cheip OS) and write it
+    /// to the card (erases it)
     Card {
         dir: Option<PathBuf>,
+        /// postmarketOS with the Cheip OS shell (cheip/), in place of Alpine
+        #[arg(long)]
+        cheip: bool,
         /// The card gets erased: the user said so
         #[arg(long)]
         yes: bool,
@@ -391,24 +395,30 @@ fn boot(device: &Profile, dir: &Path, serial: Option<String>) -> Result<()> {
     Ok(())
 }
 
-fn card(device: &Profile, dir: &Path, yes: bool) -> Result<()> {
+fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     if !yes {
         bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
     }
+    // the build script and the image it leaves in the output folder
+    let (script, image) = if cheip {
+        ("cheip/build.sh", "cheip/disk.img")
+    } else {
+        ("rootfs/build.sh", "card/disk.img")
+    };
     let mainline = device.mainline()?;
     let (var, work) = mainline.work();
-    let script = dir.join("rootfs/build.sh");
+    let script = dir.join(script);
     timing::step("card image", || {
         let status = container::linux("env")
             .arg(format!("{var}={work}"))
             .args(["bash", &container::guest_path(&script)?])
             .status()?;
         if !status.success() {
-            bail!("rootfs/build.sh failed");
+            bail!("{} failed", script.display());
         }
         Ok(())
     })?;
-    let path = built(device, "card/disk.img")?;
+    let path = built(device, image)?;
     let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
     let mut shell = shell::Shell::net(Duration::from_secs(10))?;
     let test = format!("test -f {}", mainline.root_marker);
@@ -666,9 +676,9 @@ fn run(cli: Cli) -> Result<()> {
             let (p, dir) = mainline_dir(dir)?;
             dev(&p, &dir)
         }
-        Cmd::Card { dir, yes } => {
+        Cmd::Card { dir, cheip, yes } => {
             let (p, dir) = mainline_dir(dir)?;
-            card(&p, &dir, yes)
+            card(&p, &dir, cheip, yes)
         }
         Cmd::Check { dir } => {
             let (p, dir) = mainline_dir(dir)?;
