@@ -75,6 +75,16 @@ CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
 - After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
 - Unexplained: after the first write, the first boot found a bad journal checksum and 16 MB differing from the image, although the read-back right after writing had matched. Writing again fixed it; neither a 30 s wait nor an immediate restart reproduced it.
 
+## Cheip OS on the card (2026-12-23)
+
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+
+```
+CARD_ROOT=0 tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes   # erases the card
+tablet-revive boot devices/multilaser-m9s-go/mainline
+```
+
 ## The A50's MMC controller
 
 The vendor tree's `sunxi-mmc-v4p1x`, not the A100's: DMA addresses unshifted, and a 16-bit descriptor size field (the vendor writes a full 32 KiB segment literally). With the A100 entry the first data command never finished; with 15 bits configured, a full segment is written as 0 and read as 64 KiB, and large reads failed with FIFO errors (`cmd 18, RD FE`, 1 MB/s). `patches/0012` has the fix: 128 MB reads in 9.6 s at 50 MHz, 4 bit, no errors.
@@ -276,14 +286,14 @@ tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
-| 2 | Root filesystem | Alpine on the microSD card (2026-12-22) | turn it into a postmarketOS install with Cheip on it |
-| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget and a CDC NCM network adapter next to it; `ssh` on Alpine | |
+| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23); Alpine as the fallback | start it from the `boot` partition, not over USB each time |
+| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on postmarketOS 2026-12-23 | Cheip's gadget: serial and CDC NCM; `ssh` | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
-| 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
+| 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima`; the Cheip shell runs without it | enable if the software renderer is too slow |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot, then Bluetooth |
 | 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
-| 10 | Cheip packaging | none | a `devices/multilaser-m9s-go` folder as in Cheip's [`samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte): `device.json`, `APKBUILD`, `kernel/` with these patches and the config. The boot image goes in the 32 MB `boot` partition. |
+| 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.
