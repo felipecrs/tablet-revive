@@ -3,17 +3,21 @@
 # made: VNDK 27 for the Android 8.1 vendor, m9s.rc and the tablet's device permissions. On Linux or in WSL,
 # with e2fsprogs.
 #
-#   prepare.sh <system.img> <vndk dir> <out dir>
+#   prepare.sh <system.img> <vndk dir> <healthd dir> <out dir>
 #
 # <vndk dir> holds shared/{vndk-core,vndk-sp} (AOSP prebuilts/vndk/v27,
 # arm64/arch-arm-armv7-a-neon) and etc/ with llndk.libraries.27.txt and vndksp.libraries.27.txt
 # from the installed Android's /system/etc. In shared/vndk-core also put libeffectsconfig.so,
 # libskia.so and libstdc++.so from the installed Android's /system/lib/vndk-27: the vendor's audio
 # and camera HALs need them and the snapshot lacks them.
+#
+# <healthd dir> holds, from the installed Android (Android 10): healthd (/system/bin, root only),
+# android.hardware.health@1.0.so (/system/lib) and manifest_healthd.xml (/system/etc/vintf/manifest).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 vndk=$(realpath "$2")
+healthd=$(realpath "$3")
 tmp=$(mktemp -d "$HOME/boot-image.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 img=$tmp/system.img
@@ -23,6 +27,12 @@ cp --sparse=always "$1" "$img"
 truncate -s +256M "$img"
 resize2fs "$img" >/dev/null 2>&1
 e2fsck -fy -E unshare_blocks "$img" >/dev/null || [ $? -le 1 ]
+
+# the same compiler image as the binder module's
+docker run --rm --user "$(id -u):$(id -g)" -v "$here:$here:ro" -v "$tmp:$tmp" \
+	"binder64-build:$(sha256sum "$here/../binder64/Dockerfile" | cut -c1-12)" \
+	arm-linux-gnueabihf-gcc -shared -nostdlib -fPIC -O2 -Wall -Werror \
+	-o "$tmp/libm9s_string8.so" "$here/healthd-compat.c"
 
 printf 'u:object_r:system_file:s0\0' >"$tmp/file"
 printf 'u:object_r:system_lib_file:s0\0' >"$tmp/lib"
@@ -66,6 +76,14 @@ echo "rm /system/build.prop" >>"$cmds"
 file "$tmp/build.prop" /system/build.prop file
 echo "set_inode_field /system/build.prop mode 0100600" >>"$cmds"
 
+printf 'u:object_r:healthd_exec:s0\0' >"$tmp/healthd_exec"
+dir /system/lib/m9s
+file "$tmp/libm9s_string8.so" /system/lib/m9s/libm9s_string8.so lib
+file "$healthd/android.hardware.health@1.0.so" /system/lib/m9s/android.hardware.health@1.0.so lib
+file "$healthd/manifest_healthd.xml" /system/etc/vintf/manifest/manifest_healthd.xml file
+file "$healthd/healthd" /system/bin/healthd healthd_exec
+echo "set_inode_field /system/bin/healthd mode 0100755" >>"$cmds"
+
 # debugfs exits 0 whatever happens, so its messages are the check
 debugfs -w -f "$cmds" "$img" >"$tmp/log" 2>&1
 if grep -vE '^(debugfs|Allocated inode|$)' "$tmp/log"; then
@@ -75,6 +93,6 @@ fi
 e2fsck -fn "$img" >/dev/null
 libs=$(debugfs -R "ls -p $apex/lib" "$img" 2>/dev/null | grep -c '\.so')
 echo "VNDK 27: $libs libraries, and $(debugfs -R "ls -p $apex/lib/hw" "$img" 2>/dev/null | grep -c '\.so') in hw/"
-mkdir -p "$3"
-cp --sparse=never "$img" "$3/system.img"
-ls -l "$3"
+mkdir -p "$4"
+cp --sparse=never "$img" "$4/system.img"
+ls -l "$4"

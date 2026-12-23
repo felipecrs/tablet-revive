@@ -8,3 +8,12 @@ service vndservicemanager /system/bin/servicemanager /dev/vndbinder
     group system readproc
     writepid /dev/cpuset/system-background/tasks
     shutdown critical
+
+# Android 12 dropped healthd and the 8.1 vendor has no health service, without which system_server
+# does not start. This is Android 10's, with what it misses here (healthd-compat.c, and the health
+# 1.0 library it was built against). Android 13 no longer asks for this instance.
+service healthd /system/bin/healthd
+    class hal
+    group root system wakelock
+    setenv LD_LIBRARY_PATH /system/lib/m9s
+    setenv LD_PRELOAD /system/lib/m9s/libm9s_string8.so
