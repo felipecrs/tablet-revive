@@ -1,6 +1,6 @@
 # Newer Android (12 and up)
 
-The goal is the newest Android this tablet can run, up to Android 17. Today it runs [LineageOS 17.1](../README.md#lineageos-171-gsi) (Android 10) on the stock kernel. Android 12.1 boots on it from the `recovery` slot as a test ([boot test](#boot-test)); it is not installed.
+The goal is the newest Android this tablet can run, up to Android 17. Paused on 2026-12-23: the owner wants the [mainline kernel](../README.md) first, to reuse it for Android later. Today it runs [LineageOS 17.1](../README.md#lineageos-171-gsi) (Android 10) on the stock kernel. Android 12.1 boots on it from the `recovery` slot as a test ([boot test](#boot-test)); it is not installed.
 
 The route, chosen by the owner on 2026-12-23: give the stock kernel 64-bit binder with a module, and put a ready `arm32_binder64` GSI on the internal storage. No image of our own, and nothing on the SD card.
 
@@ -39,7 +39,7 @@ Android 17 has no 32-bit image. [TrebleDroid](https://github.com/TrebleDroid) ha
 | 32-bit-binder GSI on the stock kernel | The newest ready image is Android 11 (phh v313), which the owner excluded. |
 | Self-built 32-bit-binder Android (up to 14; `libbinder` dropped 32-bit in 15) | The owner doesn't want to build an image. |
 | Rebuilt stock kernel | The NAND driver is a closed library and the public tree's copy is empty; the probe build [boot-looped](../README.md#quirks). A wrong NAND driver can damage the flash translation layer. The module avoids all of it. |
-| Mainline kernel with Android on the SD card | Not now: 12.1 on the stock kernel comes first (owner, 2026-12-23). This is the realistic way to 14 and up. It needs Android built from source with its own graphics, Wi-Fi and audio drivers, the GPU brought up (Lima, OpenGL ES 2.0), and the SD card, since mainline can't drive the NAND. |
+| Mainline kernel with Android on the SD card | Later, after the mainline kernel itself (owner, 2026-12-23). This is the realistic way to 14 and up. It needs Android built from source with its own graphics, Wi-Fi and audio drivers, the GPU brought up (Lima, OpenGL ES 2.0), and the SD card, since mainline can't drive the NAND. |
 
 ## The vendor under 64-bit binder
 
@@ -55,7 +55,7 @@ The fix needs no change to the vendor partition. Android 12.1's own `servicemana
 - The kernel's config and the CRC of each of its 8,546 exported symbols are read out of the stock boot image, so `CONFIG_MODVERSIONS` accepts it. The 13 functions it does not export are looked up by name when the module loads.
 - Struct layouts were compared with the debug information in the stock `mali.ko`: the ones binder reads match.
 
-Loaded on a running system it adds `/dev/binder64`, `/dev/hwbinder64` and `/dev/vndbinder64` next to the built-in 32-bit devices. To give it the usual names, the kernel command line renames the built-in driver's devices (`binder.devices=`; this kernel has the parameter) and the module takes them (`devices=`). `binder-test` (run as root) sends a call with a file descriptor and a buffer, gets the reply and runs the memory shrinker. It passed on `binder64` and `hwbinder64`, with nothing in the kernel log. The module can't be unloaded; a reboot removes it.
+Loaded on a running system it adds `/dev/binder64`, `/dev/hwbinder64` and `/dev/vndbinder64` next to the built-in 32-bit devices. To give it the usual names, the kernel command line renames the built-in driver's devices (`binder.devices=`; this kernel has the parameter) and the module takes them (`devices=`). `binder-test` (run as root) sends a call with a file descriptor and a buffer, gets the reply and runs the memory shrinker. It passed on `binder64` and `hwbinder64`, with nothing in the kernel log. It now also asks for the caller's SELinux label, which the module delivers (the check passed; a bug in the test's last line then crashed it, fixed and not rerun). The module can't be unloaded; a reboot removes it.
 
 ## Test boot from recovery
 
@@ -92,7 +92,7 @@ Setting it up by hand takes a few things Android's init would do, all in [`devic
 
 The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, boots a newer Android from the `recovery` partition. Its system and data are files on the data partition, in `/data/local/tmp/boot-android/`. Nothing is wiped, and `system`, `boot` and the installed Android stay as they are. The init makes every NAND partition but the data partition and `misc` read-only, so the newer Android, running as root, cannot write them.
 
-- [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27, the [`vndservicemanager` stand-in](boot/m9s.rc), the tablet's [device permissions](boot/ueventd.sun8iw15p1.rc), a few [properties](boot/m9s.prop), Android 10's `healthd` and [stand-ins](boot/camera-compat.c) for libraries the camera can't load to the GSI, and takes Android 12's kernel demands out of its compatibility matrix. Its `<vndk dir>` and `<healthd dir>` are described at the top of the script.
+- [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27, the [`vndservicemanager` stand-in](boot/m9s.rc), the tablet's [device permissions](boot/ueventd.sun8iw15p1.rc), a few [properties](boot/m9s.prop), Android 10's `healthd` and [stand-ins](boot/camera-compat.c) for libraries the camera can't load, a newer WebView and the [Android 12 form](wifi-overlay/) of the Wi-Fi scan fix to the GSI, and takes Android 12's kernel demands out of its compatibility matrix. Its `<vndk dir>`, `<healthd dir>` and `<webview.apk>` are described at the top of the script.
 - [`boot/fstab`](boot/fstab) replaces the vendor's, which names the real data partition, `misc` and the SD card. The newer Android sees none of the three.
 - Android wants a factory reset protection partition. The init gives it a blank file as `/dev/block/by-name/frp`, so the real one is left alone.
 - The init mounts what first-stage init would and runs the image's own `init` from its `selinux_setup` step, with SELinux permissive.
@@ -100,7 +100,7 @@ The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, bo
 
 ```
 bash userspace/prepare.sh <gsi.img.xz> D:/m9s-gsi/a12                      # Linux or WSL, also the next two
-bash boot/prepare.sh D:/m9s-gsi/a12/system.img D:/m9s-gsi/vndk27 D:/m9s-gsi/healthd D:/m9s-gsi/boot-android
+bash boot/prepare.sh D:/m9s-gsi/a12/system.img D:/m9s-gsi/vndk27 D:/m9s-gsi/healthd D:/m9s-gsi/webview.apk D:/m9s-gsi/boot-android
 bash ramdisk/build.sh D:/m9s-gsi/ramdisk
 tablet-revive pack-ramdisk boot.img test.img --file init=D:/m9s-gsi/ramdisk/init \
     --file binder64.ko=D:/m9s-gsi/ramdisk/binder64.ko --file fstab=boot/fstab --file m9s.prop=boot/m9s.prop --file probe.sh=boot/probe.sh \
@@ -129,9 +129,11 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
   - SELinux, still permissive, logged 1606 denials.
 - **Tenth run**, with both fixes:
   - The popup is gone.
-  - Still no camera. The camera HAL now loads and registers its camera, but it speaks the old HAL1 interface, which Android 12 [removed](https://android.googlesource.com/platform/frameworks/av/+/a976df84a463b83f5093ee34e00a726779f34308): `Unsupported HIDL device HAL major version 1`. LineageOS wrote patches that put it back on Android 12 ([frameworks/av](https://review.lineageos.org/c/LineageOS/android_frameworks_av/+/320525), [frameworks/base](https://review.lineageos.org/c/LineageOS/android_frameworks_base/+/320526)); using them means building Android ourselves. Not tried. Android 10 here lists the camera.
+  - Still no camera. The camera HAL now loads and registers its camera, but it speaks the old HAL1 interface, which Android 12 [removed](https://android.googlesource.com/platform/frameworks/av/+/a976df84a463b83f5093ee34e00a726779f34308): `Unsupported HIDL device HAL major version 1`. Patches that put it back on Android 12 were proposed to LineageOS and not merged ([frameworks/av](https://review.lineageos.org/c/LineageOS/android_frameworks_av/+/320525), [frameworks/base](https://review.lineageos.org/c/LineageOS/android_frameworks_base/+/320526)); [crDroid 12.0 shipped them](https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/12.0/changelog_kebab.txt). Using them means building Android ourselves. Not tried. Android 10 here lists the camera.
   - One "app isn't responding" dialog on this first boot (load 8.8, right after copying the 1.5 GB system image to the NAND). The ninth run had none.
 
 Not done: installing it in `system` and `boot`. `m9s.boot_system` on the command line makes the same init boot the installed system, and `flash-boot --system` flashes both. Neither has run.
+
+Built but not booted (2026-12-23): WebView 134 and the Wi-Fi overlay in the image; an enforcing boot (leave `androidboot.selinux=permissive` out: the test then makes only its own domain permissive); `m9s.linger=<seconds>` to keep the booted Android up for a person to try it.
 
 Behind the installed Android 10 before it could replace it: no camera; WebView 95 (Android 10 here runs 134, [put there by hand](../README.md#lineageos-171-gsi)); the [overlay that stops Wi-Fi scans while connected](../README.md#wi-fi-overlay-no-scans-while-connected) is built for Android 10; SELinux is permissive.
