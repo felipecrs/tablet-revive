@@ -108,8 +108,7 @@ static void tty_set(int fd, speed_t speed, int flow)
 /* the "soft" file of the rfkill that drives the chip's reset */
 static char soft[64];
 
-/* Hold the Bluetooth reset through its rfkill and release it. */
-static void reset_chip(void)
+static void find_rfkill(void)
 {
 	glob_t g;
 	size_t i;
@@ -135,8 +134,24 @@ static void reset_chip(void)
 			exit(1);
 		}
 	}
+}
 
-	fd = open(soft, O_WRONLY);
+static int blocked_now(void)
+{
+	int fd = open(soft, O_RDONLY);
+	char c = '0';
+
+	if (fd < 0 || read(fd, &c, 1) != 1)
+		die(soft);
+	close(fd);
+	return c == '1';
+}
+
+/* Hold the Bluetooth reset through its rfkill and release it. */
+static void reset_chip(void)
+{
+	int fd = open(soft, O_WRONLY);
+
 	if (fd < 0 || write(fd, "1", 1) != 1)
 		die(soft);
 	msleep(500);
@@ -328,6 +343,11 @@ static int attach(const char *tty, const char *firmware, const uint8_t *addr)
 	const uint8_t baud[4] = { FAST_BAUD & 0xff, (FAST_BAUD >> 8) & 0xff, FAST_BAUD >> 16, 0 };
 	uint8_t bdaddr[9] = { 0x02, 0x00, 0x06 };
 	int fd = -1, flow = 1, ldisc = N_HCI, try;
+
+	find_rfkill();
+	/* switched off before we got here: leave the chip in reset until it is switched on */
+	if (blocked_now())
+		wait_for_unblock();
 
 	/* a first try after boot can go unanswered; reopening the port helps */
 	for (try = 0; try < 3; try++) {

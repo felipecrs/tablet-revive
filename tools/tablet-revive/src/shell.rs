@@ -272,6 +272,14 @@ impl Shell {
             "{device} is not an SD card (the kernel says {:?}); nothing was written",
             kind.trim()
         );
+        let (read_only, _) = self.run(
+            &format!("cat /sys/class/block/{name}/ro"),
+            Duration::from_secs(20),
+        )?;
+        ensure!(
+            read_only.trim() == "0",
+            "{device} is read-only (a worn card locks itself for good: replace it); nothing was written"
+        );
         let (_, mounted) = self.run(
             &format!("grep -q '^{device}' /proc/mounts"),
             Duration::from_secs(20),

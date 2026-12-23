@@ -8,7 +8,7 @@ The tool and these guides flash and erase real hardware. A mistake can brick a t
 
 | Device | Model codes | SoC, RAM | What works | Not yet |
 | --- | --- | --- | --- | --- |
-| [Multilaser M9S-Go](devices/multilaser-m9s-go/README.md) | NB326, ML-JI09 | Allwinner A50 (`sun8iw15p1`), 1 GB | Android 10 GSI with a fix for its touch freezes. [Mainline Linux 7.4](devices/multilaser-m9s-go/mainline/README.md) from RAM or a microSD card, with [Cheip OS](devices/multilaser-m9s-go/mainline/cheip/README.md) on the card: display, touch, USB, SD, four cores, GPU, Wi-Fi, sound, battery, power key, temperature and CPU speed; Bluetooth, keys and accelerometer come up | Camera, suspend, video decoding; keys, rotation and headphones untried on mainline |
+| [Multilaser M9S-Go](devices/multilaser-m9s-go/README.md) | NB326, ML-JI09 | Allwinner A50 (`sun8iw15p1`), 1 GB | Android 10 GSI with a fix for its touch freezes. [Mainline Linux 7.4](devices/multilaser-m9s-go/mainline/README.md) from RAM or a microSD card, with [Cheip OS](devices/multilaser-m9s-go/mainline/cheip/README.md) on the card: display, touch, USB, SD, four cores, GPU, Wi-Fi, sound, battery, power key, temperature and CPU speed. Bluetooth, keys and accelerometer come up on the test kernel | Camera, suspend, video decoding; keys, rotation and headphones untried on mainline |
 
 ## Quick start
 

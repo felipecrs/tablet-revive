@@ -65,7 +65,7 @@ index 6a16649b4..c88b4574f 100644
  	status = "okay";
  };
  
-+/* The XR829's Bluetooth (bluetooth/ loads its firmware and attaches it) */
++/* The XR829's Bluetooth (xr829-bt/ loads its firmware and attaches it) */
 +&uart1 {
 +	uart-has-rtscts;
 +	status = "okay";
