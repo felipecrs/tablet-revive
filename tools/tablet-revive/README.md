@@ -75,7 +75,7 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `shell` runs a command on the test kernel and exits with its status: over TCP when the tablet's network adapter is up, else over its serial port. `--file` sends a script, which avoids the host shell's quoting rules. `push` copies over the network only and compares SHA-1 on both sides; in Git Bash set `MSYS_NO_PATHCONV=1`. `kexec` pushes a zImage and device tree, arms the start stub's watcher to reset the tablet if the new kernel stays silent, jumps and waits.
 
-`wifi-join` asks for a network's name and password here (hidden as typed), sends the tablet only the derived WPA2 key and runs `wifi/join.sh` from the device's mainline folder, after its driver is loaded. `--save FILE` only asks and writes that file, with no tablet, and `--conf FILE` joins with it later: for typing now and testing when the tablet is free.
+`wifi-join` asks for a network's name and password here (hidden as typed), sends the tablet only the derived WPA2 key and runs `wifi/join.sh` from the device's mainline folder, after its driver is loaded. `--save FILE` only asks and writes that file, with no tablet, and `--conf FILE` joins with it later: for typing now and testing when the tablet is free. Run on the M9S-Go on 2026-12-23 with `--conf`.
 
 `card` writes the image over the network and reads it back from the card to compare. It refuses a mounted card and anything the kernel does not call an SD card (an eMMC, a partition), and needs `--yes`.
 
