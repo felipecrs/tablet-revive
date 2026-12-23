@@ -8,13 +8,22 @@ eFuses, and 110 C shuts the system down, as in the vendor tree.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 55 ++++++++++++++++++++++
- 1 file changed, 55 insertions(+)
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 57 ++++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 index f38acfc34..ed0efb89b 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -6,7 +6,7 @@
+  * kernel's bootloader hands over (read from a running Multilaser M9S-Go) and
+  * from the vendor 4.9 tree; the peripheral layout matches the A100's.
+  * Peripherals not listed (video
+- * engine, thermal, RTC) have no mainline
++ * engine, RTC) have no mainline
+  * driver or binding for this SoC yet.
+  */
+ 
 @@ -252,6 +252,18 @@ dma: dma-controller@3002000 {
  			status = "disabled";
  		};

@@ -18,8 +18,8 @@ index f38acfc34..d54a6fe73 100644
   * kernel's bootloader hands over (read from a running Multilaser M9S-Go) and
   * from the vendor 4.9 tree; the peripheral layout matches the A100's.
   * Peripherals not listed (video
-- * engine, thermal, RTC) have no mainline
-+ * engine, thermal) have no mainline
+- * engine, RTC) have no mainline
++ * engine) have no mainline
   * driver or binding for this SoC yet.
   */
  

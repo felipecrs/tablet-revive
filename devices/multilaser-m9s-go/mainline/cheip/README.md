@@ -29,7 +29,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 - Cheip's released stable packages (0.6.40) are installed instead of compiling the Rust shell: they are the ones its phones update to, built for `armv7` with NEON.
 - The kernel package wraps the output of `../build.sh`, so the card system runs the same kernel as the test loop. A port sent to Cheip or postmarketOS would need an `APKBUILD` that builds it from source.
-- The GPU stays off: the shell picks Slint's software renderer when there is no render node.
+- The shell renders with the GPU when `/dev/dri/renderD128` exists, and `/var/lib/cheip/gpu-ui-off` forces Slint's software renderer (see [GPU](../README.md#gpu-2026-12-23)). The display is `/dev/dri/card2`: `lima` takes `card1`.
 - The USB gadget is Cheip's (`cheip-usb`: CDC NCM and serial). Root shell on TCP 2323 and `dropbear` without a password, both on the USB address only, as on the Alpine image. Linux takes a packet for any of its addresses on any interface, so `files/a50.nft` drops traffic to `172.16.42.1` that does not come over USB, before postmarketOS's rules (which accept ssh everywhere) see it.
 - Cheip's own remote-repair login is off (`/var/lib/cheip/remote-off`): it would let its developer's key in as root over the cable, and its `dropbear` competed for port 22.
 - The firewall is postmarketOS's (`nftables`, which normally comes with `postmarketos-base-ui`, not installed here). It needs `CONFIG_IPV6`, which `sunxi_defconfig` leaves off.
@@ -38,7 +38,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 Checked on the tablet on 2026-12-23, on a card written from this image and started with `boot --card` (from the bootloader, not `kexec`). The Wi-Fi module was then rebuilt from clean, copied to the card (same SHA-256 as in the rebuilt image) and booted again.
 
-- postmarketOS (pmaports `f4fe4e6d`, edge) boots on mainline 7.4, and Cheip OS 0.6.40 draws on `/dev/dri/card1` with the software renderer.
+- postmarketOS (pmaports `f4fe4e6d`, edge) boots on mainline 7.4, and Cheip OS 0.6.40 draws on the screen. That run had no GPU yet (software renderer, `card1`); with it, see [GPU](../README.md#gpu-2026-12-23).
 - Wi-Fi: the driver loads with the address from the chip ID and NetworkManager keeps it. Scans found 4 networks, also after three NetworkManager restarts and after the radio was turned off and on. The shell's user may scan, join and save networks. `wifi/join.sh` saved a correct profile for a made-up network.
 - The driver's scan fix: 11 scans lost their interface during NetworkManager restarts and nothing hung. Without the fix, one did.
 - Sound: after boot, the microphone records a 1 kHz tone from the speaker at 5 times the level of silence (mean amplitude 4509 against 854), and the Master control is the headphone volume.
