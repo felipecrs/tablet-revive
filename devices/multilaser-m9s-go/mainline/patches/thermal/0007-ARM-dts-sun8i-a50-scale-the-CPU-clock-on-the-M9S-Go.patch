@@ -1,0 +1,66 @@
+From 27bb34fc8769493135790e81a12df143c3b7e334 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 11:57:41 -0300
+Subject: [PATCH 7/7] ARM: dts: sun8i-a50: scale the CPU clock on the M9S-Go
+
+Its CPU is supplied by the AXP223's DCDC3, so give the CPUs that supply
+and the operating points.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 35 +++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index d8af3d68a..cd535bd66 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -156,6 +156,21 @@ usb-power {
+ 		};
+ 
+ 		regulators {
++			/*
++			 * vdd-cpua in the stock configuration: the CPU's supply. The
++			 * stock kernel leaves it to the arisc firmware, which changes it
++			 * only when asked, so Linux drives it. The limits are the lowest
++			 * and highest voltage of the operating points. The vendor waits
++			 * 40 us for each 20 mV step.
++			 */
++			reg_dcdc3: dcdc3 {
++				regulator-name = "vdd-cpu";
++				regulator-min-microvolt = <800000>;
++				regulator-max-microvolt = <1040000>;
++				regulator-settling-time-up-us = <500>;
++				regulator-always-on;
++			};
++
+ 			/*
+ 			 * vcc-ctp in the stock tree: the touchscreen's supply, 3.3 V. The
+ 			 * chip is not ready 90 ms after the rail comes up (the first
+@@ -311,3 +326,23 @@ &usb_otg {
+ &usbphy {
+ 	status = "okay";
+ };
++
++&cpu0 {
++	cpu-supply = <&reg_dcdc3>;
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu1 {
++	cpu-supply = <&reg_dcdc3>;
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu2 {
++	cpu-supply = <&reg_dcdc3>;
++	operating-points-v2 = <&cpu_opp_table>;
++};
++
++&cpu3 {
++	cpu-supply = <&reg_dcdc3>;
++	operating-points-v2 = <&cpu_opp_table>;
++};
+-- 
+2.56.1
+

@@ -1,0 +1,187 @@
+From fb919290eda27d15e31cdc93751cccb5008eac3e Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 11:57:41 -0300
+Subject: [PATCH 6/7] ARM: dts: sun8i-a50: add the CPU operating points
+
+The frequency and voltage pairs of the vendor tree, and trip points that
+cap the clock as the CPU warms up. Boards opt in.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 118 +++++++++++++++++++++
+ 1 file changed, 118 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index ed0efb89b..43331fa88 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -11,6 +11,7 @@
+  */
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
++#include <dt-bindings/thermal/thermal.h>
+ #include <dt-bindings/clock/sun8i-a50-ccu.h>
+ #include <dt-bindings/reset/sun8i-a50-ccu.h>
+ #include <dt-bindings/clock/sun8i-a50-r-ccu.h>
+@@ -33,6 +34,7 @@ cpu0: cpu@0 {
+ 			reg = <0>;
+ 			enable-method = "psci";
+ 			clocks = <&ccu CLK_CPUX>;
++			#cooling-cells = <2>;
+ 		};
+ 
+ 		cpu1: cpu@1 {
+@@ -41,6 +43,7 @@ cpu1: cpu@1 {
+ 			reg = <1>;
+ 			enable-method = "psci";
+ 			clocks = <&ccu CLK_CPUX>;
++			#cooling-cells = <2>;
+ 		};
+ 
+ 		cpu2: cpu@2 {
+@@ -49,6 +52,7 @@ cpu2: cpu@2 {
+ 			reg = <2>;
+ 			enable-method = "psci";
+ 			clocks = <&ccu CLK_CPUX>;
++			#cooling-cells = <2>;
+ 		};
+ 
+ 		cpu3: cpu@3 {
+@@ -57,6 +61,67 @@ cpu3: cpu@3 {
+ 			reg = <3>;
+ 			enable-method = "psci";
+ 			clocks = <&ccu CLK_CPUX>;
++			#cooling-cells = <2>;
++		};
++	};
++
++	/*
++	 * The vendor tree's opp_l_table0, the pairs its kernel hands the arisc
++	 * firmware. A board uses it by giving its CPUs operating-points-v2 and
++	 * cpu-supply: without the supply the voltage would not follow the clock.
++	 */
++	cpu_opp_table: opp-table-cpu {
++		compatible = "operating-points-v2";
++		opp-shared;
++
++		opp-480000000 {
++			opp-hz = /bits/ 64 <480000000>;
++			opp-microvolt = <800000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-720000000 {
++			opp-hz = /bits/ 64 <720000000>;
++			opp-microvolt = <880000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-816000000 {
++			opp-hz = /bits/ 64 <816000000>;
++			opp-microvolt = <880000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1008000000 {
++			opp-hz = /bits/ 64 <1008000000>;
++			opp-microvolt = <880000>;
++			clock-latency-ns = <2000000>;
++			/* the boot loader's clock, set before rebooting */
++			opp-suspend;
++		};
++
++		opp-1200000000 {
++			opp-hz = /bits/ 64 <1200000000>;
++			opp-microvolt = <940000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1368000000 {
++			opp-hz = /bits/ 64 <1368000000>;
++			opp-microvolt = <980000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1416000000 {
++			opp-hz = /bits/ 64 <1416000000>;
++			opp-microvolt = <1040000>;
++			clock-latency-ns = <2000000>;
++		};
++
++		opp-1512000000 {
++			opp-hz = /bits/ 64 <1512000000>;
++			opp-microvolt = <1040000>;
++			clock-latency-ns = <2000000>;
+ 		};
+ 	};
+ 
+@@ -789,13 +854,66 @@ cpu-thermal {
+ 			polling-delay = <0>;
+ 			thermal-sensors = <&ths 0>;
+ 
++			/*
++			 * The vendor's trips are 75, 85, 95 and 105 C: it caps the clock at
++			 * 1416, then 1200 and 1008 MHz, then turns cores off. Here the last
++			 * step lowers the clock further instead.
++			 */
+ 			trips {
++				cpu_warm: cpu-warm {
++					temperature = <75000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				cpu_hot: cpu-hot {
++					temperature = <85000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
++				cpu_very_hot: cpu-very-hot {
++					temperature = <95000>;
++					hysteresis = <2000>;
++					type = "passive";
++				};
++
+ 				cpu-crit {
+ 					temperature = <110000>;
+ 					hysteresis = <0>;
+ 					type = "critical";
+ 				};
+ 			};
++
++			/* cooling state 1 is 1416 MHz, 3 is 1200, 4 is 1008, 5 is 816 */
++			cooling-maps {
++				map0 {
++					trip = <&cpu_warm>;
++					cooling-device =
++						 <&cpu0 1 1>,
++						 <&cpu1 1 1>,
++						 <&cpu2 1 1>,
++						 <&cpu3 1 1>;
++				};
++
++				map1 {
++					trip = <&cpu_hot>;
++					cooling-device =
++						 <&cpu0 3 4>,
++						 <&cpu1 3 4>,
++						 <&cpu2 3 4>,
++						 <&cpu3 3 4>;
++				};
++
++				map2 {
++					trip = <&cpu_very_hot>;
++					cooling-device =
++						 <&cpu0 5 THERMAL_NO_LIMIT>,
++						 <&cpu1 5 THERMAL_NO_LIMIT>,
++						 <&cpu2 5 THERMAL_NO_LIMIT>,
++						 <&cpu3 5 THERMAL_NO_LIMIT>;
++				};
++			};
+ 		};
+ 
+ 		gpu-thermal {
+-- 
+2.56.1
+
