@@ -6,7 +6,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -231,26 +231,11 @@ pub fn hold(
     status
 }
 
-/// The file a shell would run for `name`. Windows itself looks in System32 before `PATH`, where
-/// `bash` is WSL's, which never sees `TABLET_OWNER`.
-fn on_path(name: &str) -> PathBuf {
-    if name.contains(['/', '\\']) {
-        return name.into();
-    }
-    let file = match Path::new(name).extension() {
-        Some(_) => name.to_string(),
-        None => format!("{name}{}", std::env::consts::EXE_SUFFIX),
-    };
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(&file))
-        .find(|found| found.is_file())
-        .unwrap_or_else(|| name.into())
-}
-
 fn while_holding(owner: &str, minutes: u64, command: &[String]) -> Result<i32> {
-    let mut child = Command::new(on_path(&command[0]))
+    let mut child = Command::new(&command[0])
         .args(&command[1..])
+        // naming PATH makes Windows search it before System32, whose `bash` is WSL's
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .env("TABLET_OWNER", owner)
         .env("TABLET_HELD", owner)
         .spawn()
@@ -260,7 +245,8 @@ fn while_holding(owner: &str, minutes: u64, command: &[String]) -> Result<i32> {
         if let Some(status) = child.try_wait()? {
             return Ok(status.code().unwrap_or(1));
         }
-        if renewed.elapsed() >= Duration::from_secs(minutes * 30) {
+        // often, because a `lock` inside the command may have left a much shorter expiry
+        if renewed.elapsed() >= Duration::from_secs((minutes * 30).min(60)) {
             if let Err(e) = renew(owner, minutes) {
                 eprintln!("could not renew the lock: {e}");
             }
