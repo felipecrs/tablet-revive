@@ -1,7 +1,42 @@
 #!/bin/sh
+# What this tablet needs on top of Cheip OS, at every boot.
+
 # The start stub's watcher resets the tablet when the test session ends; give this system a day, but
 # only once the USB network is up: a system nobody can reach goes back to Android by itself.
 (
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
 	devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
 ) &
+
+# Wi-Fi: the XR829 has no MAC address of its own and its driver makes up a new one at every load.
+# Derive a locally administered one from the chip ID (SID), as U-Boot does on Allwinner boards, so
+# it stays the same, also after the card is written again.
+sid=$(for r in 0 4 8 c; do devmem 0x0300620$r; done)
+case $sid in
+*[1-9a-fA-F]*)
+	# 02: locally administered; the driver derives two more from the last bytes
+	mac=$(echo "$sid" | sha256sum | sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
+	modprobe xr829 macaddr="$mac"
+	;;
+*) modprobe xr829 ;; # an unreadable chip ID: leave the driver's random address
+esac
+
+# Sound: the codec starts muted and with nothing routed (README "Sound"). These are the card's
+# routing switches; the volumes are only defaults that the shell's slider changes.
+mix() { amixer -q -c 0 cset "name=$1" "$2"; }
+mix 'AIF1 DA0 Playback Volume' 160,160 # 160 is 0 dB
+mix 'DAC Playback Volume' 160,160
+mix 'AIF1 Slot 0 Digital DAC Playback Switch' on,on
+mix 'Headphone Playback Switch' on,on
+mix 'Headphone Playback Volume' 50 # of 63, 1 dB steps; the speaker is fed by this output
+# microphone, on MIC3; there is only a right ADC
+mix 'AIF1 AD0 Capture Volume' 160,160
+mix 'ADC Capture Volume' 160,160
+mix 'Mic2 Source' MIC3
+mix 'Right ADC Mixer Mic2 Capture Switch' on
+mix 'AIF1 Data Digital ADC Capture Switch' on,on
+mix 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
+
+# Clock: Cheip sets it from the network when there is one, and the kernel reads the RTC at boot,
+# but nothing writes the RTC back until a clean shutdown. 2026 is Cheip's own "clock is set" test.
+while sleep 60; do [ "$(date +%Y)" -ge 2026 ] && hwclock -w; done &

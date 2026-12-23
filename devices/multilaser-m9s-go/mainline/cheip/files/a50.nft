@@ -1,0 +1,10 @@
+#!/usr/sbin/nft -f
+# The logins on 172.16.42.1 (root shell, passwordless ssh, Cheip's log page) are for the USB cable
+# only. Linux accepts a packet for any of its addresses on any interface, so without this, someone
+# on the same Wi-Fi could reach them by routing 172.16.42.1 through the tablet. Numbered to run
+# before postmarketOS's rules, which accept ssh from anywhere.
+table inet filter {
+	chain input {
+		ip daddr 172.16.42.1 iifname != "lo" iifname != "usb*" drop
+	}
+}
