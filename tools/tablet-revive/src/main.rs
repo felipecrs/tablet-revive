@@ -19,6 +19,7 @@ mod ramboot;
 mod shell;
 mod timing;
 mod touch;
+mod wifi;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -215,6 +216,17 @@ enum Cmd {
     },
     /// Let go of the tablet
     Unlock { owner: String },
+    /// Join your Wi-Fi from the test kernel (load its driver first): asks for the name and password
+    WifiJoin {
+        /// The mainline folder, with wifi/join.sh (default: the device's mainline/)
+        dir: Option<PathBuf>,
+        /// Only ask, and save the result to this file: no tablet needed
+        #[arg(long, conflicts_with = "conf")]
+        save: Option<PathBuf>,
+        /// Use a file made with --save instead of asking
+        #[arg(long)]
+        conf: Option<PathBuf>,
+    },
     /// Test the touchscreen under the test kernel: says when to touch, then reports what arrived
     TouchTest {
         #[arg(long)]
@@ -511,6 +523,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Screen { .. }
             | Cmd::Fel { .. }
             | Cmd::Card { .. }
+            | Cmd::WifiJoin { save: None, .. }
     ) {
         lock::check()?;
     }
@@ -536,6 +549,17 @@ fn run(cli: Cli) -> Result<()> {
             first,
         } => lock::lock(owner.as_deref(), minutes, wait, first),
         Cmd::Unlock { owner } => lock::unlock(&owner),
+        Cmd::WifiJoin { dir, save, conf } => {
+            // --save only asks and writes a file: it needs no device
+            let dir = match save {
+                Some(_) => PathBuf::new(),
+                None => mainline_dir(dir)?.1,
+            };
+            match wifi::join(&dir, save.as_deref(), conf.as_deref())? {
+                0 => Ok(()),
+                status => Err(Exit(status).into()),
+            }
+        }
         Cmd::States => {
             for (UsbId(v, p), name, what) in profile(None)?.usb.states() {
                 println!("{v:04x}:{p:04x}  {name:<11} {what}");

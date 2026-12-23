@@ -19,6 +19,7 @@ tablet-revive push x.ko /dev/x.ko         # copy over the USB network, SHA-1 che
 tablet-revive kexec zImage board.dtb      # start another kernel on the running one
 tablet-revive boot                        # build and run from RAM with fastboot boot
 tablet-revive dev                         # rebuild in Docker and kexec
+tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel
 tablet-revive card --yes                  # build the SD card system and write it (erases the card)
 tablet-revive check                       # checkpatch and device tree schemas
 tablet-revive decompile driver.ko function   # zword, then Ghidra where zword has gaps
@@ -32,7 +33,7 @@ What was checked on real hardware is in each device's README.
 
 ## The device file
 
-`states`, `watch`, `flash-boot`, `boot`, `dev`, `kexec`, `card`, `check`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
+`states`, `watch`, `flash-boot`, `boot`, `dev`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
 
 1. `--device <folder>` or `TABLET_DEVICE`.
 2. The folder you work on or run in, and its parents.
@@ -73,6 +74,8 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 `load-url` sends Fully Kiosk Browser an Android VIEW intent over adb, so it needs no Remote Admin password. A path (`/settings`) is added to the host of Fully's start URL, which it reads as root and never prints; a full URL needs no root; no argument loads the start URL again.
 
 `shell` runs a command on the test kernel and exits with its status: over TCP when the tablet's network adapter is up, else over its serial port. `--file` sends a script, which avoids the host shell's quoting rules. `push` copies over the network only and compares SHA-1 on both sides; in Git Bash set `MSYS_NO_PATHCONV=1`. `kexec` pushes a zImage and device tree, arms the start stub's watcher to reset the tablet if the new kernel stays silent, jumps and waits.
+
+`wifi-join` asks for a network's name and password here (hidden as typed), sends the tablet only the derived WPA2 key and runs `wifi/join.sh` from the device's mainline folder, after its driver is loaded. `--save FILE` only asks and writes that file, with no tablet, and `--conf FILE` joins with it later: for typing now and testing when the tablet is free.
 
 `card` writes the image over the network and reads it back from the card to compare. It refuses a mounted card and anything the kernel does not call an SD card (an eMMC, a partition), and needs `--yes`.
 
