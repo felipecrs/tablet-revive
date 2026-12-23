@@ -127,6 +127,8 @@ What has been checked here ([commands](../../tools/tablet-revive/README.md)):
 | `pack-boot` | its images ran many times (2026-12-22); ramdisk, addresses and hash checked with a separate parser |
 | `extract-symbol` | `GSL1680_7INCH_FW` from `gslX680new.ko`: 38,544 bytes, 4,818 pairs, the first is the page select `0xf0` |
 | `touch-test` | real fingers (2026-12-22) |
+| `boot`, `dev` | the test kernel (7.4.0) up from RAM in 57 s and again by `kexec` in 37 s, touch controller found with its firmware (2026-12-23) |
+| `card` | the SD card reads `SD` in `/sys/class/block/mmcblk0/device/type` on the test kernel (2026-12-23). Not tested: writing an image with that check in place |
 
 ## Restoring the original firmware
 
