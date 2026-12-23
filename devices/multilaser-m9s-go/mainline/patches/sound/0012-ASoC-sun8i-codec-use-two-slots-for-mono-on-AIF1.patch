@@ -1,0 +1,36 @@
+From ce62bcb7d4359353104e64571be5f8ef301d7bb6 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 19:53:29 -0300
+Subject: [PATCH 12/12] ASoC: sun8i-codec: use two slots for mono on AIF1
+
+The codec takes the number of slots from the channel count, so a mono
+stream gets LRCK set for 16 BCLKs per frame. An I2S, left or right
+justified frame has two slots for mono too, and the CPU DAI sends two
+(dai-tdm-slot-num = <2> on the M9S-Go), so the codec split each sample
+over two 8-bit slots: a mono capture kept only its upper 8 bits.
+
+Use two slots unless the format is DSP A or B.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ sound/soc/sunxi/sun8i-codec.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/sound/soc/sunxi/sun8i-codec.c b/sound/soc/sunxi/sun8i-codec.c
+index b13395c31..031fa1830 100644
+--- a/sound/soc/sunxi/sun8i-codec.c
++++ b/sound/soc/sunxi/sun8i-codec.c
+@@ -601,6 +601,13 @@ static int sun8i_codec_hw_params(struct snd_pcm_substream *substream,
+ 			   SUN8I_AIF_CLK_CTRL_WORD_SIZ_MASK,
+ 			   word_size << SUN8I_AIF_CLK_CTRL_WORD_SIZ);
+ 
++	/* I2S, left and right justified frames have two slots, mono included. */
++	regmap_read(scodec->regmap, SUN8I_AIF_CLK_CTRL(dai->id), &clk_reg);
++	if (dai->id == SUN8I_CODEC_AIF1 && !aif->slots && slots == 1 &&
++	    (clk_reg & SUN8I_AIF_CLK_CTRL_DATA_FMT_MASK) !=
++	    0x3 << SUN8I_AIF_CLK_CTRL_DATA_FMT)
++		slots = 2;
++
+ 	/* LRCK divider (BCLK/LRCK ratio) */
+ 	lrck_div_order = sun8i_codec_get_lrck_div_order(slots, slot_width);
+ 	if (lrck_div_order < 0)

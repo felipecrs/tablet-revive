@@ -231,7 +231,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 
 The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
 
-Later the same day the microphone check did not reproduce: the recording held 1 kHz at amplitude 2 to 3, the same as silence, with PH5 high and the playback path powered. It did the same on the tree without the headphone patches (`7b275d5`), and nobody has listened since, so treat the speaker as unconfirmed on the merged build.
+The speaker is fed by the right channel only, so a sound on the left channel alone is silent on it. On the build with everything merged (2026-12-23), a stereo 1 kHz tone recorded at amplitude 16437, against 0 to 2 in silence; the same tone on the left channel alone recorded 0. A later check that read silence had played a mono file, which reaches only the left channel.
 
 ```
 docker.sh bash initramfs/tinyalsa.sh $HOME/a50/out      # static tinymix, tinyplay, tinycap
@@ -244,7 +244,7 @@ tinymix set 'DAC Playback Volume' 160 160
 tinymix set 'AIF1 Slot 0 Digital DAC Playback Switch' 1 1
 tinymix set 'Headphone Playback Switch' 1 1
 tinymix set 'Headphone Playback Volume' 57              # 0 to 63, 1 dB steps; stock Android uses 63
-tinyplay /dev/tone.wav
+tinyplay /dev/tone.wav                                   # stereo: the speaker takes the right channel
 
 # microphone, on MIC3
 tinymix set 'AIF1 AD0 Capture Volume' 160 160
@@ -253,13 +253,14 @@ tinymix set 'Mic2 Source' MIC3
 tinymix set 'Right ADC Mixer Mic2 Capture Switch' 1
 tinymix set 'AIF1 Data Digital ADC Capture Switch' 1 1
 tinymix set 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
-tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
+tinycap /dev/rec.wav -c 2 -r 48000 -b 16 -t 2            # -c 2 while a stereo file plays; both channels carry the mic
 ```
 
 - The Cheip card applies these at boot ([`cheip/files/a50.start`](cheip/files/a50.start)), with the headphone volume at 50, and maps the shell's Master slider to it ([`a50.alsa`](cheip/files/a50.alsa)).
 - There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
-- Mono playback needs the card's `dai-tdm-slot-num = <2>`; without it, mono ran at half rate.
+- Mono needs two I2S slots on both sides: the card's `dai-tdm-slot-num = <2>` for the CPU side (without it, mono ran at half rate) and `0012` for the codec (without it, a mono recording kept only its upper 8 bits).
+- To hear a mono file on the speaker, set `AIF1 DA0 Stereo Playback Route` to `Sum Mono` with `amixer`, which sets both sides; `tinymix` sets only the left one of a two-sided route. A recording and a playback running together need the same number of channels.
 - Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23); plugging in has not been tried.
 - Not done: the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
 
