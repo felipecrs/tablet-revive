@@ -133,3 +133,5 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
   - One "app isn't responding" dialog on this first boot (load 8.8, right after copying the 1.5 GB system image to the NAND). The ninth run had none.
 
 Not done: installing it in `system` and `boot`. `m9s.boot_system` on the command line makes the same init boot the installed system, and `flash-boot --system` flashes both. Neither has run.
+
+Behind the installed Android 10 before it could replace it: no camera; WebView 95 (Android 10 here runs 134, [put there by hand](../README.md#lineageos-171-gsi)); the [overlay that stops Wi-Fi scans while connected](../README.md#wi-fi-overlay-no-scans-while-connected) is built for Android 10; SELinux is permissive.
