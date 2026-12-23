@@ -341,8 +341,8 @@ Not done: suspend to RAM, and no CPU idle states (the cores only wait for interr
 
 Checked on the tablet:
 
-- Cold `boot --card`: `lima` finds the geometry processor, both pixel processors and 64 KiB of L2 cache, with the module clock at 600 MHz. It is `card1` and `renderD128`; the display (`sun4i-drm`) moves to `card2`.
-- `kmscube`: renderer `Mali400` (Mesa 26.3.3), 56 frames/s, which is the panel's refresh rate.
+- Cold `boot`: `lima` finds the geometry processor, both pixel processors and 64 KiB of L2 cache, with the module clock at 600 MHz. It is `card1` and `renderD128`; the display (`sun4i-drm`) moves to `card2`.
+- Cold `boot`: `kmscube`, using the Mesa of the card mounted read-only, renders on `Mali400` at 56 frames/s (the panel's refresh rate), and a screenshot shows the cube.
 - `glmark2-es2-drm`, on the screen: score 380 over the `build`, `texture` and `effect2d` scenes, not held to the refresh rate.
 
 ```
@@ -356,7 +356,7 @@ Not checked: nobody looked at the panel while the GPU drew (screenshots came fro
 
 ### Cheip's shell, with and without the GPU
 
-Cheip uses the GPU by itself when `/dev/dri/renderD128` exists; creating `/var/lib/cheip/gpu-ui-off` forces software rendering. Measured on Cheip OS 0.6.40's home screen, 30 s per case on the same kernel, with the renderer set by `SLINT_BACKEND` in `/var/lib/cheip/shell.env` and frames counted by `SLINT_DEBUG_PERFORMANCE`. "Swiping" is the notification shade pulled down and up 36 times; "nonstop" is `refresh_full_speed`, which redraws as fast as it can.
+Cheip uses the GPU by itself when `/dev/dri/renderD128` exists; creating `/var/lib/cheip/gpu-ui-off` forces software rendering. Measured on Cheip OS 0.6.40's home screen, 30 s per case on the same kernel (then with 16 MiB of CMA), with the renderer set by `SLINT_BACKEND` in `/var/lib/cheip/shell.env` and frames counted by `SLINT_DEBUG_PERFORMANCE`. "Swiping" is the notification shade pulled down and up 36 times; "nonstop" is `refresh_full_speed`, which redraws as fast as it can.
 
 | | GPU | Software |
 | --- | --- | --- |
