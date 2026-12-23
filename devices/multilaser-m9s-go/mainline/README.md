@@ -79,7 +79,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet booted on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet checked on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
@@ -110,6 +110,7 @@ Tested on the tablet (2026-12-23):
 - All four cores hung: back in Android 44 s later, through the watchdog.
 - Deadline of 5 s: back in Android with `A50 test deadline` in the log.
 - `tablet-revive kexec`: the new kernel is up with four cores in 9.5 s, and it finds the watchdog still running, although the old kernel stops it on reboot.
+- Cores 2 and 3 taken offline and back 20 times in a row (`cpu/online`), on the build with everything merged: all four cores came back, with no kernel error.
 
 Moving the watcher to the arisc coprocessor does not work: its SRAM at `0x00100000` is secure (it reads as zeros from Linux), and it is not among the regions OP-TEE's register calls (`0xB2000011`, `0xB2000012`) reach. Trying to read it through them hung the calling core.
 
@@ -230,6 +231,8 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 
 The speaker and the microphone work, and the test tones were heard by ear (2026-12-23). Measured from a cold boot with the commands below, the microphone records a 1 kHz tone from the speaker at amplitude 8284, against 2 in silence. PH5 is high while something plays and low when idle.
 
+Later the same day the microphone check did not reproduce: the recording held 1 kHz at amplitude 2 to 3, the same as silence, with PH5 high and the playback path powered. It did the same on the tree without the headphone patches (`7b275d5`), and nobody has listened since, so treat the speaker as unconfirmed on the merged build.
+
 ```
 docker.sh bash initramfs/tinyalsa.sh $HOME/a50/out      # static tinymix, tinyplay, tinycap
 tablet-revive push <out>/tinymix /dev/tinymix           # same for tinyplay, tinycap and a WAV
@@ -277,6 +280,8 @@ The chip's efuse holds no MAC address, so the driver makes one up at each load (
 The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
 
 Known limit: on about 1 in 12 cold boots the chip does not come up (`mmc1: Failed to initialize a non-removable card`), and there is no Wi-Fi until the next boot. Counted on 2026-12-23: 1 of 12 cold boots with `patches/xr829-bt`, 1 of 11 without. Cause not looked into.
+
+It can also stay missing across warm boots. After the tablet had been forced off with the power button (2026-12-23), 8 boots in a row missed it, with Android's Wi-Fi working in between, and unbinding and binding `4021000.mmc` under `/sys/bus/platform/drivers/sunxi-mmc` did not help. It did after `xr829-bt` had loaded the Bluetooth firmware (seen once), and the next 3 boots found it at boot. The same day, on the build with everything above merged, `wlan0` came up and heard 4 networks.
 
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
@@ -401,7 +406,7 @@ The chip holds no Bluetooth address, so `xr829-bt` makes up a locally administer
 
 Blocking the chip's rfkill (`rfkill block bluetooth`, or airplane mode) drives its reset line and so loses the firmware. `xr829-bt` exits once the rfkill is unblocked again, and whatever started it has to start it anew. On the Cheip card that is the `a50-bluetooth` service, which also gives it an address derived from the chip ID.
 
-Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
+Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Started while the rfkill was blocked, it waited, then brought `hci0` up 5 s after the unblock and scanned. Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
 
 ## What is missing for Cheip OS, in order
 
