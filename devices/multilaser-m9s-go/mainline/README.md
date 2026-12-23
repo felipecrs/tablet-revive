@@ -2,6 +2,8 @@
 
 Goal: run [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (postmarketOS with a Rust shell) on this tablet. Cheip's [porting guide](https://github.com/cheipstudio-cmyk/cheip-os/blob/main/docs/PORTING.md) needs a mainline kernel with DRM/KMS; the stock 4.9.56 kernel has `# CONFIG_DRM is not set`. Mainline has no A50, so this folder adds it.
 
+Later goal: upstream the A50 support (clocks, pin controller, MMC, I2C retry, device trees) through [linux-sunxi](https://linux-sunxi.org/) and record the findings on their wiki, so the next owner of an A50 board doesn't start from zero. Every change here is written to be sent: `tablet-revive check` clean, bindings documented and in their own patches, signed off. Mailing list posts and wiki edits are drafts for the owner to send.
+
 Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive shell runs on it over USB (see [First mainline boot](#first-mainline-boot-2026-12-22)). Everything below about the earlier silent failures is kept as history.
 
 ## What is here
