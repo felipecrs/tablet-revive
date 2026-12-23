@@ -119,7 +119,7 @@ What has been checked here ([commands](../../tools/tablet-revive/README.md)):
 
 | Command | Checked |
 |---|---|
-| `flash-boot` | dry run and refusals (2026-12-17), `--partition recovery` flashes (2026-12-22) |
+| `flash-boot` | dry run and refusals (2026-12-17), `--partition recovery` flashes (2026-12-22), stock recovery image put back (2026-12-23) |
 | `backup`, `restore` | `backup` end to end, 1,446 files, none missing; unpack, ownership and relabel on a scratch folder; dry run and refusals (2026-12-17). Not tested: a restore after a real reflash |
 | `load-url` | a page loaded with Fully 1.61.4-emm on Android 10, kiosk mode off (2026-12-17). Not tested: with kiosk mode on, or with no argument |
 | `boot-patch` | the fence fix in [LineageOS 17.1 GSI](#lineageos-171-gsi) (2026-12-17) |

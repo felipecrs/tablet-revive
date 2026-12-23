@@ -52,7 +52,7 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
 - A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
 - `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
-- Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot still holds an old test image; `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes` puts the stock one back (it is in the private backup). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts that old image.
+- Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
