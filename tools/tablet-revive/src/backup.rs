@@ -69,7 +69,7 @@ fn extract_script(base: &str, pkg: &str, uid: &str, tar: &str) -> String {
         .collect();
     let keep: String = SKIP.iter().map(|d| format!(" ! -name {d}")).collect();
     format!(
-        "cd {base} && tar -xf {tar}{skip_tar} && find {pkg} -mindepth 1 -maxdepth 1{keep} -exec chown -R {uid}:{uid} {{}} + && restorecon -R {pkg}; rm -f {tar}"
+        "cd {base} && tar -xf {tar}{skip_tar} && find {pkg} -mindepth 1 -maxdepth 1{keep} -exec chown -R {uid}:{uid} {{}} + && restorecon -R {pkg}; s=$?; rm -f {tar}; exit $s"
     )
 }
 
@@ -135,12 +135,13 @@ pub fn backup(b: &Backup) -> Result<()> {
         .map(|d| format!(" --exclude {pkg}/{d}"))
         .collect();
     let tar = b.out.join("data.tar");
-    pull_made(
+    let copied = pull_made(
         s,
         &format!("tar -cf {REMOTE_TAR} -C /data/data{skips} {pkg}"),
         REMOTE_TAR,
         &tar,
-    )?;
+    );
+    // start the app again before a failed copy returns
     adb(
         s,
         &[
@@ -149,6 +150,7 @@ pub fn backup(b: &Backup) -> Result<()> {
         ],
     )
     .ok();
+    copied?;
     let bytes = std::fs::read(&tar)?;
     ensure!(
         complete_tar(&bytes),
@@ -250,13 +252,13 @@ pub fn restore(r: &Restore) -> Result<()> {
         }
     }
     adb(s, &["shell", &format!("am force-stop {pkg}")])?;
-    adb(s, &["push", &tar.to_string_lossy(), REMOTE_TAR])?;
     let uid = root(s, &format!("stat -c %u /data/data/{pkg}"))?;
     let uid = uid.trim();
     ensure!(
         uid.parse::<u32>().is_ok(),
         "could not read the app's uid: {uid}"
     );
+    adb(s, &["push", &tar.to_string_lossy(), REMOTE_TAR])?;
     let out = root(s, &extract_script("/data/data", pkg, uid, REMOTE_TAR)).context(
         "extracting the data failed; the app's data may be half restored: run restore again",
     )?;
@@ -277,7 +279,7 @@ pub fn restore(r: &Restore) -> Result<()> {
         root(
             s,
             &format!(
-                "cp /data/local/tmp/WifiConfigStore.xml {WIFI_STORE} && chown wifi:wifi {WIFI_STORE} && chmod 600 {WIFI_STORE} && restorecon {WIFI_STORE}; rm -f /data/local/tmp/WifiConfigStore.xml"
+                "cp /data/local/tmp/WifiConfigStore.xml {WIFI_STORE} && chown wifi:wifi {WIFI_STORE} && chmod 600 {WIFI_STORE} && restorecon {WIFI_STORE}; s=$?; rm -f /data/local/tmp/WifiConfigStore.xml; exit $s"
             ),
         )?;
         println!("Wi-Fi settings copied; they load after a reboot (`adb reboot`)");
@@ -321,6 +323,8 @@ mod tests {
     fn extract_script_skips_rebuilt_dirs_and_hands_files_to_the_new_uid() {
         let s = extract_script("/data/data", "com.x", "10200", "/t.tar");
         assert!(s.starts_with("cd /data/data && tar -xf /t.tar"));
+        // a failed step must not be hidden by the archive's removal
+        assert!(s.ends_with("s=$?; rm -f /t.tar; exit $s"));
         for d in SKIP {
             assert!(s.contains(&format!("--exclude com.x/{d}")));
             assert!(s.contains(&format!("! -name {d}")));

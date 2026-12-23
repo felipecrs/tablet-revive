@@ -165,7 +165,9 @@ fn ghidra(input: &Input, function: &str) -> Result<String> {
     let scripts = input.store.join("scripts");
     std::fs::create_dir_all(&scripts)?;
     std::fs::write(scripts.join("DumpDecomp.java"), DUMP_DECOMP)?;
-    let result = input.store.join("ghidra.c");
+    // one per process: two agents may decompile at once
+    let name = format!("ghidra-{}.c", std::process::id());
+    let result = input.store.join(&name);
     let _ = std::fs::remove_file(&result);
     let file = format!("/in/{}", input.name);
     let out = input.run(
@@ -180,16 +182,18 @@ fn ghidra(input: &Input, function: &str) -> Result<String> {
             "/store/scripts",
             "-postScript",
             "DumpDecomp.java",
-            "/store/ghidra.c",
+            &format!("/store/{name}"),
             function,
         ],
     )?;
-    std::fs::read_to_string(&result).with_context(|| {
+    let c = std::fs::read_to_string(&result).with_context(|| {
         format!(
             "Ghidra wrote nothing:\n{}",
             String::from_utf8_lossy(&out.stdout)
         )
-    })
+    });
+    let _ = std::fs::remove_file(&result);
+    c
 }
 
 /// Prints `function` of a binary as C. Neither decompiler is ground truth: with `Auto`, Ghidra's

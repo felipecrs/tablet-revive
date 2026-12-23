@@ -48,24 +48,25 @@ fn tcp() -> Option<TcpStream> {
     Some(stream)
 }
 
-/// The text between the `@@B<n>` line and the `@@E<n> <status>` line, and the status.
+/// The text between the `@@B<n>` line and the `@@E<n> <status>` line, and the status. The shell
+/// prints a newline of its own before the end marker, so output that lacks one is not glued to it.
 fn parse_reply(buf: &str, n: u32) -> Option<(String, i32)> {
-    let (begin, end) = (format!("@@B{n}"), format!("@@E{n} "));
-    let mut lines = buf.split_inclusive('\n');
-    lines.find(|l| l.trim_end().ends_with(&begin))?;
-    let mut out = String::new();
-    for line in lines {
-        let text = line.trim_end_matches(['\r', '\n']);
-        if let Some(status) = text.strip_prefix(&end) {
-            // a partial number (no newline yet) is not the end
-            return line
-                .ends_with('\n')
-                .then(|| status.trim().parse().ok().map(|s| (out, s)))?;
-        }
-        out.push_str(text);
-        out.push('\n');
+    if !buf.contains(&format!("@@E{n} ")) {
+        return None;
     }
-    None
+    let text = buf.replace("\r\n", "\n");
+    let begin = format!("@@B{n}\n");
+    let start = text.find(&begin)? + begin.len();
+    let end = format!("\n@@E{n} ");
+    let at = start + text[start..].find(&end)?;
+    // a partial number (no newline yet) is not the end
+    let status = text[at + end.len()..]
+        .split_once('\n')?
+        .0
+        .trim()
+        .parse()
+        .ok()?;
+    Some((text[start..at].into(), status))
 }
 
 impl Shell {
@@ -104,7 +105,12 @@ impl Shell {
                 return Ok(Shell::new(Box::new(stream), true));
             }
             if let Some(port) = serial_port()? {
-                return Shell::serial(&port);
+                // the port can show up before anything reads it (a system still starting)
+                match Shell::serial(&port) {
+                    Ok(shell) => return Ok(shell),
+                    Err(e) if start.elapsed() >= wait => return Err(e),
+                    Err(_) => {}
+                }
             }
             if start.elapsed() >= wait {
                 bail!(
@@ -183,8 +189,9 @@ impl Shell {
         self.nonce = self.nonce.wrapping_add(1);
         let n = self.nonce;
         // printf assembles each marker, so the typed line itself never contains it
+        // a subshell, so that `exit` or `set -e` in the script ends only the script
         let text = format!(
-            "printf '%s%s\\n' @@B {n}\n{}\nprintf '%s%s %d\\n' @@E {n} $?\n",
+            "printf '%s%s\\n' @@B {n}\n(\n{}\n)\nprintf '\\n%s%s %d\\n' @@E {n} $?\n",
             script.replace('\r', "").trim_end()
         );
         self.link
@@ -193,7 +200,7 @@ impl Shell {
         self.read_until(&mut Vec::new(), timeout, seen, |s| parse_reply(s, n))
     }
 
-    /// Streams exactly `data` into `head -c <len> <sink>` on the tablet.
+    /// Streams exactly `data` into the standard input of the command `sink` on the tablet.
     fn send(&mut self, data: &[u8], sink: &str, timeout: Duration) -> Result<()> {
         ensure!(
             self.net,
@@ -202,9 +209,12 @@ impl Shell {
         self.nonce = self.nonce.wrapping_add(1);
         let n = self.nonce;
         // the data is sent only once the shell has read this command, so it cannot swallow it
+        // `cat` drains what `sink` did not take (a bad path, a full disk): anything left over
+        // would be read by the shell and run as commands. One line, so that the shell has read
+        // all of it before the first byte of data arrives.
         let command = format!(
-            "printf '%s%s\\n' @@B {n}\nprintf '%s%s\\n' @@R {n}; head -c {} {sink}\n\
-             printf '%s%s %d\\n' @@E {n} $?\n",
+            "printf '%s%s\\n' @@B {n}\nprintf '%s%s\\n' @@R {n}; head -c {} | \
+             {{ {sink}; s=$?; cat >/dev/null; (exit $s); }}; printf '\\n%s%s %d\\n' @@E {n} $?\n",
             data.len()
         );
         self.link.write_all(command.as_bytes())?;
@@ -244,7 +254,7 @@ impl Shell {
             "{remote} is not a path on the tablet (Git Bash rewrites /paths: set MSYS_NO_PATHCONV=1)"
         );
         let timeout = Duration::from_secs(30 + data.len() as u64 / 1_000_000);
-        self.send(data, &format!("> '{remote}'"), timeout)?;
+        self.send(data, &format!("cat > '{remote}'"), timeout)?;
         self.verify(data, &format!("sha1sum '{remote}'"), timeout)
     }
 
@@ -264,7 +274,7 @@ impl Shell {
         gz.write_all(image)?;
         let gz = gz.finish()?;
         let timeout = Duration::from_secs(120 + image.len() as u64 / 2_000_000);
-        self.send(&gz, &format!("| gunzip -c > '{device}'"), timeout)?;
+        self.send(&gz, &format!("gunzip -c > '{device}'"), timeout)?;
         // read from the card, not the page cache
         let read = format!(
             "sync; echo 3 > /proc/sys/vm/drop_caches; head -c {} '{device}' | sha1sum",
@@ -285,21 +295,23 @@ mod tests {
 
     #[test]
     fn reply_is_what_lies_between_the_markers() {
-        let buf = "noise\r\n@@B7\r\nLinux 7.4.0\r\nsecond\r\n@@E7 3\r\n";
+        let buf = "noise\r\n@@B7\r\nLinux 7.4.0\r\nsecond\r\n\r\n@@E7 3\r\n";
         assert_eq!(
             parse_reply(buf, 7),
             Some(("Linux 7.4.0\nsecond\n".into(), 3))
         );
+        assert_eq!(parse_reply("@@B7\n\n@@E7 0\n", 7), Some((String::new(), 0)));
+        // output without a final newline, such as a device tree property
         assert_eq!(
-            parse_reply("@@B7\r\n@@E7 0\r\n", 7),
-            Some((String::new(), 0))
+            parse_reply("@@B7\nA50\n@@E7 0\n", 7),
+            Some(("A50".into(), 0))
         );
     }
 
     #[test]
     fn unfinished_or_foreign_replies_are_not_complete() {
-        assert_eq!(parse_reply("@@B7\r\nout\r\n", 7), None);
-        assert_eq!(parse_reply("@@B7\r\nout\r\n@@E7 1", 7), None);
-        assert_eq!(parse_reply("@@B6\r\nout\r\n@@E6 0\r\n", 7), None);
+        assert_eq!(parse_reply("@@B7\nout\n", 7), None);
+        assert_eq!(parse_reply("@@B7\nout\n\n@@E7 1", 7), None);
+        assert_eq!(parse_reply("@@B6\nout\n\n@@E6 0\n", 7), None);
     }
 }

@@ -69,6 +69,7 @@ pub fn to_fastboot(serial: Option<&str>) -> Result<()> {
 
 /// Wraps `kernel` and starts it from RAM. The tablet must be in fastboot.
 pub fn boot(kernel: &Path) -> Result<()> {
+    crate::device::one_fastboot_device()?;
     let data = std::fs::read(kernel).with_context(|| format!("reading {}", kernel.display()))?;
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)

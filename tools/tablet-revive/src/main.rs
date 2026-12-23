@@ -243,7 +243,7 @@ enum Cmd {
         #[arg(long)]
         rollback: PathBuf,
         /// Partition to flash: `boot`, or `recovery` to leave the boot image alone
-        #[arg(long, default_value = "boot")]
+        #[arg(long, default_value = "boot", value_parser = ["boot", "recovery"])]
         partition: String,
         #[arg(long)]
         serial: Option<String>,
@@ -263,8 +263,17 @@ fn parse_hex(s: &str) -> Result<u64, std::num::ParseIntError> {
     u64::from_str_radix(s.trim_start_matches("0x"), 16)
 }
 
+/// Whether two paths name one file, however each is written.
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(x), Ok(y)) if x == y
+        )
+}
+
 fn boot_patch(input: PathBuf, output: PathBuf, kernel_base: u64, specs: Vec<String>) -> Result<()> {
-    if input == output {
+    if same_file(&input, &output) {
         bail!("output must be a new file; keep the input as the rollback image");
     }
     let patches = specs
@@ -288,7 +297,7 @@ fn pack_boot(
     output: PathBuf,
     cmdline: Option<String>,
 ) -> Result<()> {
-    if stock == output {
+    if same_file(&stock, &output) {
         bail!("output must be a new file; keep the stock image as the rollback image");
     }
     let read = |p: &PathBuf| std::fs::read(p).with_context(|| format!("reading {}", p.display()));
@@ -366,7 +375,9 @@ fn boot(dir: &std::path::Path, serial: Option<String>) -> Result<()> {
     })?;
     let mut shell = timing::step("boot from RAM", || {
         ramboot::boot(&kernel)?;
-        shell::Shell::connect(None, Duration::from_secs(90))
+        // the network, not the serial port: with a system on the card the port is there long
+        // before its login
+        shell::Shell::net(Duration::from_secs(120))
     })?;
     let (release, _) = shell.run("uname -r", Duration::from_secs(30))?;
     println!("test kernel {} is up", release.trim());
@@ -489,6 +500,10 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::TouchTest { .. }
             | Cmd::FlashBoot { .. }
             | Cmd::Restore { .. }
+            | Cmd::Backup { .. }
+            | Cmd::LoadUrl { .. }
+            | Cmd::Screen { .. }
+            | Cmd::Fel { .. }
             | Cmd::Card { .. }
     ) {
         lock::check()?;

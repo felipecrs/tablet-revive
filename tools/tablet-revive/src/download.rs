@@ -110,7 +110,14 @@ pub fn run(url: &str, out: Option<&Path>, sha256: Option<&str>) -> Result<()> {
     if have > 0 {
         request = request.header("Range", format!("bytes={have}-"));
     }
-    let mut response = request.call().with_context(|| format!("fetching {url}"))?;
+    let mut response = match request.call() {
+        // nothing past the end of the .part file (complete, or of another version): start over
+        Err(ureq::Error::StatusCode(416)) if have > 0 => {
+            std::fs::remove_file(&part)?;
+            return run(&url, Some(&out), sha256);
+        }
+        other => other.with_context(|| format!("fetching {url}"))?,
+    };
     let page = response
         .headers()
         .get("content-type")

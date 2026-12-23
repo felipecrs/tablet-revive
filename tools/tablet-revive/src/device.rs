@@ -107,6 +107,26 @@ fn boot_image_id(path: &Path) -> Result<String> {
         .collect())
 }
 
+/// `fastboot` acts on whichever device it finds, so there must be only one. It lists a device a
+/// moment after the USB id shows up, so an empty list is asked again for a while.
+pub(crate) fn one_fastboot_device() -> Result<()> {
+    let count = || -> Result<usize> {
+        let out = run("fastboot", &["devices".into()])?;
+        Ok(out.lines().filter(|l| l.contains("fastboot")).count())
+    };
+    let start = Instant::now();
+    let mut found = count()?;
+    while found == 0 && start.elapsed() < Duration::from_secs(10) {
+        sleep(Duration::from_millis(500));
+        found = count()?;
+    }
+    ensure!(
+        found == 1,
+        "{found} devices in fastboot: connect only the tablet"
+    );
+    Ok(())
+}
+
 fn wait_state(name: &str, timeout: Duration) -> Result<bool> {
     let start = Instant::now();
     while start.elapsed() < timeout {
@@ -175,6 +195,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         "fastboot USB device present but `getvar product` does not answer: a hung bootloader (manual-steps.md #4)"
     );
     println!("fastboot answers at +{:.0}s", start.elapsed().as_secs_f32());
+    one_fastboot_device()?;
 
     run(
         "fastboot",
@@ -194,7 +215,6 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         );
     }
     println!("android on USB at +{:.0}s", start.elapsed().as_secs_f32());
-    adb(o.serial, &["wait-for-device"])?;
     let booted = (0..60).any(|_| {
         let done =
             adb(o.serial, &["shell", "getprop sys.boot_completed"]).is_ok_and(|t| t.trim() == "1");
