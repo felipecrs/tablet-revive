@@ -17,10 +17,9 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Test `init`: shows what the kernel found on the screen and in the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots to its pages under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
 | Start stub: logs a breadcrumb, starts a CPU1 watcher that dumps the printk buffer and resets through the firmware after `WATCH_SECONDS` | `stub/start.S`, `stub/build.sh` | works |
-| One test cycle: pack, flash the `recovery` slot, reboot into it, read the log back from pstore | `test-run.sh` | works |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
-The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash build.sh` in Linux or WSL (needs `gcc-arm-linux-gnueabihf libc6-dev-armhf-cross` and the usual kernel build tools; the script lists them).
+The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
 
 ## How the first boot works
 
@@ -47,7 +46,7 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
 - `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it tells the watcher to reset the tablet in 90 s unless the new kernel answers (tested by arming 20 s: the tablet was back in Android 91 s later, the log kept).
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
-- `bash test-run.sh kernel-stub.bin` is the fixed-length test that prints the saved kernel log, about 130 s.
+- A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
 - `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets when its CPU1 watcher resets the tablet whatever the kernel does (default 45).
 - Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot still holds an old test image; `tablet-revive flash-boot <stock recovery> --rollback <same> --partition recovery --yes` puts the stock one back (it is in the private backup). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`), which then starts that old image.
 
@@ -95,7 +94,7 @@ Not working yet, from the same logs: no power supply class (battery and charger 
 On the tablet, with the battery above 90 %:
 
 - **Test kernel in `boot` (zImage + device tree):** the tablet stays on the Multilaser logo and never appears on USB, not even after a power cycle. Nothing from the kernel reached the screen. Getting back needed the fastboot key combination and `fastboot flash boot`. The bootloader did get past its own fastboot and started something; whether the kernel ran at all is unknown.
-- **Probe in `recovery` (`probe/`):** `adb reboot recovery` makes the bootloader run it. The bootloader jumps to `0x40008000` in SVC mode with the MMU and caches off, `r0 = 0`, `r1 = 0xffffffff` and `r2` pointing at a valid device tree (first word reads `0xedfe0dd0` little-endian, the `d00dfeed` magic). Read from a photo of the screen, so the digits are best readings: MIDR `410FC075` (Cortex-A7 r0p5), SCTLR `00C5087A`, CNTFRQ `016E3600` (24 MHz, set by the bootloader), ID_PFR1 `00011011`, ID_MMFR0 `10101105`, stack `40FFFF48`.
+- **Probe in `recovery` (its code is in the git history):** `adb reboot recovery` makes the bootloader run it. The bootloader jumps to `0x40008000` in SVC mode with the MMU and caches off, `r0 = 0`, `r1 = 0xffffffff` and `r2` pointing at a valid device tree (first word reads `0xedfe0dd0` little-endian, the `d00dfeed` magic). Read from a photo of the screen, so the digits are best readings: MIDR `410FC075` (Cortex-A7 r0p5), SCTLR `00C5087A`, CNTFRQ `016E3600` (24 MHz, set by the bootloader), ID_PFR1 `00011011`, ID_MMFR0 `10101105`, stack `40FFFF48`.
 - **The framebuffer is not plain ARGB.** The probe painted red, green and blue bands and black digits; the screen showed cyan, lime green and yellow bands, with the digits in green. The pixel words behave as if the layer is not `a8r8g8b8` as the device tree says (a byte-pattern chart and a read of the display engine's layer registers are what settles it; see the next point). The first kernel's `simple-framebuffer` node needs the right format and may also be writing to the page that is not scanned out (the buffer is two screens tall).
 - **Reading the display engine's registers from the probe hangs the bus:** two versions that did it were reset by the watchdog after 16 s. The base used was `0x01100000` (mixer 0, as on the A64).
 - **A watchdog-armed probe brings Android back by itself.** Armed at entry (16 s) and held for 45 s: Android was back 99 s after `adb reboot recovery`, with nobody touching the tablet. The probe must arm the watchdog first; a kernel image needs the same stub.
@@ -149,16 +148,13 @@ Checked on the PC:
 - Addresses and interrupt numbers of the SoC node against the device tree the bootloader gave the running stock kernel (read on 2026-12-22): GIC, timer (24 MHz, PPI 13, 14, 11, 10), PMU, pinctrl (banks PB, PF, PG, PH on SPI 58 to 61), MMC 0 to 2 (SPI 38 to 40), UART 0 to 4 (SPI 41 to 45), I2C 0 to 2 (SPI 34 to 36), USB (SPI 53 to 57), watchdog, GPU (SPI 62 to 68), DMA, and the reserved ranges.
 - The kernel image, the appended-device-tree path and `init` boot under QEMU's `orangepi-pc` (a different SoC with the same Cortex-A7 core).
 
-Not checked, and the places a first boot can disagree:
+Settled since the first boot: the CPU, PSI, AHB3 and APB muxes are two bits wide with four parents, as the A50 datasheet says (the driver had three bits and a fifth parent; `patches/0002` follows the datasheet, and the live registers agreed); the microSD slot works; the log of a dead kernel reads back from Android through ramoops.
 
-1. (Settled 2026-12-22.) The CPU, PSI, AHB3 and APB muxes are two bits wide with four parents, as the A50 datasheet says; the driver had three bits and a fifth parent (the vendor driver lists `pll_24m` there). `patches/0002` now follows the datasheet, and the live registers agreed.
-2. The framebuffer's pixel order (`a8r8g8b8` assumed). Wrong colours would show it.
-3. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table); no serial adapter has been tried, so the log goes to the screen and ramoops only.
-4. The microSD slot works (2026-12-22): card-detect PF6, card power PH11, both from the stock device tree. See [the system on the SD card](#the-system-on-the-sd-card).
-5. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled) and the USB PHY (A100-like, same addresses).
-6. Whether the PLL enable bit is 31 alone (the vendor driver) or also needs an output-enable bit 27 as on the A100.
-7. Whether the old kernel's ramoops layout and the mainline one agree, so the log can be read from Android.
-8. Everything that is not the clock, pin and device-tree code: the real display engine, backlight, Wi-Fi, audio and sensors have no mainline support yet.
+Still not checked:
+
+1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
+2. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled).
+3. Wi-Fi, audio, sensors, the battery and the power button have no mainline support yet.
 
 ## What is missing for Cheip OS, in order
 
@@ -166,7 +162,7 @@ Not checked, and the places a first boot can disagree:
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
 | 2 | Root filesystem | Alpine on the microSD card (2026-12-22) | turn it into a postmarketOS install with Cheip on it |
-| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget works; ECM and RNDIS are in the kernel | a network function (`ecm` or `rndis`) next to the serial one, then `ssh` |
+| 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget and a CDC NCM network adapter next to it; `ssh` on Alpine | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | works in regulator-only mode (2026-12-22) | the interrupt (power key, plug events) goes through the arisc; the battery and charger classes need that or polling |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | `simpledrm` on the bootloader framebuffer; Cheip's shell renders in software there | not needed for the first Cheip boot, but there is no screen-off and no brightness without it. The vendor code (`lowlevel_v2x`) describes a DE2-style engine: one display, 4 channels (1 video + 3 UI), scalers, LCD output only. That is the shape of the A64's mixer 0, which mainline's `sun8i-mixer` and `sun4i-tcon` already drive; the live device tree maps blocks at `0x01000000` (engine), `0x06510000` and `0x06511000` (TCON top and TCON LCD0, order not checked), `0x06504000` (DSI) and `0x01400000`. So the work looks like new compatible entries plus the clock and reset wiring, not a new driver. Not verified: nothing was run, and the register blocks were matched by address only. |
