@@ -193,7 +193,7 @@ Still not checked:
 
 1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
 2. The DMA controller (`sun50i-a100-dma` is the closest match) has only moved audio, see [Sound](#sound-2026-12-23).
-3. Sensors have no mainline support yet.
+3. The volume keys, the accelerometer's orientation and headphone detection have not been tried by hand.
 
 ## Display (2026-12-23)
 
@@ -254,7 +254,8 @@ tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
 - There is only a right ADC, so without `Reverse Stereo` a mono recording is silent.
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
 - Mono playback needs the card's `dai-tdm-slot-num = <2>`; without it, mono ran at half rate.
-- Not done: the headphone jack (no detection, and the speaker amplifier follows the headphone output), and the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
+- Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23); plugging in has not been tried.
+- Not done: the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
 
 ## Wi-Fi (2026-12-23)
 
@@ -281,6 +282,29 @@ tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
 tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password
 ```
 
+## Volume keys and accelerometer
+
+`patches/x-inputs/`. The volume keys are not on the LRADC: they are a resistor ladder on channel 0 of the general-purpose ADC (`0x05070000`, SPI 0), 90 mV for Volume + and 260 mV for Volume −, about 1.8 V at rest. The stock kernel reads them with `sunxi-gpadc` (`/proc/interrupts` counted its line and none for the LRADC, and `sys_config.fex` `[gpadc]` has the two voltages). Mainline's D1 driver (`sun20i-gpadc-iio`) has the same registers, and `adc-keys` polls it every 50 ms.
+
+The accelerometer is an SC7A20 on I2C1 at `0x19` (PH2, PH3), which mainline's `st_accel` knows. The stock system polls it, so the node has no interrupt. Its mount matrix maps the chip to the panel's native landscape orientation.
+
+After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Not checked yet: key presses, and the mount matrix, which needs the tablet tilted.
+
+## Bluetooth
+
+The XR829's Bluetooth side is a second interface: UART1 with flow control on PG6 to PG9, its reset on PL2 and its wake line on PL4. It is powered and enabled with the Wi-Fi side. `patches/xr829-bt/` adds the UART, an `rfkill-gpio` for the reset, and holds the wake line high. The chip needs its firmware (`fw_xr829_bt.bin`) before it speaks HCI: `bluetooth/xr829-bt.c` sends it through the chip's boot ROM and hands the UART to `hci_uart`. The ROM's protocol is taken from Xradio's `hciattach_xradio.c` (GPL-2.0-or-later, in [sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os)). The process has to stay alive: `hci0` goes when it exits.
+
+```
+bash devices/multilaser-m9s-go/mainline/bluetooth/build.sh         # -> $HOME/a50/out/bluetooth/bt.tar
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive push <path to bt.tar> /bt.tar
+tablet-revive shell --file devices/multilaser-m9s-go/mainline/bluetooth/scan.sh
+```
+
+The chip holds no Bluetooth address, so `xr829-bt` makes up a locally administered one at each start; `-a` sets a fixed one.
+
+Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Not tested: pairing, audio, and Bluetooth while Wi-Fi is in use.
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -292,8 +316,8 @@ tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima`; the Cheip shell runs without it | enable if the software renderer is too slow |
-| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot, then Bluetooth |
-| 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
+| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and [Bluetooth](#bluetooth) come up; no video decode | a mixer setup and `xr829-bt` started at boot; try keys, rotation and headphones by hand |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.
