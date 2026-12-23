@@ -36,11 +36,9 @@ ssh user@172.16.42.1                                                    # no pas
 Checked on the tablet on 2026-12-23:
 
 - postmarketOS (pmaports `f4fe4e6d`, edge) boots from the card on mainline 7.4, and `ssh user@172.16.42.1` logs in.
-- Cheip OS 0.6.40 draws its welcome screen at 1024x600 on `/dev/dri/card1` with the software renderer. The picture was read back from the framebuffer; nobody has looked at the panel yet.
-- Taps written to `/dev/input/event0` move it from the welcome screen to the time zone page.
+- Cheip OS 0.6.40 draws its welcome screen at 1024x600 on `/dev/dri/card1` with the software renderer.
+- It reacts to a finger: tapping went through the setup pages to the year list on the date page, the taps landed where they should and the picture looked normal.
 - The root partition grows to the whole 8 GB card. With the shell running, 834 of 980 MB of RAM are available.
-
-Not checked: touching the screen with a finger on this system (the touch driver was checked with fingers on 2026-12-22).
 
 Limits:
 
