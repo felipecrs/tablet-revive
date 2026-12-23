@@ -3,7 +3,7 @@
  * Self-check for binder64.ko, run as root: binder-test [name]   (default binder64)
  *
  * A child calls the parent, which is the context manager, with a file descriptor and a
- * scatter-gather buffer, and the parent replies. Then the shrinker frees the parent's pages.
+ * scatter-gather buffer, and the parent gets the child's SELinux label with the call and replies. Then the shrinker frees the parent's pages.
  * Uses the 64-bit protocol, as Android 8 and later do on a 64-bit binder driver.
  */
 #include <sys/types.h> /* binder.h uses pid_t and uid_t */
@@ -59,7 +59,7 @@ static void send(int fd, uint32_t cmd, const void *arg, size_t size)
 }
 
 /* read until the wanted return arrives */
-static void wait_for(int fd, uint32_t want, struct binder_transaction_data *tr)
+static void wait_for(int fd, uint32_t want, void *out, size_t size)
 {
 	for (;;) {
 		uint8_t buf[256], *p = buf;
@@ -71,9 +71,10 @@ static void wait_for(int fd, uint32_t want, struct binder_transaction_data *tr)
 			memcpy(&cmd, p, sizeof(cmd));
 			p += sizeof(cmd);
 			CHECK(cmd != BR_FAILED_REPLY && cmd != BR_DEAD_REPLY && cmd != BR_ERROR);
+			CHECK(cmd != BR_TRANSACTION); /* one without the label */
 			if (cmd == want) {
-				if (tr)
-					memcpy(tr, p, sizeof(*tr));
+				if (out)
+					memcpy(out, p, size);
 				return;
 			}
 			p += _IOC_SIZE(cmd);
@@ -111,7 +112,7 @@ static void client(const char *name)
 	sg.transaction_data.data.ptr.offsets = U(offsets);
 	sg.buffers_size = (sizeof(TEXT) + 7) & ~7;
 	send(fd, BC_TRANSACTION_SG, &sg, sizeof(sg));
-	wait_for(fd, BR_REPLY, &reply);
+	wait_for(fd, BR_REPLY, &reply, sizeof(reply));
 	CHECK(reply.data_size == sizeof(answer));
 	memcpy(&answer, (void *)(uintptr_t)reply.data.ptr.buffer, sizeof(answer));
 	CHECK(answer == 1234);
@@ -121,12 +122,15 @@ static void client(const char *name)
 int main(int argc, char **argv)
 {
 	const char *name = argc > 1 ? argv[1] : "binder64";
-	struct flat_binder_object manager = { .flags = FLAT_BINDER_FLAG_ACCEPTS_FDS };
+	struct flat_binder_object manager = {
+		.flags = FLAT_BINDER_FLAG_ACCEPTS_FDS | FLAT_BINDER_FLAG_TXN_SECURITY_CTX,
+	};
+	struct binder_transaction_data_secctx in;
 	struct binder_transaction_data tr, reply = { 0 };
 	const struct binder_fd_object *file;
 	const struct binder_buffer_object *text;
 	static const uint32_t answer = 1234;
-	char got[4];
+	char got[4], label[128];
 	int fd, status, drop;
 	pid_t child;
 
@@ -143,7 +147,11 @@ int main(int argc, char **argv)
 		_exit(0);
 	}
 
-	wait_for(fd, BR_TRANSACTION, &tr);
+	wait_for(fd, BR_TRANSACTION_SEC_CTX, &in, sizeof(in));
+	tr = in.transaction_data;
+	CHECK(in.secctx && !strncmp((const char *)(uintptr_t)in.secctx, "u:r:", 4));
+	/* a copy: the buffer it is in is freed below */
+	snprintf(label, sizeof(label), "%s", (const char *)(uintptr_t)in.secctx);
 	CHECK(tr.code == 42 && tr.sender_pid == child);
 	file = (void *)(uintptr_t)tr.data.ptr.buffer;
 	text = (const void *)(file + 1);
@@ -156,12 +164,13 @@ int main(int argc, char **argv)
 	reply.data_size = sizeof(answer);
 	reply.data.ptr.buffer = U(&answer);
 	send(fd, BC_REPLY, &reply, sizeof(reply));
-	wait_for(fd, BR_TRANSACTION_COMPLETE, NULL);
+	wait_for(fd, BR_TRANSACTION_COMPLETE, NULL, 0);
 	CHECK(waitpid(child, &status, 0) == child && status == 0);
 
 	/* the freed pages are on the shrinker's list now; make the kernel reclaim them */
 	drop = open("/proc/sys/vm/drop_caches", O_WRONLY);
 	CHECK(drop >= 0 && write(drop, "2", 1) == 1);
-	printf("PASS %s: protocol 8, call, fd, buffer, reply, shrink\n", name);
+	printf("PASS %s: protocol 8, call, label %s, fd, buffer, reply, shrink\n", name,
+	       label);
 	return 0;
 }

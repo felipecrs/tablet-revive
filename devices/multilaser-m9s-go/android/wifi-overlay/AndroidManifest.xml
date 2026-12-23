@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12's form of ../../overlay (same value): the Wi-Fi settings moved to the Wi-Fi module.
+     No condition on the vendor: boot/prepare.sh puts this in an image made for this tablet only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        package="me.phh.treble.overlay.multilaser.m9sgo.wifi"
+        android:versionCode="1"
+        android:versionName="1.0">
+    <application android:hasCode="false" />
+    <overlay android:targetPackage="com.android.wifi.resources"
+            android:targetName="WifiCustomization"
+            android:priority="817"
+            android:isStatic="true" />
+</manifest>

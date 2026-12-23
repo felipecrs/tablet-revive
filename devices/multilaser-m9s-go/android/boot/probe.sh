@@ -25,7 +25,12 @@ section touch
 getevent -pl | grep -E "name:|ABS_MT_POSITION"
 dumpsys input | grep -E "Classes:|TouchInputMapper|DisplayViewport" | head -12
 
+section "web engine"
+dumpsys webviewupdate | grep -m1 "Current WebView package"
+
 section wifi
+# false: no scans for a better access point while connected
+cmd overlay lookup com.android.wifi.resources com.android.wifi.resources:bool/config_wifi_framework_enable_associated_network_selection
 cmd wifi set-wifi-enabled enabled
 sleep 15
 cmd wifi start-scan

@@ -1,9 +1,9 @@
 #!/bin/bash
 # Make the system image the boot test mounts, from the system.img that ../userspace/prepare.sh
 # made: VNDK 27 for the Android 8.1 vendor, m9s.rc and the tablet's device permissions. On Linux or in WSL,
-# with e2fsprogs and python3.
+# with e2fsprogs, python3 and Docker.
 #
-#   prepare.sh <system.img> <vndk dir> <healthd dir> <out dir>
+#   prepare.sh <system.img> <vndk dir> <healthd dir> <webview.apk> <out dir>
 #
 # <vndk dir> holds shared/{vndk-core,vndk-sp} (AOSP prebuilts/vndk/v27,
 # arm64/arch-arm-armv7-a-neon) and etc/ with llndk.libraries.27.txt and vndksp.libraries.27.txt
@@ -13,18 +13,22 @@
 #
 # <healthd dir> holds, from the installed Android (Android 10): healthd (/system/bin, root only),
 # android.hardware.health@1.0.so (/system/lib) and manifest_healthd.xml (/system/etc/vintf/manifest).
+#
+# <webview.apk> replaces the image's WebView (95): Chromium's prebuilt from AOSP, the one the
+# installed Android got (../../README.md), so `adb pull /system/product/app/webview/webview.apk`.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 vndk=$(realpath "$2")
 healthd=$(realpath "$3")
+webview=$(realpath "$4")
 tmp=$(mktemp -d "$HOME/boot-image.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 img=$tmp/system.img
 cp --sparse=always "$1" "$img"
 
 # the GSI shares equal blocks between files, which debugfs can't write around
-truncate -s +256M "$img"
+truncate -s +384M "$img"
 resize2fs "$img" >/dev/null 2>&1
 e2fsck -fy -E unshare_blocks "$img" >/dev/null || [ $? -le 1 ]
 
@@ -52,6 +56,7 @@ printf '\x0a\x14com.android.vndk.v27\x10\x01' >"$tmp/apex_manifest.pb"
 cp "$vndk"/etc/{llndk,vndksp}.libraries.27.txt "$tmp/"
 
 cmds=$tmp/debugfs
+written=$tmp/written
 label() { # <path in the image> <mode> <file|lib>
 	printf 'set_inode_field %s mode %s\nset_inode_field %s uid 0\nset_inode_field %s gid 0\nea_set -f %s %s security.selinux\n' \
 		"$1" "$2" "$1" "$1" "$tmp/$3" "$1" >>"$cmds"
@@ -62,6 +67,7 @@ dir() {
 }
 file() { # <host file> <path in the image> <file|lib>
 	printf 'cd %s\nwrite %s %s\ncd /\n' "${2%/*}/" "$1" "${2##*/}" >>"$cmds"
+	printf '%s %s\n' "$1" "$2" >>"$written"
 	label "$2" 0100644 "$3"
 }
 
@@ -113,15 +119,34 @@ END
 echo "rm $matrix" >>"$cmds"
 file "$tmp/compatibility_matrix.3.xml" "$matrix" file
 
-# debugfs exits 0 whatever happens, so its messages are the check
+webview_dir=/system/product/app/webview
+printf 'rm %s\n' "$webview_dir/webview.apk" >>"$cmds"
+# code compiled ahead from the old WebView, if the image ships any, would not match
+for f in $(debugfs -R "ls -p $webview_dir/oat/arm" "$img" 2>/dev/null | awk -F/ '$6 ~ /dex$|art$/ {print $6}'); do
+	printf 'rm %s\n' "$webview_dir/oat/arm/$f" >>"$cmds"
+done
+file "$webview" "$webview_dir/webview.apk" file
+
+debugfs -R "cat /system/framework/framework-res.apk" "$img" >"$tmp/framework-res.apk" 2>/dev/null
+"$here/../wifi-overlay/build.sh" "$tmp/framework-res.apk" "$tmp/wifi-overlay.apk"
+file "$tmp/wifi-overlay.apk" /system/product/overlay/treble-overlay-multilaser-m9sgo-wifi.apk file
+
+# debugfs exits 0 whatever happens: check its messages, and each file it wrote, since it says nothing
+# when the image fills up
 debugfs -w -f "$cmds" "$img" >"$tmp/log" 2>&1
 if grep -vE '^(debugfs|Allocated inode|$)' "$tmp/log"; then
 	echo "debugfs failed" >&2
 	exit 1
 fi
+while read -r host path; do
+	debugfs -R "cat $path" "$img" 2>/dev/null | cmp -s - "$host" || {
+		echo "$path is not what was written (is the image full?)" >&2
+		exit 1
+	}
+done <"$written"
 e2fsck -fn "$img" >/dev/null
 libs=$(debugfs -R "ls -p $apex/lib" "$img" 2>/dev/null | grep -c '\.so')
 echo "VNDK 27: $libs libraries, and $(debugfs -R "ls -p $apex/lib/hw" "$img" 2>/dev/null | grep -c '\.so') in hw/"
-mkdir -p "$4"
-cp --sparse=never "$img" "$4/system.img"
-ls -l "$4"
+mkdir -p "$5"
+cp --sparse=never "$img" "$5/system.img"
+ls -l "$5"

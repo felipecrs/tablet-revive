@@ -227,8 +227,12 @@ static void copy_kernel_log(void)
 		pause();
 }
 
-/* starts a program of the newer Android, whose root is init's once it has switched */
-static pid_t in_android(int in, int out, const char *const argv[])
+/*
+ * Starts a program of the newer Android, whose root is init's once it has switched. With a domain,
+ * in that SELinux domain: under an enforcing policy the services answer `su`, as with adb root, and
+ * not the domain this process is left in.
+ */
+static pid_t in_android(int in, int out, const char *const argv[], const char *domain)
 {
 	pid_t pid = fork();
 
@@ -240,6 +244,12 @@ static pid_t in_android(int in, int out, const char *const argv[])
 		dup2(in, 0);
 	dup2(out, 1);
 	dup2(out, 2);
+	if (domain) {
+		int exec = open("/proc/self/attr/exec", O_WRONLY | O_CLOEXEC);
+
+		if (exec < 0 || write(exec, domain, strlen(domain)) < 0)
+			say("FAILED to set the domain of ", argv[0]);
+	}
 	execv(argv[0], (char *const *)argv);
 	_exit(127);
 }
@@ -253,7 +263,7 @@ static long property_number(const char *name)
 
 	if (pipe(pipes))
 		return 0;
-	pid = in_android(-1, pipes[1], argv);
+	pid = in_android(-1, pipes[1], argv, NULL);
 	close(pipes[1]);
 	if (read(pipes[0], got, sizeof(got) - 1) < 0)
 		got[0] = 0;
@@ -263,10 +273,10 @@ static long property_number(const char *name)
 }
 
 /* one command's output in a file; a hung command must not hold up the reboot */
-static void save(const char *file, const char *const argv[], int in, int seconds)
+static void save(const char *file, const char *const argv[], int in, int seconds, const char *domain)
 {
 	int out = create(file, O_TRUNC), i;
-	pid_t pid = in_android(in, out, argv);
+	pid_t pid = in_android(in, out, argv, domain);
 
 	close(out);
 	for (i = 0; i < seconds * 10; i++) {
@@ -286,7 +296,7 @@ static void probe(void)
 	if (script < 0)
 		return;
 	say("probing what works", "");
-	save("probe.txt", sh, script, 180);
+	save("probe.txt", sh, script, 180, "u:r:su:s0");
 	close(script);
 }
 
@@ -298,8 +308,19 @@ static long uptime(void)
 	return now.tv_sec;
 }
 
-/* keeps logcat, waits for the boot to complete or for the deadline, saves the state, reboots */
-static void collect(long deadline)
+/* a number given on the kernel command line as <name>=, or the default */
+static long given(const char *name, long otherwise)
+{
+	const char *found = strstr(command_line(), name);
+
+	return found ? atol(found + strlen(name)) : otherwise;
+}
+
+/*
+ * Keeps logcat, waits for the boot to complete or for the deadline, leaves the booted Android up for
+ * `linger` seconds (longer for a person to try it), saves the state, reboots.
+ */
+static void collect(long deadline, long linger)
 {
 	static const char *const logcat[] = { "/system/bin/logcat", "-b", "all", NULL };
 	static const char *const getprop[] = { "/system/bin/getprop", NULL };
@@ -313,14 +334,14 @@ static void collect(long deadline)
 	/* appended to below, so that logcat can be restarted; not onto the last run's */
 	unlink(OUT_DIR "/logcat.txt");
 
-	while (uptime() - start < deadline && (!booted || uptime() - booted < 90)) {
+	while (uptime() - start < deadline && (!booted || uptime() - booted < linger)) {
 		sleep(5);
 		if (access("/proc/1/root/dev/socket/logdr", F_OK))
 			continue; /* init has not switched root, or logd is not up */
 		if (!log || waitpid(log, NULL, WNOHANG) == log) {
 			int out = create("logcat.txt", O_APPEND);
 
-			log = in_android(-1, out, logcat);
+			log = in_android(-1, out, logcat, NULL);
 			close(out);
 		}
 		if (!booted && property_number("sys.boot_completed") == 1) {
@@ -333,11 +354,11 @@ static void collect(long deadline)
 			break;
 	}
 	say(booted ? "saving the state" : "no boot_completed", "");
-	save("getprop.txt", getprop, -1, 30);
-	save("ps.txt", ps, -1, 30);
-	save("meminfo.txt", meminfo, -1, 30);
-	save("blocks.txt", blocks, -1, 30);
-	save("screen.png", screen, -1, 30);
+	save("getprop.txt", getprop, -1, 30, NULL);
+	save("ps.txt", ps, -1, 30, NULL);
+	save("meminfo.txt", meminfo, -1, 30, NULL);
+	save("blocks.txt", blocks, -1, 30, NULL);
+	save("screen.png", screen, -1, 30, "u:r:su:s0");
 	clear_recovery_command();
 	reboot_now("done");
 }
@@ -345,8 +366,7 @@ static void collect(long deadline)
 /* children that keep the logs and reboot in the end, whatever the newer Android does */
 static void watch_boot(void)
 {
-	const char *given = strstr(command_line(), "m9s.deadline=");
-	long deadline = given ? atol(given + strlen("m9s.deadline=")) : BOOT_DEADLINE_S;
+	long deadline = given("m9s.deadline=", BOOT_DEADLINE_S), linger = given("m9s.linger=", 90);
 	struct sigaction last_resort = { .sa_handler = boot_deadline };
 
 	if (fork())
@@ -356,7 +376,7 @@ static void watch_boot(void)
 	/* should a command hang the collector */
 	sigaction(SIGALRM, &last_resort, NULL);
 	alarm(deadline + 200);
-	collect(deadline);
+	collect(deadline, linger);
 }
 
 static void attach(const char *image, const char *loop, int mode)
@@ -408,6 +428,27 @@ static void protect_nand(void)
 		}
 		snprintf(path, sizeof(path), "/dev/nand0p%d", i);
 	}
+}
+
+/*
+ * The test's processes stay in the `kernel` domain. Make that one permissive, and no other, so that an
+ * enforcing boot shows what Android itself is refused. init compiles the policy from these files.
+ */
+static void free_the_test(void)
+{
+	static const char path[] = "/newroot/system/etc/selinux/plat_sepolicy.cil";
+	static char buffer[65536];
+	int from = open(path, O_RDONLY | O_CLOEXEC);
+	int to = open("/plat_sepolicy.cil", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	ssize_t n;
+
+	must(from < 0 || to < 0, "copying the SELinux policy");
+	while ((n = read(from, buffer, sizeof(buffer))) > 0)
+		must(write(to, buffer, n) != n, "copying the SELinux policy");
+	must(n < 0 || dprintf(to, "\n(typepermissive kernel)\n") < 0, "copying the SELinux policy");
+	close(from);
+	close(to);
+	must(mount("/plat_sepolicy.cil", path, NULL, MS_BIND, NULL), "replacing the SELinux policy");
 }
 
 /*
@@ -463,9 +504,11 @@ static void boot_android(void)
 	 * The vendor's fstab names the installed Android's data partition: the test's mounts data.img
 	 * instead and knows no misc and no SD card, so Android cannot touch them
 	 */
-	if (!installed)
+	if (!installed) {
 		must(mount("/fstab", "/newroot/vendor/etc/fstab.sun8iw15p1", NULL, MS_BIND, NULL),
 		     "replacing the vendor's fstab");
+		free_the_test();
+	}
 	must(load_binder(), "no 64-bit binder");
 
 	umask(0);
