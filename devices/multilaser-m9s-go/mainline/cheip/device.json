@@ -13,10 +13,10 @@
     "audio",
     "battery",
     "charging",
-    "power-key"
+    "power-key",
+    "gpu"
   ],
   "missing": [
-    "gpu",
     "bluetooth",
     "volume-keys",
     "rotation",

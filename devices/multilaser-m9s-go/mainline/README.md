@@ -15,7 +15,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Clock driver `ccu-sun8i-a50` (PLLs, buses, MMC, UART, I2C, SPI, USB, DE/TCON, GPU, VE, audio gates and resets) | `patches/0001`, `0002` | compiles (kernel 7.4.0, gcc 15.2); 70 of the vendor's 109 registers sit at the same offset as the A100's CCU |
 | Pin controllers (`PB`..`PH` and the `PL` bank), 93 + 13 pins | `patches/0003` | compiles; tables converted mechanically from the vendor `pinctrl-sun8iw15p1` |
 | Device tree: SoC `sun8i-a50.dtsi` and the tablet `sun8i-a50-multilaser-m9s-go.dts` | `patches/0004`, `0006` | compiles without warnings |
-| Config fragment `a50.config` on top of `sunxi_defconfig` | `patches/0005` | builds a 6.5 MB `zImage` |
+| Config fragment `a50.config` on top of `sunxi_defconfig` | `patches/0005` | builds a 9 MB `zImage` (2026-12-23) |
 | Test `init`: shows the kernel, CPUs, memory and shell address on the screen, logs what the kernel found to the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |

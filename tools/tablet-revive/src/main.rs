@@ -248,7 +248,7 @@ enum Cmd {
     },
     /// Let go of the tablet
     Unlock { owner: String },
-    /// Join your Wi-Fi from the test kernel (load its driver first): asks for the name and password
+    /// Join your Wi-Fi from the test kernel (load its driver first) or the card's system
     WifiJoin {
         /// The mainline folder, with wifi/join.sh (default: the device's mainline/)
         dir: Option<PathBuf>,

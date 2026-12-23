@@ -1,5 +1,5 @@
-//! Join a Wi-Fi network from the test kernel: the name and password are typed here, and only the
-//! derived WPA2 key leaves this program.
+//! Join a Wi-Fi network from the test kernel or the system on the card: the name and password are
+//! typed here, and only the derived WPA2 key leaves this program.
 
 use std::io::{Write, stdin, stdout};
 use std::path::Path;

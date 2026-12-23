@@ -27,8 +27,8 @@ index 000000000..4460a4fe8
 +CONFIG_ARM_APPENDED_DTB=y
 +# CONFIG_ARM_ATAG_DTB_COMPAT is not set
 +
-+# Text on the screen from the bootloader's framebuffer, through a DRM device (Cheip's shell
-+# renders in software on simpledrm) and the console on top of it.
++# Text on the screen from the bootloader's framebuffer, through a DRM device, and the console
++# on top of it. The display driver (patches/display/) takes over once it has probed.
 +CONFIG_DRM=y
 +CONFIG_DRM_SIMPLEDRM=y
 +CONFIG_DRM_FBDEV_EMULATION=y

@@ -21,7 +21,7 @@ tablet-revive boot                        # build and run from RAM with fastboot
 tablet-revive dev                         # rebuild in Docker and kexec
 tablet-revive android                     # back to Android, and wait until it has booted
 tablet-revive ask 'Press power' --until key   # show it on the tablet's screen, wait for it
-tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel
+tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel or the card's system
 tablet-revive card --yes                  # build the SD card system and write it (erases the card); --cheip for Cheip OS
 tablet-revive check                       # checkpatch and device tree schemas
 tablet-revive decompile driver.ko function   # zword, then Ghidra where zword has gaps

@@ -2,6 +2,7 @@
 # check that the internet answers. On the test kernel, after wifi/scan.sh loaded the driver; on the
 # system on the SD card, which loads it at boot, the network is saved in NetworkManager.
 # Network names and MAC addresses are never printed.
+trap 'rm -f /wpa.conf' EXIT # it holds the key, and on the card it would stay
 [ -d /sys/class/net/wlan0 ] || { echo "no wlan0: load the driver first (wifi/scan.sh)"; exit 1; }
 
 # /wpa.conf holds the name in hex and the derived key, never the password
