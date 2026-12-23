@@ -93,10 +93,13 @@ command -v ccache >/dev/null && cc="ccache $cc"
 kmake() { make CC="$cc" "$@"; }
 # Configure only when an input changed: it costs more than a small incremental build.
 stamp=$out/config.stamp
+# what Cheip OS (cheip/) needs on top of the port's own options
+extra=$here/cheip/kernel/config-additions
 if [ ! -f .config ] || [ ! -f "$stamp" ] || [ arch/arm/configs/a50.config -nt "$stamp" ] ||
+	[ "$extra" -nt "$stamp" ] ||
 	[ arch/arm/configs/sunxi_defconfig -nt "$stamp" ] || [ "$here/build.sh" -nt "$stamp" ]; then
 	kmake -s sunxi_defconfig
-	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config >/dev/null
+	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config "$extra" >/dev/null
 	scripts/config --set-str INITRAMFS_SOURCE "$out/initramfs/list"
 	kmake -s olddefconfig
 	touch "$stamp"

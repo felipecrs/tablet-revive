@@ -1,0 +1,22 @@
+# Kernel options Cheip OS (postmarketOS) uses, on top of the port's a50.config.
+# mainline/build.sh merges this file.
+
+# compressed swap in RAM: the tablet has 1 GB
+CONFIG_ZSMALLOC=y
+CONFIG_ZRAM=y
+CONFIG_ZRAM_BACKEND_LZ4=y
+
+# file portal, containers, VPNs and images
+CONFIG_FUSE_FS=y
+CONFIG_OVERLAY_FS=y
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_TUN=y
+
+# Wi-Fi and Bluetooth switches in the shell
+CONFIG_RFKILL=y
+
+# USB file transfer (MTP), switched on in the shell's settings
+CONFIG_USB_CONFIGFS_F_FS=y
+
+# per-user device permissions from udev
+CONFIG_TMPFS_POSIX_ACL=y
