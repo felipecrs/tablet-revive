@@ -1,0 +1,46 @@
+From c84df80d7319587c43584f524cb0d417a714fd94 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 11:57:40 -0300
+Subject: [PATCH 5/7] clk: sunxi-ng: a50: divide the AXI clock by three
+
+boot0 sets the AXI divider to two and U-Boot leaves it there. The vendor
+runs every CPU operating point with three.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/clk/sunxi-ng/ccu-sun8i-a50.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+index ae6d0fe62..99f42fe22 100644
+--- a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+@@ -893,6 +893,8 @@ static struct ccu_mux_nb sun8i_a50_cpu_nb = {
+ 	.bypass_index   = 0, /* index of dcxo24M */
+ };
+ 
++#define SUN8I_A50_CPUX_AXI_REG		0x500
++
+ static int sun8i_a50_ccu_probe(struct platform_device *pdev)
+ {
+ 	void __iomem *reg;
+@@ -930,6 +932,16 @@ static int sun8i_a50_ccu_probe(struct platform_device *pdev)
+ 		writel(val, reg + sun8i_a50_usb2_clk_regs[i]);
+ 	}
+ 
++	/*
++	 * The boot loader leaves AXI at half the CPU clock. The vendor's
++	 * operating points all divide it by three, and at 1512 MHz half would
++	 * be 756 MHz, so set that before anything can raise the CPU clock.
++	 */
++	val = readl(reg + SUN8I_A50_CPUX_AXI_REG);
++	val &= ~GENMASK(1, 0);
++	val |= 2;
++	writel(val, reg + SUN8I_A50_CPUX_AXI_REG);
++
+ 	ret = devm_sunxi_ccu_probe(&pdev->dev, reg, &sun8i_a50_ccu_desc);
+ 	if (ret)
+ 		return ret;
+-- 
+2.56.1
+
