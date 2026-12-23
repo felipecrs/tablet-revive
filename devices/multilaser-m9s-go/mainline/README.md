@@ -232,7 +232,7 @@ Mainline has no driver for it. `wifi/` builds the vendor driver out of tree, as 
 
 Not chosen: [YuzukiHD/Xradio-XR829](https://github.com/YuzukiHD/Xradio-XR829) (the older vendor driver, with its own copy of `mac80211`), [fifteenhex/xradio](https://github.com/fifteenhex/xradio) (XR819 only), and mainline `cw1200`. The XR819 is being added to `cw1200` ([series v3](https://lkml.iu.edu/2612.0/04858.html), 2026-12-02). Once the XR829 follows, that is the way upstream.
 
-Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the firmware loaded, `wlan0` came up and a scan heard 2 networks (-26 and -27 dBm, both on 2447 MHz), as many as Android lists in the same spot. Joining a network was not tried.
+Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the firmware loaded, `wlan0` came up and a scan heard 2 networks (-26 and -27 dBm, both on 2447 MHz), as many as Android lists in the same spot. It joined a WPA2 network the same day: DHCP, DNS and 10 of 10 pings of 1400 bytes to the internet. That network's router answers pings to itself with "destination unreachable", so test against something past it. A 10 MB download did not finish within 80 s; why is not known yet.
 
 The chip needs the 32 kHz clock, against which it measures its 24 MHz reference ([datasheet](../README.md#manuals-and-protocols) §4). With the RTC's output gated (`LOSC_OUT_GATING`, `0x07000060` = 0) and the module power-cycled, the firmware never woke (`-110`). The first test only worked because Android had left the output on, so `patches/wifi/` adds the RTC and hands its `osc32k-out` to the power sequence. With those patches, a kernel started by `kexec` with the output gated turns it on again, and `wlan0` comes up.
 
@@ -246,6 +246,7 @@ bash devices/multilaser-m9s-go/mainline/wifi/build.sh             # -> $HOME/a50
 CARD_ROOT=0 tablet-revive boot devices/multilaser-m9s-go/mainline # stays in RAM, the card untouched
 tablet-revive push <path to wifi.tar> /wifi.tar
 tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
+tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password
 ```
 
 ## What is missing for Cheip OS, in order
@@ -259,7 +260,7 @@ tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
-| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | join a network, a stable MAC address, load the module at boot, then Bluetooth |
+| 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | the download speed, a stable MAC address, load the module at boot, then Bluetooth |
 | 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
 | 10 | Cheip packaging | none | a `devices/multilaser-m9s-go` folder as in Cheip's [`samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte): `device.json`, `APKBUILD`, `kernel/` with these patches and the config. The boot image goes in the 32 MB `boot` partition. |
 
