@@ -142,8 +142,10 @@ fn wait_state(name: &str, timeout: Duration) -> Result<bool> {
 /// state that is checked (USB id, `fastboot getvar`, `sys.boot_completed`), never on a timer alone.
 pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     let (new_id, old_id) = (boot_image_id(o.image)?, boot_image_id(o.rollback)?);
+    // on `recovery` the two may be one file: that is putting the stock image back, and a bad
+    // recovery image never stops Android from booting
     ensure!(
-        new_id != old_id,
+        new_id != old_id || o.partition == "recovery",
         "image and rollback are the same file content; the rollback must be the stock image"
     );
     let state = adb(o.serial, &["get-state"])?;
