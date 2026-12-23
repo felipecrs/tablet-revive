@@ -1,10 +1,10 @@
-From 012c266323a2745cbb0ae97d4536611d9359533f Mon Sep 17 00:00:00 2001
+From 6403a4efad0184bc3203f9854fd571c101011c6e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 16:12:36 -0300
 Subject: [PATCH 09/12] ARM: dts: sun8i-a50: add I2C0 and the M9S-Go
  touchscreen
 
-The stock tree's ctp node: a Silead GSL1680 at 0x40 on the first I2C bus, interrupt on PH8, shutdown on PH9, supplied by the AXP223's ldo_io0 (vcc-ctp) at 3.3 V, with the 7-inch firmware (800 x 480, X and Y exchanged). The firmware blob is the vendor driver's array and is not part of this patch.
+The stock tree's ctp node: a Silead GSL1680 at 0x40 on the first I2C bus, interrupt on PH8, shutdown on PH9, supplied by the AXP223's ldo_io0 (vcc-ctp) at 3.3 V, with the firmware the vendor calls "7inch" (800 x 480, X and Y exchanged). The firmware blob is the vendor driver's array and is not part of this patch.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
@@ -14,7 +14,7 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  3 files changed, 56 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index 73109ab9d..03588f82f 100644
+index ffede595d..eb47d2961 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 @@ -86,6 +86,50 @@ &r_rsb {
@@ -41,7 +41,7 @@ index 73109ab9d..03588f82f 100644
 +
 +/*
 + * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
-+ * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware.
++ * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), the firmware the vendor calls "7inch".
 + * The chip's own space is 960 x 640: the vendor module's config array for this
 + * panel (gsl_config_data_id_1680_7inch) has drv_num 15 and sen_num 10, and its
 + * driver scales 15*64 x 10*64 to the stock tree's 800 x 480 (and then exchanges
@@ -69,7 +69,7 @@ index 73109ab9d..03588f82f 100644
  };
  
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index e292af15f..6d2931c8e 100644
+index 0e7e277a6..b716f07c3 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 @@ -229,6 +229,12 @@ mmc1_pins: mmc1-pins {

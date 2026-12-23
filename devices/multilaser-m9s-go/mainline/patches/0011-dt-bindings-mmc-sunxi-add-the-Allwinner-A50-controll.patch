@@ -1,4 +1,4 @@
-From 7a312774cab14804f1c53b0ec8316f0d86940b8e Mon Sep 17 00:00:00 2001
+From f4b0ce545af3392dc564d24c812931087d0d419f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:16:00 -0300
 Subject: [PATCH 11/12] dt-bindings: mmc: sunxi: add the Allwinner A50

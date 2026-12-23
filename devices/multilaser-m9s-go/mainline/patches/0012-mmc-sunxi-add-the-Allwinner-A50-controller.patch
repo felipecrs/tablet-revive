@@ -1,4 +1,4 @@
-From 6d642d6f05f3bd89369f074222b7f163bac5b262 Mon Sep 17 00:00:00 2001
+From 1947e2036ae823ac15b5eb327c45bd80566bcb9f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:16:01 -0300
 Subject: [PATCH 12/12] mmc: sunxi: add the Allwinner A50 controller

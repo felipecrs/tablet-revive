@@ -1,4 +1,4 @@
-From a35ef15d9de5d7ef3f910aaa0191ae3d4d1d9542 Mon Sep 17 00:00:00 2001
+From a74ee7ba1d66d3a811ea24f448ec9241a438cb36 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:39 -0300
 Subject: [PATCH 08/13] drm/sun4i: tcon: add the Allwinner A50 TCON LCD

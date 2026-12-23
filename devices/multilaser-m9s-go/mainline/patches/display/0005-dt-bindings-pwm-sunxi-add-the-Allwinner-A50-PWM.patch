@@ -1,4 +1,4 @@
-From c5c08c02f4f75e991d97b219cc898afbd1d90bd8 Mon Sep 17 00:00:00 2001
+From 45b8640574671a2435cc5a126c01d7eca8606ee6 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:37 -0300
 Subject: [PATCH 05/13] dt-bindings: pwm: sunxi: add the Allwinner A50 PWM

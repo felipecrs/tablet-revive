@@ -1,4 +1,4 @@
-From 3d469bc56717c71afc328aafa0b23b29fbd04b52 Mon Sep 17 00:00:00 2001
+From 37cb8fd8e7ef4986e7b37d6b3b65043fc282f432 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:41 -0300
 Subject: [PATCH 13/13] ARM: dts: sun8i-a50: drive the M9S-Go panel and
@@ -14,12 +14,12 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  1 file changed, 56 insertions(+), 5 deletions(-)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index 77096b102..6862a4717 100644
+index eb47d2961..67241dc56 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 @@ -2,11 +2,9 @@
  /*
-  * Multilaser M9S-Go (Brazilian 7" tablet, Allwinner A50, 1 GiB RAM).
+  * Multilaser M9S-Go (Brazilian tablet, Allwinner A50, 1 GiB RAM).
   *
 - * First-boot device tree: it only describes what a boot needs to show text on
 - * the screen and reach an initramfs. The display is the framebuffer the
@@ -32,7 +32,7 @@ index 77096b102..6862a4717 100644
   */
  
  /dts-v1/;
-@@ -80,6 +78,32 @@ watcher@7fffe000 {
+@@ -60,6 +58,32 @@ framebuffer@46400000 {
  		};
  	};
  
@@ -65,7 +65,7 @@ index 77096b102..6862a4717 100644
  	/*
  	 * Card power switch of the first MMC host: card-pwr-gpios of the stock device tree is PH11,
  	 * and the vendor driver drives it low to power the card (no ctl-spec-caps high-active flag).
-@@ -120,10 +144,37 @@ reg_ldo_io0: ldo_io0 {
+@@ -100,10 +124,37 @@ reg_ldo_io0: ldo_io0 {
  				regulator-max-microvolt = <3300000>;
  				regulator-enable-ramp-delay = <200000>;
  			};
@@ -102,4 +102,4 @@ index 77096b102..6862a4717 100644
 +
  /*
   * The touchscreen, from the stock tree's ctp node: GSL1680 at 0x40 on the first
-  * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), 7-inch firmware.
+  * I2C bus, interrupt on PH8, shutdown/reset on PH9 (ctp_wakeup), the firmware the vendor calls "7inch".

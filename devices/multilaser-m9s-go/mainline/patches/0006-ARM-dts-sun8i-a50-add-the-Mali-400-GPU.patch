@@ -1,4 +1,4 @@
-From a7e25550ad7c8de705c7637abb9fbff6ed736d5e Mon Sep 17 00:00:00 2001
+From 15f10eff277b478f6792855ce744a2fb82d33d3f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:53:53 -0300
 Subject: [PATCH 06/12] ARM: dts: sun8i-a50: add the Mali-400 GPU
@@ -11,7 +11,7 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  1 file changed, 22 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index bd7049c2d..ab9d4dd90 100644
+index 3cd9bed64..f349facc6 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 @@ -467,6 +467,28 @@ ohci1: usb@5200400 {

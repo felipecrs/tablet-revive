@@ -1,4 +1,4 @@
-From cdd32d7c8bcc0c2caa1d0836156bddc156b3359e Mon Sep 17 00:00:00 2001
+From 9dc272b52efa5a059151a501e9eff7c1542c6ad5 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:39 -0300
 Subject: [PATCH 09/13] drm/sun4i: tcon-top: add the Allwinner A50 TCON TOP

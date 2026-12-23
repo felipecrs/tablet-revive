@@ -1,4 +1,4 @@
-From 81c95f815a3b02391f2df47624c5292a636e5b32 Mon Sep 17 00:00:00 2001
+From 20cc4afb2cb306f8a1c6446735d093abb2e73dbb Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 19:25:38 -0300
 Subject: [PATCH 07/13] drm/sun4i: mixer: add the Allwinner A50 mixer
