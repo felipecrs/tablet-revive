@@ -5,6 +5,17 @@
 #   tablet-revive shell --file wifi/scan.sh
 set -e
 cd /
+# a chip that missed its start: the same retry as cheip/files/a50.start (README "Wi-Fi")
+if ! grep -qs SDIO_ID /sys/bus/sdio/devices/*/uevent; then
+	for r in /sys/class/rfkill/rfkill*; do grep -qx bluetooth "$r/name" && bt=$r/soft; done # not hci0's
+	was=$(cat "$bt")
+	echo 1 >"$bt"
+	echo 4021000.mmc >/sys/bus/platform/drivers/sunxi-mmc/unbind
+	sleep 1
+	echo 4021000.mmc >/sys/bus/platform/drivers/sunxi-mmc/bind
+	sleep 2
+	echo "$was" >"$bt"
+fi
 [ -f /xr829.ko ] || tar -xf /wifi.tar
 [ -d /sys/module/xr829 ] || insmod /xr829.ko
 for _ in 1 2 3 4 5 6 7 8 9 10; do
