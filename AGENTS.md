@@ -31,7 +31,7 @@ tablet-revive unlock <name>
 
 ## Privacy
 
-This repository may become public, history included. Never commit serial numbers, MAC addresses, SSIDs, names of people, public hostnames, tokens, passwords, or vendor files (firmware, blobs, partition dumps, APKs, modules). Private `192.168.x.x` addresses and the owner's email in commits are fine. Copyright lines in kernel patches stay. Private notes go in `AGENTS.local.md` (gitignored).
+Treat this repository as public, history included. Never commit serial numbers, MAC addresses, SSIDs, names of people, public hostnames, tokens, passwords, vendor files (firmware, blobs, partition dumps, APKs, modules), or anything about the home a tablet is used in (where it is, what it controls, who uses it). Private `192.168.x.x` addresses and the owner's name and email in commits and license notices are fine. Copyright lines in kernel patches stay. Private notes go in `AGENTS.local.md` (gitignored).
 
 No AI attribution in commits, pull requests, docs or code.
 

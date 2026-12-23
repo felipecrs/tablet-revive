@@ -2,6 +2,8 @@
 
 Bringing old Android tablets back to use: a newer Android, a patched vendor kernel or mainline Linux. Each tablet has its own folder, and a small Rust tool does the steps that would otherwise be done by hand.
 
+The tool and these guides flash and erase real hardware. A mistake can brick a tablet, and there is no warranty.
+
 ## Devices
 
 | Device | Model codes | SoC, RAM | What works | Not yet |
@@ -46,3 +48,7 @@ tools/kernel-reading/       decompiling a vendor kernel
 ```
 
 Agents working here: read [AGENTS.md](AGENTS.md).
+
+## License
+
+MIT ([LICENSE](LICENSE)), except each device's `mainline/` folder: it is Linux kernel work under GPL-2.0 ([text](devices/multilaser-m9s-go/mainline/LICENSE)). A file's own SPDX header wins.
