@@ -21,7 +21,7 @@
             "en": "Start the test system"
           },
           "body": {
-            "en": "Put the card in the tablet. With Android running and USB debugging on, run `CARD_ROOT=0 tablet-revive boot mainline`."
+            "en": "Put the card in the tablet. With Android running and USB debugging on, run `tablet-revive boot mainline`."
           }
         },
         {
@@ -37,7 +37,7 @@
             "en": "Start Cheip OS"
           },
           "body": {
-            "en": "`tablet-revive shell 'reboot -f'` returns to Android. Then run `tablet-revive boot mainline`. Repeat this step after every power off."
+            "en": "`tablet-revive boot mainline --card` starts it. Repeat this step after every power off."
           }
         }
       ],

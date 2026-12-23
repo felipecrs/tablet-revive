@@ -54,7 +54,7 @@ mkdir -p "$out/initramfs"
 # Files the kernel build reads are replaced only when their content changes: a new timestamp alone
 # makes it pack the initramfs and link the kernel again.
 keep() { cmp -s "$1" "$2" 2>/dev/null && rm "$1" || mv "$1" "$2"; }
-"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-1}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
+"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-0}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
 keep "$out/initramfs/init.new" "$out/initramfs/init"
 cat >"$out/initramfs/list.new" <<EOF
 dir /dev 0755 0 0

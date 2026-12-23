@@ -59,7 +59,7 @@ A kiosk page has no menus, so plan the way back in before you hand the tablet ov
 
 ## Traps on the PC
 
-- Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
+- Git Bash rewrites `/path` arguments (`MSYS_NO_PATHCONV=1`; `tablet-revive` undoes it for the tablet paths it takes); `wsl.exe -- bash -lc '...'` expands `$vars` early, so put scripts in files; WSL sometimes answers `WSAETIMEDOUT` once, retry.
 - PowerShell and Git Bash disagree on paths and quoting. A single cross-platform binary avoids both.
 - SourceForge serves files to a `Wget` user agent on `downloads.sourceforge.net` (`tablet-revive download` does this).
 

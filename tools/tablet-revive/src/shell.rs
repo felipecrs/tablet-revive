@@ -251,7 +251,8 @@ impl Shell {
         ensure!(!remote.contains('\''), "no quote in the remote path");
         ensure!(
             remote.starts_with('/'),
-            "{remote} is not a path on the tablet (Git Bash rewrites /paths: set MSYS_NO_PATHCONV=1)"
+            "{remote} is not a path on the tablet: Git Bash rewrote it, or it does not start with / \
+             (set MSYS_NO_PATHCONV=1)"
         );
         let timeout = Duration::from_secs(30 + data.len() as u64 / 1_000_000);
         self.send(data, &format!("cat > '{remote}'"), timeout)?;

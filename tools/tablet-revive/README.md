@@ -17,8 +17,10 @@ tablet-revive flash-boot boot.img --rollback stock-boot.img --dry-run   # add --
 tablet-revive shell --wait 120 'uname -r' # test kernel's shell: USB network, else serial
 tablet-revive push x.ko /dev/x.ko         # copy over the USB network, SHA-1 checked
 tablet-revive kexec zImage board.dtb      # start another kernel on the running one
-tablet-revive boot                        # build and run from RAM with fastboot boot
+tablet-revive boot                        # build and run from RAM with fastboot boot; --card starts the SD card's system
 tablet-revive dev                         # rebuild in Docker and kexec
+tablet-revive android                     # back to Android, and wait until it has booted
+tablet-revive ask 'Press power' --until key   # show it on the tablet's screen, wait for it
 tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel
 tablet-revive card --yes                  # build the SD card system and write it (erases the card); --cheip for Cheip OS
 tablet-revive check                       # checkpatch and device tree schemas
@@ -27,13 +29,14 @@ tablet-revive download URL --sha256 HEX   # resume and verify; SourceForge links
 tablet-revive touch-test --seconds 45     # says TOUCH NOW, then reports the coordinates
 tablet-revive pattern --cycle             # colour bars and an edge frame to check by eye; bright, dim, off
 tablet-revive lock name --wait            # share one tablet between sessions; unlock name
+tablet-revive lock name --wait -- cmd     # hold it while cmd runs, then unlock
 ```
 
 What was checked on real hardware is in each device's README.
 
 ## The device file
 
-`states`, `watch`, `flash-boot`, `boot`, `dev`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
+`states`, `watch`, `flash-boot`, `boot`, `dev`, `android`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
 
 1. `--device <folder>` or `TABLET_DEVICE`.
 2. The folder you work on or run in, and its parents.
@@ -66,7 +69,13 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `fel` speaks the Allwinner FEL protocol (the one `sunxi-fel` uses) over USB with `nusb`. `reset` clears the bootloader flag and resets through the watchdog, so the tablet boots from its flash. On Windows the FEL device needs a WinUSB driver once.
 
-`lock <name>` holds the tablet for 30 minutes (lock again to renew) and `unlock <name>` frees it. `--wait` stands in line, `--first` goes to its head, and `lock` alone shows the holder and the line. Install one copy for everyone (`cargo install --path tools/tablet-revive`): older builds don't see the line. While another `TABLET_OWNER` holds it, every command that touches the tablet refuses, except `watch`.
+`lock <name>` holds the tablet for 30 minutes (lock again to renew) and `unlock <name>` frees it. `--wait` stands in line, `--first` goes to its head, and `lock` alone shows the holder and the line. Install one copy for everyone (`cargo install --path tools/tablet-revive`): older builds don't see the line. While another `TABLET_OWNER` holds it, every command that touches the tablet refuses, except `watch`. `lock <name> -- <command>` holds it for as long as the command runs, renewing as it goes, sets `TABLET_OWNER` for it, unlocks when it ends, also when it fails or gets Ctrl-C, and exits with its status. Ctrl-C while it still waits in line just gives up. Inside another `lock <name> --`, the unlocking is left to the outer one. Killing `tablet-revive` itself leaves the lock to expire.
+
+Commands that use `adb` take `--serial`, else `ANDROID_SERIAL`, else the only device on USB: network devices (`ip:port`, mDNS) and emulators are never picked. In Git Bash, a tablet path that the shell rewrote into a Windows one (`push`, `load-url`, a `shell` command that is one path) is turned back. `/bin/x` and `/usr/bin/x` look the same after that, so a `shell` command keeps only `x`, which the tablet finds on its `PATH`.
+
+`android` reboots the test kernel, or continues from fastboot, and waits for `sys.boot_completed`.
+
+`ask` is for a step that needs hands: it writes the instruction on the tablet's screen with the test kernel's console, and ends at the first touch (`--until touch`, the default) or hardware button (`--until key`), or exits with status 2 after `--timeout` seconds.
 
 `flash-boot` needs `adb` and `fastboot` on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes, continues, and waits for Android and `sys.boot_completed`. It prints the rollback command at every failure and refuses to flash without `--yes`.
 
@@ -74,7 +83,7 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `load-url` sends Fully Kiosk Browser an Android VIEW intent over adb, so it needs no Remote Admin password. A path (`/settings`) is added to the host of Fully's start URL, which it reads as root and never prints; a full URL needs no root; no argument loads the start URL again.
 
-`shell` runs a command on the test kernel and exits with its status: over TCP when the tablet's network adapter is up, else over its serial port. `--file` sends a script, which avoids the host shell's quoting rules. `push` copies over the network only and compares SHA-1 on both sides; in Git Bash set `MSYS_NO_PATHCONV=1`. `kexec` pushes a zImage and device tree, arms the start stub's watcher to reset the tablet if the new kernel stays silent, jumps and waits.
+`shell` runs a command on the test kernel and exits with its status: over TCP when the tablet's network adapter is up, else over its serial port. `--file` sends a script, which avoids the host shell's quoting rules. `push` copies over the network only and compares SHA-1 on both sides. `kexec` pushes a zImage and device tree, arms the start stub's watcher to reset the tablet if the new kernel stays silent, jumps and waits.
 
 `wifi-join` asks for a network's name and password here (hidden as typed), sends the tablet only the derived WPA2 key and runs `wifi/join.sh` from the device's mainline folder, after its driver is loaded. `--save FILE` only asks and writes that file, with no tablet, and `--conf FILE` joins with it later: for typing now and testing when the tablet is free. Run on the M9S-Go on 2026-12-23 with `--conf`.
 
@@ -82,7 +91,7 @@ The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 
-`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
 
 A command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` report each step, all on stderr.
 

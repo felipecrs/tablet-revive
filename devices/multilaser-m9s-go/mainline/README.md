@@ -8,7 +8,7 @@ Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive sh
 
 ## What is here
 
-Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since).
+Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since). On 2026-12-23, with the display, power, core, sound and Wi-Fi patches together: no errors, 43 warnings and 3 checks. It exits 1 while any warning is left.
 
 | Part | Where | State |
 | --- | --- | --- |
@@ -65,11 +65,11 @@ Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is bui
 
 ```
 tablet-revive card --yes          # build the image and write it (erases the card)
-CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
+tablet-revive dev --card          # rebuild, kexec and start the card's system
 ```
 
 - `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).
-- The test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
+- With `--card`, the test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
 - At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` moves the deadline a day ahead.
 - `dev` works from the card system too (23.5 s).
 - After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
@@ -80,9 +80,9 @@ CARD_ROOT=0 tablet-revive dev     # stay in the test environment, card or not
 `card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
 
 ```
-CARD_ROOT=0 tablet-revive boot devices/multilaser-m9s-go/mainline
-tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes   # erases the card
 tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes   # erases the card
+tablet-revive boot devices/multilaser-m9s-go/mainline --card
 ```
 
 ## The A50's MMC controller
@@ -275,7 +275,7 @@ The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr8
 ```
 bash devices/multilaser-m9s-go/mainline/docker.sh bash build.sh   # the kernel, in Linux or WSL
 bash devices/multilaser-m9s-go/mainline/wifi/build.sh             # -> $HOME/a50/out/wifi/wifi.tar
-CARD_ROOT=0 tablet-revive boot devices/multilaser-m9s-go/mainline # stays in RAM, the card untouched
+tablet-revive boot devices/multilaser-m9s-go/mainline             # stays in RAM, the card untouched
 tablet-revive push <path to wifi.tar> /wifi.tar
 tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
 tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password

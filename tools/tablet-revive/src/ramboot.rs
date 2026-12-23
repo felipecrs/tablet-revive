@@ -62,7 +62,8 @@ pub fn to_fastboot(device: &Profile, serial: Option<&str>) -> Result<()> {
         let (out, status) = shell.run(&script, Duration::from_secs(10))?;
         ensure!(status == 0, "could not ask the test kernel to reset: {out}");
     } else {
-        crate::device::adb(serial, &["reboot", "bootloader"])
+        crate::device::usb_serial(serial)
+            .and_then(|s| crate::device::adb(Some(&s), &["reboot", "bootloader"]))
             .context("neither the test kernel nor Android answers")?;
     }
     wait_for_fastboot(&device.usb, &device.fastboot_keys, Duration::from_secs(60))

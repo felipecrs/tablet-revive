@@ -5,9 +5,9 @@ The device folder for [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (
 ## Build and run
 
 ```
-CARD_ROOT=0 tablet-revive boot devices/multilaser-m9s-go/mainline       # the test environment, from RAM
+tablet-revive boot devices/multilaser-m9s-go/mainline                   # the test environment, from RAM
 tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes     # build the image and write it (erases the card)
-tablet-revive boot devices/multilaser-m9s-go/mainline                   # starts postmarketOS on the card
+tablet-revive boot devices/multilaser-m9s-go/mainline --card            # starts postmarketOS on the card
 ssh user@172.16.42.1                                                    # no password; only the USB cable reaches it
 ```
 

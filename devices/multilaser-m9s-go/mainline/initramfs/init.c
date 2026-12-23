@@ -28,9 +28,9 @@
 #endif
 // after this long the slow devices are in, and the details are logged
 #define LOG_SECONDS (BOOT_SECONDS < 30 ? BOOT_SECONDS : 30)
-// boot from the SD card when it has a root made by rootfs/build.sh (CARD_ROOT=0 stays here)
+// CARD_ROOT=1 hands over to the SD card when it has a root made by rootfs/build.sh
 #ifndef CARD_ROOT
-#define CARD_ROOT 1
+#define CARD_ROOT 0
 #endif
 
 static int pmsg = -1;
