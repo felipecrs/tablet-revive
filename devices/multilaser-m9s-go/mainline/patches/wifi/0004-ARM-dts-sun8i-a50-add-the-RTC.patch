@@ -1,4 +1,4 @@
-From 5b7c72c4e954584a322ec9bbd15507fd4c79ac75 Mon Sep 17 00:00:00 2001
+From 02697919d00b1679a089a3335e87a62626c810d8 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 02:02:28 -0300
 Subject: [PATCH 4/5] ARM: dts: sun8i-a50: add the RTC
@@ -7,14 +7,23 @@ It also gates the 32.768 kHz output that boards feed to their Wi-Fi chips.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index c3da9bc18..dd90a5723 100644
+index f38acfc34..d54a6fe73 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-@@ -628,6 +628,16 @@ gpu: gpu@1800000 {
+@@ -6,7 +6,7 @@
+  * kernel's bootloader hands over (read from a running Multilaser M9S-Go) and
+  * from the vendor 4.9 tree; the peripheral layout matches the A100's.
+  * Peripherals not listed (video
+- * engine, thermal, RTC) have no mainline
++ * engine, thermal) have no mainline
+  * driver or binding for this SoC yet.
+  */
+ 
+@@ -694,6 +694,16 @@ gpu: gpu@1800000 {
  			status = "disabled";
  		};
  
