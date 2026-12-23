@@ -1,0 +1,93 @@
+From 7fbb61d29f70dc2979313eee91b8458dd2b8b1f0 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:12:07 -0300
+Subject: [PATCH 3/3] ARM: dts: sun8i-a50: enable the M9S-Go's Wi-Fi module
+
+An XRadio XR829 on the second MMC host. From the stock device tree: it is
+powered by the AXP223's dldo3 (vcc-wifi) and dldo2 (vcc-wifi-io, which
+also feeds port G), enabled by PL5 (wlan_regon) and PL7 (chip_en), and
+wakes the host on PL6, which the vendor driver takes as a rising edge.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 47 ++++++++++++++++++-
+ 1 file changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 4fdef4716..8a9b931bc 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -96,6 +96,15 @@ reg_sd_vcc: regulator-sd-vcc {
+ 		regulator-max-microvolt = <3300000>;
+ 		gpio = <&pio 7 11 GPIO_ACTIVE_LOW>; /* PH11 */
+ 	};
++
++	/* wlan_regon (PL5) and chip_en (PL7) of the stock tree's wlan node */
++	wifi_pwrseq: pwrseq-wifi {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&r_pio 0 5 GPIO_ACTIVE_LOW>,
++			      <&r_pio 0 7 GPIO_ACTIVE_LOW>;
++		/* what the vendor driver waits after raising them */
++		post-power-on-delay-ms = <100>;
++	};
+ };
+ 
+ /*
+@@ -129,6 +138,20 @@ reg_ldo_io0: ldo_io0 {
+ 			reg_dc1sw: dc1sw {
+ 				regulator-name = "vcc-lcd";
+ 			};
++
++			/* vcc-wifi-io and vcc-pg in the stock tree */
++			reg_dldo2: dldo2 {
++				regulator-name = "vcc-wifi-io";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++			};
++
++			/* vcc-wifi in the stock tree */
++			reg_dldo3: dldo3 {
++				regulator-name = "vcc-wifi";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++			};
+ 		};
+ 	};
+ };
+@@ -195,14 +218,34 @@ &mmc0 {
+ 	status = "okay";
+ };
+ 
+-/* The Wi-Fi chip (Xradio, SDIO 0A9E:2282) sits on the second host; no driver yet. */
++/* The Wi-Fi chip: XRadio XR829, SDIO 0A9E:2282, 4 bits at 3.3 V like the stock kernel */
+ &mmc1 {
++	vmmc-supply = <&reg_dldo3>;
++	vqmmc-supply = <&reg_dldo2>;
++	mmc-pwrseq = <&wifi_pwrseq>;
+ 	bus-width = <4>;
+ 	non-removable;
++	cap-sd-highspeed;
+ 	cap-sdio-irq;
+ 	no-mmc;
+ 	no-sd;
+-	status = "disabled";
++	status = "okay";
++
++	wifi@1 {
++		compatible = "xradio,xr829";
++		reg = <1>;
++		/*
++		 * wlan_hostwake (PL6) of the stock tree; the vendor driver
++		 * takes it on the rising edge.
++		 */
++		interrupt-parent = <&r_pio>;
++		interrupts = <0 6 IRQ_TYPE_EDGE_RISING>;
++	};
++};
++
++/* The Wi-Fi SDIO bus (and the Bluetooth UART) are on port G */
++&pio {
++	vcc-pg-supply = <&reg_dldo2>;
+ };
+ 
+ &uart0 {
