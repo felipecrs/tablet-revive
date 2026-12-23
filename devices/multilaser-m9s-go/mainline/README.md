@@ -290,6 +290,8 @@ The accelerometer is an SC7A20 on I2C1 at `0x19` (PH2, PH3), which mainline's `s
 
 After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Not checked yet: key presses, and the mount matrix, which needs the tablet tilted.
 
+At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
+
 ## Bluetooth
 
 The XR829's Bluetooth side is a second interface: UART1 with flow control on PG6 to PG9, its reset on PL2 and its wake line on PL4. It is powered and enabled with the Wi-Fi side. `patches/xr829-bt/` adds the UART, an `rfkill-gpio` for the reset, and holds the wake line high. The chip needs its firmware (`fw_xr829_bt.bin`) before it speaks HCI: `bluetooth/xr829-bt.c` sends it through the chip's boot ROM and hands the UART to `hci_uart`. The ROM's protocol is taken from Xradio's `hciattach_xradio.c` (GPL-2.0-or-later, in [sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os)). The process has to stay alive: `hci0` goes when it exits.
