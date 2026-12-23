@@ -1,0 +1,36 @@
+From ac4f73075336bb8dc979b1839af96abf01233406 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:48:02 -0300
+Subject: [PATCH 2/6] clk: sunxi-ng: a50: let the audio codec clocks set the
+ PLL rate
+
+The codec driver asks its module clock for 22.5792 or 24.576 MHz, which
+only PLL_AUDIO can produce, by changing its rate. Forward the request, as
+the A50's I2S clocks already do.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/clk/sunxi-ng/ccu-sun8i-a50.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+index e912f18e8..49d64f307 100644
+--- a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+@@ -484,14 +484,14 @@ static SUNXI_CCU_M_WITH_MUX_GATE(audio_codec_dac_clk, "audio-codec-dac",
+ 				 0, 4,		/* M */
+ 				 24, 2,		/* mux */
+ 				 BIT(31),	/* gate */
+-				 0);
++				 CLK_SET_RATE_PARENT);
+ 
+ static SUNXI_CCU_M_WITH_MUX_GATE(audio_codec_adc_clk, "audio-codec-adc",
+ 				 audio_parents, 0xa54,
+ 				 0, 4,		/* M */
+ 				 24, 2,		/* mux */
+ 				 BIT(31),	/* gate */
+-				 0);
++				 CLK_SET_RATE_PARENT);
+ 
+ static SUNXI_CCU_GATE(bus_audio_codec_clk, "bus-audio-codec", "apb1", 0xa5c,
+ 		      BIT(0), 0);

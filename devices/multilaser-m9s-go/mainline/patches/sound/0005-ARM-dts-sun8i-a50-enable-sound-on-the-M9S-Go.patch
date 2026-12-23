@@ -1,0 +1,109 @@
+From f8385660da9271524a5047232afa3ff589f6e891 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:48:05 -0300
+Subject: [PATCH 5/6] ARM: dts: sun8i-a50: enable sound on the M9S-Go
+
+The speaker is behind an amplifier switched by PH5 and fed by the codec's
+headphone output; the microphone is on MIC3. dldo1 (cpvin in the stock
+tree) supplies the headphone amplifier. The DMA controller is enabled for
+the codec.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 59 +++++++++++++++++++
+ 1 file changed, 59 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 4fdef4716..77f5fed9f 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -58,6 +58,18 @@ framebuffer@46400000 {
+ 		};
+ 	};
+ 
++	/*
++	 * The amplifier between the codec's headphone output and the speaker,
++	 * on only while something plays. gpio-spk of the stock tree. The vendor
++	 * driver waits 160 ms after enabling it; nothing does here, so the very
++	 * start of a sound may be lost.
++	 */
++	speaker_amp: audio-amplifier {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&pio 7 5 GPIO_ACTIVE_HIGH>; /* PH5 */
++		sound-name-prefix = "Speaker Amp";
++	};
++
+ 	/*
+ 	 * The panel's backlight: PWM channel 0 at 10 kHz and an enable line, as
+ 	 * the stock tree has them. The vendor driver's duty cycle is linear in the
+@@ -125,6 +137,14 @@ reg_ldo_io0: ldo_io0 {
+ 				regulator-enable-ramp-delay = <200000>;
+ 			};
+ 
++			/* cpvin in the stock tree: the headphone amplifier's supply */
++			reg_dldo1: dldo1 {
++				regulator-name = "vcc-cpvin";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++			};
++
+ 			/* vcc-lcd in the stock tree: the panel's supply */
+ 			reg_dc1sw: dc1sw {
+ 				regulator-name = "vcc-lcd";
+@@ -133,16 +153,55 @@ reg_dc1sw: dc1sw {
+ 	};
+ };
+ 
++&codec {
++	status = "okay";
++};
++
++&codec_analog {
++	cpvdd-supply = <&reg_dldo1>;
++	status = "okay";
++};
++
++&dai {
++	status = "okay";
++};
++
+ &de {
+ 	status = "okay";
+ };
+ 
++&dma {
++	status = "okay";
++};
++
+ &pwm {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pwm0_pin>;
+ 	status = "okay";
+ };
+ 
++/*
++ * The amplifier takes the headphone output; the microphone is on MIC3,
++ * biased by MBIAS. There is only a right ADC.
++ */
++&sound {
++	simple-audio-card,aux-devs = <&codec_analog>, <&speaker_amp>;
++	simple-audio-card,widgets =
++			"Microphone", "Internal Microphone",
++			"Speaker", "Internal Speaker";
++	simple-audio-card,routing =
++			"Left DAC", "DACL",
++			"Right DAC", "DACR",
++			"ADCR", "Right ADC",
++			"Speaker Amp INL", "HP",
++			"Speaker Amp INR", "HP",
++			"Internal Speaker", "Speaker Amp OUTL",
++			"Internal Speaker", "Speaker Amp OUTR",
++			"MIC3", "Internal Microphone",
++			"Internal Microphone", "MBIAS";
++	status = "okay";
++};
++
+ &tcon_lcd0 {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&lcd_rgb666_pins>;
