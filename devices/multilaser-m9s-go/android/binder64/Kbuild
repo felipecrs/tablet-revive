@@ -1,0 +1,3 @@
+obj-m := binder64.o
+binder64-y := binder.o binder_alloc.o deps.o
+ccflags-y := -I$(src) -include $(src)/config.h -g
