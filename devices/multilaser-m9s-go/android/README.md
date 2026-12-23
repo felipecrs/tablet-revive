@@ -1,6 +1,6 @@
 # Newer Android (12 and up)
 
-The goal is the newest Android this tablet can run, up to Android 17. Today it runs [LineageOS 17.1](../README.md#lineageos-171-gsi) (Android 10) on the stock kernel. No newer Android boots on it yet.
+The goal is the newest Android this tablet can run, up to Android 17. Today it runs [LineageOS 17.1](../README.md#lineageos-171-gsi) (Android 10) on the stock kernel. Android 12.1 boots on it from the `recovery` slot as a test ([boot test](#boot-test)); it is not installed.
 
 The route, chosen by the owner on 2026-12-23: give the stock kernel 64-bit binder with a module, and put a ready `arm32_binder64` GSI on the internal storage. No image of our own, and nothing on the SD card.
 
@@ -127,3 +127,9 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
   - A popup on every boot reports an internal problem. The framework wants kernel 4.9.84 and four options the stock 4.9.56 lacks (`CRYPTO_GCM`, `CRYPTO_SHA512`, `IPV6_VTI`, `NETFILTER_XT_MATCH_BPF`). `boot/prepare.sh` now takes those demands out of `compatibility_matrix.3.xml`.
   - No camera: the vendor's `libSmileEyeBlink.so` lists `libandroid_runtime`, `libnativehelper` and `libskia`, which a vendor process can't load on 12. It takes only `__aeabi_llsr` from them, so `boot/prepare.sh` adds stand-ins.
   - SELinux, still permissive, logged 1606 denials.
+- **Tenth run**, with both fixes:
+  - The popup is gone.
+  - Still no camera. The camera HAL now loads and registers its camera, but it speaks the old HAL1 interface, which Android 12 [removed](https://android.googlesource.com/platform/frameworks/av/+/a976df84a463b83f5093ee34e00a726779f34308): `Unsupported HIDL device HAL major version 1`. LineageOS wrote patches that put it back on Android 12 ([frameworks/av](https://review.lineageos.org/c/LineageOS/android_frameworks_av/+/320525), [frameworks/base](https://review.lineageos.org/c/LineageOS/android_frameworks_base/+/320526)); using them means building Android ourselves. Not tried. Android 10 here lists the camera.
+  - One "app isn't responding" dialog on this first boot (load 8.8, right after copying the 1.5 GB system image to the NAND). The ninth run had none.
+
+Not done: installing it in `system` and `boot`. `m9s.boot_system` on the command line makes the same init boot the installed system, and `flash-boot --system` flashes both. Neither has run.
