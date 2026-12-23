@@ -276,6 +276,8 @@ The chip's efuse holds no MAC address, so the driver makes one up at each load (
 
 The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository: `wifi/build.sh` reads it from `$HOME/tablet-private/multilaser-m9s-go/xr829/`, or `XR829_FIRMWARE`.
 
+Known limit: on about 1 in 12 cold boots the chip does not come up (`mmc1: Failed to initialize a non-removable card`), and there is no Wi-Fi until the next boot. Counted on 2026-12-23: 1 of 12 cold boots with `patches/xr829-bt`, 1 of 11 without. Cause not looked into.
+
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
 ```
@@ -353,7 +355,9 @@ rc-service cheip-shell stop; sleep 3
 glmark2-es2-drm --winsys-options drm-device=/dev/dri/card2 -b build:duration=3 -b texture:duration=3 -b effect2d:duration=3
 ```
 
-Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer). The vendor also throttles the GPU by temperature (`temp_ctrl_status = 1`), which these patches don't do.
+Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer).
+
+Known limit: the GPU is not slowed down by temperature. The vendor does that (`temp_ctrl_status = 1`); here the GPU always runs at 600 MHz.
 
 ### Cheip's shell, with and without the GPU
 

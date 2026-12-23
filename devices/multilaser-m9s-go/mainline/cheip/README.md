@@ -14,13 +14,13 @@ ssh user@172.16.42.1                                                    # no pas
 
 `boot` again after every power off: the tablet's `boot` partition still starts Android. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
-`build.sh` needs Docker and the vendor's touch and Wi-Fi firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh` and the Wi-Fi driver with `../wifi/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
+`build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh` and `xr829-bt` with `../bluetooth/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
 ## What is here
 
 | Path | What |
 | --- | --- |
-| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial and SSH services, and at boot the reset delay, the Wi-Fi driver with its MAC address, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
+| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial, SSH and Bluetooth services, and at boot the reset delay, the Wi-Fi driver with its MAC address, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |

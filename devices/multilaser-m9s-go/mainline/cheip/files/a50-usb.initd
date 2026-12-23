@@ -1,6 +1,7 @@
 #!/sbin/openrc-run
-# Installed twice, as a50-usb-shell and a50-usb-ssh: each runs /usr/libexec/a50/<the rest>.
-description="A50 test access over the USB cable"
+# Installed as a50-usb-shell, a50-usb-ssh and a50-bluetooth: each runs /usr/libexec/a50/<the rest>
+# and starts it again if it stops.
+description="A50 USB test access and Bluetooth"
 supervisor=supervise-daemon
 command="/usr/libexec/a50/${RC_SVCNAME#a50-}"
 respawn_delay=2

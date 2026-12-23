@@ -18,6 +18,7 @@ source="
 	a50-usb-shell
 	a50-usb-ssh
 	a50-usb.initd
+	a50-bluetooth
 	data.json
 	a50.alsa
 	a50.nft
@@ -45,4 +46,7 @@ package() {
 	install -Dm755 "$srcdir"/a50-usb-ssh "$pkgdir"/usr/libexec/a50/usb-ssh
 	install -Dm755 "$srcdir"/a50-usb.initd "$pkgdir"/etc/init.d/a50-usb-shell
 	ln -s a50-usb-shell "$pkgdir"/etc/init.d/a50-usb-ssh
+	# Bluetooth, kept running the same way; xr829-bt and the firmware come with the kernel package
+	install -Dm755 "$srcdir"/a50-bluetooth "$pkgdir"/usr/libexec/a50/bluetooth
+	ln -s a50-usb-shell "$pkgdir"/etc/init.d/a50-bluetooth
 }

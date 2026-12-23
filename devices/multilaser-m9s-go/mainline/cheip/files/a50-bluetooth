@@ -1,0 +1,12 @@
+#!/bin/sh
+# The XR829's Bluetooth: xr829-bt loads the firmware and keeps hci0 alive for as long as it runs.
+# The chip has no address of its own, so derive a locally administered one from the chip ID, as
+# a50.start does for Wi-Fi.
+sid=$(for r in 0 4 8 c; do devmem 0x0300620$r; done)
+case $sid in
+*[1-9a-fA-F]*)
+	address=$(echo "bluetooth $sid" | sha256sum | sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
+	set -- -a "$address"
+	;;
+esac
+exec /usr/lib/a50/xr829-bt "$@" # without -a it makes up an address
