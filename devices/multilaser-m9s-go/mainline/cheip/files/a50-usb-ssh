@@ -1,0 +1,4 @@
+#!/bin/sh
+# `ssh user@172.16.42.1` without a password (-B), on the USB network only.
+until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
+exec dropbear -F -R -B -p 172.16.42.1:22

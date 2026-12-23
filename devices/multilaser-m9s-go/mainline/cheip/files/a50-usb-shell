@@ -1,0 +1,5 @@
+#!/bin/sh
+# A root shell per TCP connection on the USB network, the one `tablet-revive shell` uses.
+# cheip-usb brings 172.16.42.1 up some seconds into the boot: wait for it.
+until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
+exec tcpsvd -E 172.16.42.1 2323 sh -c 'exec sh 2>&1'

@@ -1,0 +1,12 @@
+#!/sbin/openrc-run
+# Installed twice, as a50-usb-shell and a50-usb-ssh: each runs /usr/libexec/a50/<the rest>.
+description="A50 test access over the USB cable"
+supervisor=supervise-daemon
+command="/usr/libexec/a50/${RC_SVCNAME#a50-}"
+respawn_delay=2
+respawn_max=0
+
+depend() {
+	need localmount
+	after cheip-usb
+}

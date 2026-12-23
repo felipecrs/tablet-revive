@@ -1,0 +1,49 @@
+{
+  "_": "Install steps for the Multilaser M9S-Go. Cheip OS goes to a microSD card; the kernel starts from RAM over USB, because mainline Linux for the A50 is not flashed anywhere yet. Android stays on the tablet.",
+  "methods": {
+    "sd": {
+      "name": {
+        "en": "Run from a microSD card"
+      },
+      "summary": {
+        "en": "Cheip OS on a microSD card, started over USB at every boot. Android is not touched."
+      },
+      "requirements": {
+        "en": [
+          "A Multilaser M9S-Go with its bootloader unlocked",
+          "A microSD card of 8 GB or more (it gets erased)",
+          "A computer with Docker, adb, fastboot and this port's tablet-revive tool, and a USB data cable"
+        ]
+      },
+      "steps": [
+        {
+          "title": {
+            "en": "Start the test system"
+          },
+          "body": {
+            "en": "Put the card in the tablet. With Android running and USB debugging on, run `CARD_ROOT=0 tablet-revive boot mainline`."
+          }
+        },
+        {
+          "title": {
+            "en": "Write the card"
+          },
+          "body": {
+            "en": "`tablet-revive card mainline --cheip --yes` builds the image and writes it to the card, erasing it."
+          }
+        },
+        {
+          "title": {
+            "en": "Start Cheip OS"
+          },
+          "body": {
+            "en": "`tablet-revive shell 'reboot -f'` returns to Android. Then run `tablet-revive boot mainline`. Repeat this step after every power off."
+          }
+        }
+      ],
+      "revert": {
+        "en": "Restart the tablet: it boots Android again."
+      }
+    }
+  }
+}

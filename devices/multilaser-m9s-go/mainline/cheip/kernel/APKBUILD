@@ -1,0 +1,17 @@
+# The kernel built by mainline/build.sh, packaged as it is: the same one tablet-revive starts from
+# RAM. cheip/build.sh makes kernel.tar, with the vendor's touch firmware from the private backup
+# (so this package stays on the computer that built it). An upstream port would build from source.
+pkgname=linux-multilaser-m9s-go
+pkgver=7.4.0
+pkgrel=0
+pkgdesc="Mainline kernel for the Multilaser M9S-Go (Allwinner A50)"
+url="https://github.com/cheipstudio-cmyk/cheip-os"
+arch="armv7"
+license="GPL-2.0-only"
+options="!check !strip !archcheck !tracedeps"
+source="kernel.tar"
+
+package() {
+	mkdir -p "$pkgdir"
+	cp -a "$srcdir"/root/. "$pkgdir"/
+}
