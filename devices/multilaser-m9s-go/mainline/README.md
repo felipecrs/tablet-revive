@@ -20,6 +20,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
+| Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -77,7 +78,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen with the software renderer, so the GPU stays off, and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
@@ -281,6 +282,47 @@ tablet-revive shell --file devices/multilaser-m9s-go/mainline/wifi/scan.sh
 tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the network and password
 ```
 
+## GPU (2026-12-23)
+
+`patches/gpu/` turns on the Mali-400 MP2 with mainline's `lima`, with no driver change: the A50 compatible in the binding, the GPU node of this board at 600 MHz, and 64 MiB of CMA.
+
+- The vendor's `sys_config.fex` lists 144, 240, 312, 384 and 600 MHz, all at 900 mV, with `dvfs_status = 0`, so its kernel runs the GPU at 600 MHz. Under mainline, `dcdc2` to `dcdc4` read 900 mV.
+- The vendor driver sets bit 27 (output enable) of the GPU's PLL. It is already set at reset, so mainline's clock driver needs nothing.
+- 200 ms after the last job, `lima` gates the clock.
+- The display engine scans out of contiguous memory (CMA), 2.4 MiB per 1024x600 buffer. With `sunxi_defconfig`'s 16 MiB, the fourth new buffer failed and `glmark2` could not draw on the screen (`CREATE_DUMB failed: Out of memory`). With 64 MiB it can.
+
+Checked on the tablet:
+
+- Cold `boot --card`: `lima` finds the geometry processor, both pixel processors and 64 KiB of L2 cache, with the module clock at 600 MHz. It is `card1` and `renderD128`; the display (`sun4i-drm`) moves to `card2`.
+- `kmscube`: renderer `Mali400` (Mesa 26.3.3), 56 frames/s, which is the panel's refresh rate.
+- `glmark2-es2-drm`, on the screen: score 380 over the `build`, `texture` and `effect2d` scenes, not held to the refresh rate.
+
+```
+apk add kmscube glmark2          # on the card system
+rc-service cheip-shell stop; sleep 3
+(sleep 6 | kmscube -D /dev/dri/card2)          # kmscube quits when stdin is readable
+glmark2-es2-drm --winsys-options drm-device=/dev/dri/card2 -b build:duration=3 -b texture:duration=3 -b effect2d:duration=3
+```
+
+Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer). The vendor also throttles the GPU by temperature (`temp_ctrl_status = 1`), which these patches don't do.
+
+### Cheip's shell, with and without the GPU
+
+Cheip uses the GPU by itself when `/dev/dri/renderD128` exists; creating `/var/lib/cheip/gpu-ui-off` forces software rendering. Measured on Cheip OS 0.6.40's home screen, 30 s per case on the same kernel, with the renderer set by `SLINT_BACKEND` in `/var/lib/cheip/shell.env` and frames counted by `SLINT_DEBUG_PERFORMANCE`. "Swiping" is the notification shade pulled down and up 36 times; "nonstop" is `refresh_full_speed`, which redraws as fast as it can.
+
+| | GPU | Software |
+| --- | --- | --- |
+| Swiping: frames/s | 19.1 | 3.6 |
+| Swiping: shell CPU (100 % is one core) | 31 % | 57 % |
+| Nonstop: frames/s | 13.7 | 3.9 |
+| Nonstop: shell CPU | 15 % | 95 % |
+| Idle: shell CPU | 0.6 % | 0.6 % |
+| Idle: shell memory (PSS) | 76 MB | 37 MB |
+| Swiping: shell memory (PSS) | 84 MB | 49 MB |
+| Swiping: `MemAvailable` | 757 MB | 805 MB |
+
+Leave the GPU on, which the image already does. Swiping goes from 3.6 to 19 frames/s, for about 45 MB less available memory out of 1 GB. Still unexplained: redrawing the whole home screen reaches only about 14 frames/s on the GPU while the CPU is mostly idle.
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -291,7 +333,7 @@ tablet-revive wifi-join devices/multilaser-m9s-go/mainline        # asks for the
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
-| 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima`; the Cheip shell runs without it | enable if the software renderer is too slow |
+| 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it (2026-12-23), see [GPU](#gpu-2026-12-23) | frequency scaling and throttling by temperature |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | a stable MAC address, load the module at boot, then Bluetooth |
 | 9 | Sound, sensors (accelerometer `sc7a20` on I2C1 at `0x19`), video decode | speaker and microphone work (2026-12-23), see [Sound](#sound-2026-12-23); the rest none | headphone jack; a mixer setup applied at boot |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
