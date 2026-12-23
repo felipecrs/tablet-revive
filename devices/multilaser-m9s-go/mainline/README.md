@@ -19,6 +19,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Test `init`: shows the kernel, CPUs, memory and shell address on the screen, logs what the kernel found to the ramoops pmsg zone, brings up a USB serial gadget with a shell on it, reboots after `BOOT_SECONDS` (default 40) | `initramfs/init.c`, `initramfs/busybox.sh` (static ARM busybox 1.37.0, checksum-checked) | boots under QEMU (an emulated Orange Pi PC, so only the image and `init` are proven) |
 | `build.sh`: fetches mainline at the base commit, applies the patches (and `patches/test/`, the crash-dump reset for the test loop, not for mainline), builds `zImage-dtb` | `build.sh` | works |
 | Start stub: logs a breadcrumb, starts a CPU1 watcher that dumps the printk buffer and resets through the firmware after `WATCH_SECONDS` | `stub/start.S`, `stub/build.sh` | works |
+| XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans on the tablet (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -227,14 +228,15 @@ tinycap /dev/rec.wav -c 1 -r 48000 -b 16 -t 2
 
 The chip is an XRadio XR829 (SDIO `0A9E:2282`) on the second MMC host. `patches/wifi/` takes its wiring from the stock tree: power from the PMIC (`dldo3`, and `dldo2` for the I/O lines and port G), reset through `mmc-pwrseq-simple` (PL5 `wlan_regon`, PL7 `chip_en`) and PL6 (`wlan_hostwake`) as its interrupt.
 
-Mainline has no driver for it. `wifi/` builds the vendor one as TaterLi ported it to mainline's `mac80211` on Linux 6.18 ([repository](https://github.com/nickfox-taterli/yuzuki-chameleon-linux-6.18.29) at `313eb63`, [notes](https://www.taterli.com/11069): station and access point tested on an H616 board), out of tree, with two patches: power and interrupt from the device tree, and the 7.4 API changes. 802.11n is off, as at that commit; the author found only MCS0 stable on their board.
+Mainline has no driver for it. `wifi/` builds the vendor driver out of tree, as TaterLi ported it to mainline's `mac80211` on Linux 6.18 ([repository](https://github.com/nickfox-taterli/yuzuki-chameleon-linux-6.18.29) at `313eb63`, [notes](https://www.taterli.com/11069): station and access point tested on an H616 board). Three patches go on top: power and interrupt from the device tree, the 7.4 API changes, and a log with only errors and warnings. 802.11n is off, as at that commit; the author found only MCS0 stable on their board.
 
-Not chosen: [YuzukiHD/Xradio-XR829](https://github.com/YuzukiHD/Xradio-XR829) (the older vendor driver, with its own copy of `mac80211`), [fifteenhex/xradio](https://github.com/fifteenhex/xradio) (XR819 only), and mainline `cw1200`. The XR819 is being added to `cw1200` ([series v3](https://lkml.iu.edu/2612.0/04858.html), 2026-12-02), which is the way upstream once the XR829 follows.
+Not chosen: [YuzukiHD/Xradio-XR829](https://github.com/YuzukiHD/Xradio-XR829) (the older vendor driver, with its own copy of `mac80211`), [fifteenhex/xradio](https://github.com/fifteenhex/xradio) (XR819 only), and mainline `cw1200`. The XR819 is being added to `cw1200` ([series v3](https://lkml.iu.edu/2612.0/04858.html), 2026-12-02). Once the XR829 follows, that is the way upstream.
 
-Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the firmware loaded, `wlan0` came up and a scan heard 2 networks (-26 and -27 dBm, both on 2447 MHz). Not compared with what Android hears there, and joining a network was not tried.
+Tested on the tablet on 2026-12-23: the SDIO function `0A9E:2282` appeared, the firmware loaded, `wlan0` came up and a scan heard 2 networks (-26 and -27 dBm, both on 2447 MHz), as many as Android lists in the same spot. Joining a network was not tried.
 
-- **The 32 kHz clock is required.** The chip measures its 24 MHz reference against it ([datasheet](../README.md#manuals-and-protocols) §4). With the RTC's output gated (`LOSC_OUT_GATING`, `0x07000060` = 0) and the module power-cycled, the firmware never woke (`-110`). The first test only worked because Android had left the output on, so `patches/wifi/` adds the RTC and hands its `osc32k-out` to the power sequence.
-- **No stable MAC address.** The chip's efuse holds none, and the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets one.
+The chip needs the 32 kHz clock, against which it measures its 24 MHz reference ([datasheet](../README.md#manuals-and-protocols) §4). With the RTC's output gated (`LOSC_OUT_GATING`, `0x07000060` = 0) and the module power-cycled, the firmware never woke (`-110`). The first test only worked because Android had left the output on, so `patches/wifi/` adds the RTC and hands its `osc32k-out` to the power sequence. With those patches, a kernel started by `kexec` with the output gated turns it on again, and `wlan0` comes up.
+
+The chip's efuse holds no MAC address, so the driver makes one up at each load (`DC:44:6D` and three random bytes). The module's `macaddr` parameter sets a fixed one (not tried).
 
 The driver and its test userland go to the tablet's RAM; the firmware (`boot_xr829.bin`, `fw_xr829.bin`, `sdd_xr829.bin`) comes from the private backup and is not in this repository.
 

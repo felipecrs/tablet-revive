@@ -15,6 +15,8 @@ mod=$src/drivers/net/wireless/xr829
 fw=${XR829_FIRMWARE:-/mnt/d/Backups/multilaser-m9s-go/stock-vendor/m9s-vendor/etc/firmware}
 out=${OUT:-$a50/out}/wifi
 # TaterLi's port of the vendor XR829 driver to mac80211 on Linux 6.18; patches/ applies to this commit.
+# TODO: drop this out-of-tree driver once mainline's cw1200 drives the XR829. The XR819 series
+# (https://lkml.iu.edu/2612.0/04858.html) comes first and is not merged yet.
 base=313eb6339fff278d756b4c62972e550d0bec7bb9
 
 [ -f "$linux/Module.symvers" ] || { echo "build the kernel first: docker.sh bash build.sh" >&2; exit 1; }
