@@ -1,4 +1,4 @@
-From fb7a281d7d30dde59192128b11440b56334c45d0 Mon Sep 17 00:00:00 2001
+From 1b94dc0ac2c333976495545eb74b21172acde086 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 12:22:31 -0300
 Subject: [PATCH] TEST ONLY: ARM: sunxi: leave the A50 through the firmware

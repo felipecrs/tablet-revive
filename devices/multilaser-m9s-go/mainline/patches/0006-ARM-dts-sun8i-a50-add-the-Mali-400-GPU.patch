@@ -1,4 +1,4 @@
-From 41e8364b6334f23dba53717ebfe36f9d34cef3af Mon Sep 17 00:00:00 2001
+From a7e25550ad7c8de705c7637abb9fbff6ed736d5e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Tue, 22 Dec 2026 02:53:53 -0300
 Subject: [PATCH 06/12] ARM: dts: sun8i-a50: add the Mali-400 GPU

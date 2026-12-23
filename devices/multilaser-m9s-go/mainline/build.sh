@@ -10,8 +10,7 @@
 # Result in $OUT (default $HOME/a50/out): zImage-dtb, the kernel with the tablet's device tree
 # appended and a test init as built-in initramfs. Pack it into a boot image with
 #   tablet-revive pack-boot stock-boot.img zImage-dtb test-boot.img
-# or, with the stub that runs a watcher on CPU1 (stub/build.sh) and the whole test cycle
-# (test-run.sh: flash the recovery slot, boot it, read the kernel log back from pstore).
+# or, with the stub that runs a watcher on CPU1 (stub/build.sh), with `tablet-revive boot`.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,15 +27,21 @@ if [ ! -d "$linux/.git" ]; then
 	git -C "$linux" fetch -q --depth 1 origin "$base"
 	git -C "$linux" checkout -q FETCH_HEAD
 fi
-applied() { [ -n "$(git -C "$linux" log -1 --format=%h --grep="$1")" ]; }
-if ! applied 'add Allwinner A50 CCU driver'; then
-	git -C "$linux" am -q "$here"/patches/*.patch
-fi
 # patches/test/ is not for mainline: it makes the kernel leave the tablet through the firmware's
-# crash dump request, which keeps the RAM, so stub/start.S and test-run.sh can read the log back.
-if ! applied 'TEST ONLY: ARM: sunxi: leave the A50'; then
-	git -C "$linux" am -q "$here"/patches/test/*.patch
+# crash dump request, which keeps the RAM, so the log can be read back.
+if [ -z "$(git -C "$linux" log -1 --format=%h --grep='add Allwinner A50 CCU driver')" ]; then
+	git -C "$linux" am -q "$here"/patches/*.patch "$here"/patches/test/*.patch
 fi
+# A patch added or edited here but missing from the tree would be silently left out of the build.
+# Not applied by itself: the tree may hold driver work.
+have=$(git -C "$linux" log -p --no-merges "$base..HEAD" | git -C "$linux" patch-id --stable | cut -d' ' -f1)
+for patch in "$here"/patches/*.patch "$here"/patches/test/*.patch; do
+	id=$(git -C "$linux" patch-id --stable <"$patch" | cut -d' ' -f1)
+	if ! grep -qx "$id" <<<"$have"; then
+		echo "$patch is not in $linux: apply it there, or remove that tree to build it from patches/" >&2
+		exit 1
+	fi
+done
 
 mkdir -p "$out/initramfs"
 [ -f "$out/busybox-armhf" ] || bash "$here/initramfs/busybox.sh" "$out/busybox-armhf"
