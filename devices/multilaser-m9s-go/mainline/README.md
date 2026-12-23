@@ -27,7 +27,7 @@ The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-1
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
-- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The kernel leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
+- The device tree reserves the vendor's ramoops region (`0x48106000`, 384 KiB, same sizes as the stock kernel). The test kernel runs on one of the four cores (the reset watcher has the second) and leaves through the firmware's crash-dump request, which keeps the RAM, so Android reads the log from `/sys/fs/pstore` afterwards (see [the log channel](#the-log-channel-that-works-ramoops-crash-dump-pstore-2026-12-22)).
 - `init` mounts proc, sys, devtmpfs, debugfs and pstore, then loops over four pages, seven seconds each: kernel and warnings, devices (MMC hosts, network, input, block, DRM, USB device controller), the clock tree as the mainline driver reads it, interrupts. Everything it prints is also written to `/dev/pmsg0` (the ramoops pmsg zone). It then reboots after `BOOT_SECONDS`, and the stub's watcher resets the tablet anyway, so a test image can't leave it stuck.
 - The page with the clocks is the most useful check of the new clock driver: the bootloader's register values go through it, and the rates can be compared with `devices/.../hardware-dump` `clk-summary.txt` from the running stock kernel.
 
@@ -63,7 +63,7 @@ CARD_ROOT=0 tablet-revive dev devices/multilaser-m9s-go/mainline  # stay in the 
 
 - `rootfs/Dockerfile` builds a 257 MB disk image with one ext4 partition without running any ARM code: `apk` unpacks the packages, and the program links come from an x86 busybox of the same version. `card` writes it over the USB network, gzipped, and reads it back to compare (33 s to 2.5 min on an old 8 GB Samsung).
 - The test initramfs switches to the card when its root has `/etc/a50-root`. The USB serial and network gadgets carry on: a login on the screen, a root shell on the serial port and TCP 2323, DHCP for the PC, and `dropbear` without a password (only the cable reaches it).
-- At its first boot the root grows to the whole card, in the background (127 s on that card). `local.d` gives the start stub's watcher a day instead of the session.
+- At its first boot the root grows to the whole card, (127 s on that card). It runs in the background so that logins don't wait for it, which no freshly written card has tried yet. `local.d` gives the start stub's watcher a day instead of the session.
 - `dev` works from the card system too (23.5 s).
 - After a `kexec` the card's first probe fails with `-110` and a second one works, so the init program re-probes once. Power-off time is not the cause (500 ms off did not help, an immediate re-probe did).
 - Unexplained: after the first write, the first boot found a bad journal checksum and 16 MB differing from the image, although the read-back right after writing had matched. Writing again fixed it; neither a 30 s wait nor an immediate restart reproduced it.
@@ -74,20 +74,20 @@ The vendor tree's `sunxi-mmc-v4p1x`, not the A100's: DMA addresses unshifted, an
 
 ## First mainline boot (2026-12-22)
 
-The kernel (7.4.0, the six patches plus `patches/test/`) runs to userspace on the tablet and starts `/init`. From the log it keeps in pstore:
+The kernel (7.4.0 with `patches/test/`) runs to userspace on the tablet and starts `/init`. From the log it keeps in pstore:
 
 - Memory: 1 GiB at `0x40000000`, the reserved regions from the SoC dtsi (secure monitor, arisc, ramoops, the bootloader's framebuffer) and the CPU at 1008 MHz (`pll-cpux`), DDR at 1056 MHz, PSCI 0.2 from the firmware.
 - `simpledrm` takes the bootloader's framebuffer (`fb0`, 128x37 text console), the sunXi pin controllers and the watchdog probe, the 16550 UART at `0x05000000` registers as `ttyS0`, and the PMU counters work.
 - USB: the OTG controller probes as `musb-hdrc.1.auto` with the A100-style PHY driver. A configfs gadget (CDC ACM) enumerates on Windows as a COM port 14 s after `adb reboot recovery`, and busybox's shell on it runs `uname`, reads `/proc` and debugfs. `reboot -f` returns to Android with the log kept.
 - The first attempt panicked in `early_alloc`. The cause was in the SoC dtsi: `standby@40020000` (2 KiB) was `no-map`, which splits the first 2 MiB of RAM, and ARM needs the first section whole for its early page tables. A plain reservation is enough. Fixed in `patches/0004`.
 
-- The SD power switch was on the wrong pin. The device tree said PF7, which the A50 doesn't have (PF stops at PF6), so gpiolib found no pin range and deferred forever ("setup of GPIO (default) failed: -517"). The stock tree's `card-pwr-gpios` is PH11 and the vendor driver drives it low to power the card (no `ctl-spec-caps` high-active flag); with that, `sunxi-mmc 4020000.mmc` probes ("Got CD GPIO") and `mmc0` exists. No card is detected: the tablet may have no slot, or nothing was inserted; unchecked.
+- The SD power switch was on the wrong pin. The device tree said PF7, which the A50 doesn't have (PF stops at PF6), so gpiolib found no pin range and deferred forever ("setup of GPIO (default) failed: -517"). The stock tree's `card-pwr-gpios` is PH11 and the vendor driver drives it low to power the card (no `ctl-spec-caps` high-active flag); with that, `sunxi-mmc 4020000.mmc` probes ("Got CD GPIO") and `mmc0` exists. No card was in the slot then; it works since (see [the system on the SD card](#the-system-on-the-sd-card)).
 
 - **Touch (2026-12-22):** the GSL1680 loads its firmware and registers as an input device (`patches/0009`; the chip ID reads `0xB4820000`). Two things had to be fixed. The pin driver numbered its four external-interrupt banks 0 to 3, but the registers sit at `0x200 + port * 0x20` (hardware banks 1, 5, 6, 7 for PB, PF, PG, PH; the vendor driver's `irq_bank_base`), so the PH8 touch interrupt and the PF6 card-detect one were written to banks that don't exist: found by dumping the registers (PF6 showed as pending at `0x2b4` while its setup sat at `0x220`). Fixed in `patches/0003`; the touch interrupt now counts. And the first I2C transfer after boot ends in a bus error on this controller, which failed the probe; `patches/0010` lets the I2C core retry once (Armbian patches the FT5x06 driver for the same [symptom](https://github.com/armbian/build/pull/11294)). The vendor's firmware blob goes into the initramfs from the private backup (`TOUCH_FIRMWARE`), never into this repository. Verified with fingers: 8 touches gave 267 positions and 488 interrupts, X from left to right and Y from top to bottom. The raw space is 960 x 640, from the vendor's own config array in `gslX680new.ko` (`gsl_config_data_id_1680_7inch`: `drv_num` 15 and `sen_num` 10, each times 64, which the vendor driver scales to the 800 x 480 of the stock tree and then exchanges X and Y); the corner taps agreed. The vendor's smoothing and edge correction (`gsl_point_id.c`) is not in mainline.
 
 - **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). The PMIC's own interrupt is not wired: its line goes to an NMI block the arisc owns (writes to both candidate NMI register blocks read back as zero, and a PMIC timer event moved nothing in the GIC), so the MFD runs in regulator-only mode: no power key, no plug events. Worth trying next: the A50 datasheet puts the NMI registers at `0x07021000` (control `0x0c`, pending `0x10`, enable `0x40`, mask `0x50`) and its interrupt at SPI 84, an address never tried here. The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
 
-Not working yet, from the same logs: no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; `/sys/class/drm` has only the framebuffer.
+Not working yet, from the same logs: no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
 
 ## First results (2026-12-22)
 
@@ -106,7 +106,7 @@ On the tablet, with the battery above 90 %:
 
 Photos of the screen and the watchdog's return time are too slow and need a person. The chosen replacement is FEL, the boot ROM's USB mode, which the vendor kernel's reboot hook can request in software (`adb reboot efex` writes `0x5A` to the RTC register at `0x07000118`; the boot0 image has the strings "jump fel" and prints the RTC value it reads).
 
-The loop it allows, all from the PC and all untested:
+The loop it was meant to allow (what happened is below):
 
 1. `adb reboot efex`; the tablet shows `1f3a:efe8`.
 2. Run the stock `fes1` (the `eGON.BT0` image in the firmware pack, `10_FES_1-...fes1.fex`) from SRAM to bring up DRAM, then `tablet-revive fel write` the kernel, device tree and a small start stub into it and `exec`.
@@ -130,7 +130,7 @@ What reading the code showed (so the next step is not a guess):
 
 Three of the four times the link looked wedged it was my own bug. I had added `clear_halt` on the USB endpoints; that resets only the host's data toggle, so the boot ROM drops the first transfer of the next run. Without it, `version`, reads and writes in separate processes all work. The first failure was real: writing `fes1` to `0x20000` smashed the boot ROM's IRQ stack. Either way, the way out is a power cycle (hold power 10 to 15 s); a USB replug did not help.
 
-Open: whether DRAM keeps its contents across the watchdog reset into FEL (needed to read the kernel log after a hang), and whether `fes1`'s own DRAM test overwrites memory that matters.
+DRAM does not keep its contents across a watchdog reset, so the log cannot be read back this way (next section).
 
 ### The log channel that works: ramoops, crash dump, pstore (2026-12-22)
 
@@ -138,7 +138,7 @@ What did not work, so nobody repeats it: the RAM is lost across an ordinary watc
 
 What works: the crash-dump request (`smc 0x83000095`) does keep the RAM. A bare-metal probe in the `recovery` slot wrote a message into the ramoops console zone (`0x48126000`: the stock kernel's ramoops is `0x48106000`, size `0x60000`, `record-size`, `console-size` and `pmsg-size` each `0x20000`, so one dmesg zone, then console, then pmsg), made the call, and after the reset Android's `/sys/fs/pstore/console-ramoops-0` held exactly that text. The persistent-RAM header is `u32 0x43474244`, `u32 start`, `u32 size`, then the bytes. Loop: flash the image to `recovery` (`tablet-revive flash-boot --partition recovery`), `adb reboot recovery`, wait for Android, read the file over adb. Calling the same request from a module on the running Android kernel did not keep the RAM (pstore empty afterwards), probably because the arisc's own DRAM check fails while other CPUs are writing; not investigated.
 
-`tablet-revive fel` stays useful for what does not need the vendor firmware: loading a kernel into RAM without flashing (`fes1`, then `fel write 0x42000000` and a stub that arms the watchdog, `fel/kernelboot.S`). A kernel started that way has no secure monitor, so it needs the PSCI-free device tree (`sun8i-a50-multilaser-m9s-go-fel.dts`) and its only exit is the watchdog, which loses the RAM; the log channel above needs the recovery-slot path.
+`tablet-revive fel` stays useful for what does not need the vendor firmware: bringing the RAM up with `fes1`, then reading and writing it over USB. Loading a kernel that way was dropped once it could be booted from RAM with `fastboot`; the log channel above needs the recovery-slot path.
 
 ## Checked and not checked
 

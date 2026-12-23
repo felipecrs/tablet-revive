@@ -79,6 +79,8 @@ dir /lib/firmware 0755 0 0
 dir /lib/firmware/silead 0755 0 0
 file /lib/firmware/silead/gsl1680-multilaser-m9s-go.fw $fw 0644 0 0
 EOF
+else
+	echo "no touch firmware at $fw (set TOUCH_FIRMWARE): this image has no touchscreen" >&2
 fi
 
 keep "$out/initramfs/list.new" "$out/initramfs/list"
