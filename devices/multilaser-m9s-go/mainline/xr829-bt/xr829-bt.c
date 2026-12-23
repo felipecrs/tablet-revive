@@ -4,7 +4,8 @@
  * and attach the chip to the kernel's hci_uart.
  *
  *   xr829-bt [-a aa:bb:cc:dd:ee:ff] [-f firmware] [tty]
- *       load, attach and stay: hci0 lives as long as this process does
+ *       load, attach and stay: hci0 lives as long as this process does, which is until its
+ *       rfkill is blocked and unblocked (start it again then)
  *   xr829-bt scan
  *       bring hci0 up and count the LE advertisers heard in 5 s
  *
@@ -16,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/rfkill.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -103,10 +105,12 @@ static void tty_set(int fd, speed_t speed, int flow)
 	tcflush(fd, TCIOFLUSH);
 }
 
+/* the "soft" file of the rfkill that drives the chip's reset */
+static char soft[64];
+
 /* Hold the Bluetooth reset through its rfkill and release it. */
 static void reset_chip(void)
 {
-	static char soft[64];
 	glob_t g;
 	size_t i;
 	int fd;
@@ -293,6 +297,31 @@ static int hci_uart_cmd(int fd, uint16_t opcode, const uint8_t *par, uint8_t len
 	}
 }
 
+/*
+ * Blocking that rfkill (Cheip's Bluetooth switch, airplane mode) resets the chip and loses its
+ * firmware. Returns once it was blocked and unblocked again, for the service to start us afresh.
+ */
+static void wait_for_unblock(void)
+{
+	unsigned int idx = atoi(strstr(soft, "rfkill/rfkill") + strlen("rfkill/rfkill"));
+	struct rfkill_event e;
+	int blocked = 0;
+	int fd = open("/dev/rfkill", O_RDONLY);
+
+	if (fd < 0)
+		die("/dev/rfkill");
+	while (read(fd, &e, sizeof(e)) >= (ssize_t)RFKILL_EVENT_SIZE_V1) {
+		if (e.idx != idx)
+			continue;
+		if (blocked && !e.soft) {
+			close(fd);
+			return;
+		}
+		blocked = e.soft;
+	}
+	die("/dev/rfkill");
+}
+
 static int attach(const char *tty, const char *firmware, const uint8_t *addr)
 {
 	const struct arg uart = { 0x03000000 | FAST_BAUD, 4 }, entry = { 0, 4 };
@@ -353,8 +382,9 @@ static int attach(const char *tty, const char *firmware, const uint8_t *addr)
 		die("hci_uart");
 	printf("attached\n");
 	fflush(stdout);
-	for (;;)
-		pause();
+	wait_for_unblock();
+	printf("unblocked after a block: the firmware has to be loaded again\n");
+	return 0;
 }
 
 static void hci_send(int s, uint16_t opcode, const uint8_t *par, uint8_t len)

@@ -8,7 +8,7 @@ Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive sh
 
 ## What is here
 
-Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since). On 2026-12-23, with the display, power, core, sound and Wi-Fi patches together: no errors, 43 warnings and 3 checks. It exits 1 while any warning is left.
+Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since). On 2026-12-23, with every patch here together: no errors, 42 warnings and 3 checks, and the schema check reports only the compatibles without a binding document. It exits 1 while any warning is left.
 
 | Part | Where | State |
 | --- | --- | --- |
@@ -388,13 +388,13 @@ At the driver's default of 1 Hz, one reading of the three axes takes 6 s, becaus
 
 ## Bluetooth
 
-The XR829's Bluetooth side is a second interface: UART1 with flow control on PG6 to PG9, its reset on PL2 and its wake line on PL4. It is powered and enabled with the Wi-Fi side. `patches/xr829-bt/` adds the UART, an `rfkill-gpio` for the reset, and holds the wake line high. The chip needs its firmware (`fw_xr829_bt.bin`) before it speaks HCI: `bluetooth/xr829-bt.c` sends it through the chip's boot ROM and hands the UART to `hci_uart`. The ROM's protocol is taken from Xradio's `hciattach_xradio.c` (GPL-2.0-or-later, in [sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os)). The process has to stay alive: `hci0` goes when it exits.
+The XR829's Bluetooth side is a second interface: UART1 with flow control on PG6 to PG9, its reset on PL2 and its wake line on PL4. It is powered and enabled with the Wi-Fi side. `patches/xr829-bt/` adds the UART, an `rfkill-gpio` for the reset, and holds the wake line high. The chip needs its firmware (`fw_xr829_bt.bin`) before it speaks HCI: `xr829-bt/xr829-bt.c` sends it through the chip's boot ROM and hands the UART to `hci_uart`. The ROM's protocol is taken from Xradio's `hciattach_xradio.c` (GPL-2.0-or-later, in [sonic_pad_os](https://github.com/CrealityTech/sonic_pad_os)). The process has to stay alive: `hci0` goes when it exits.
 
 ```
-bash devices/multilaser-m9s-go/mainline/bluetooth/build.sh         # -> $HOME/a50/out/bluetooth/bt.tar
+bash devices/multilaser-m9s-go/mainline/xr829-bt/build.sh         # -> $HOME/a50/out/xr829-bt/bt.tar
 tablet-revive boot devices/multilaser-m9s-go/mainline
 tablet-revive push <path to bt.tar> /bt.tar
-tablet-revive shell --file devices/multilaser-m9s-go/mainline/bluetooth/scan.sh
+tablet-revive shell --file devices/multilaser-m9s-go/mainline/xr829-bt/scan.sh
 ```
 
 The chip holds no Bluetooth address, so `xr829-bt` makes up a locally administered one at each start; `-a` sets a fixed one.

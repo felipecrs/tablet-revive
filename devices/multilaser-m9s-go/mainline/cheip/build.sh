@@ -50,8 +50,8 @@ bash "$mainline/docker.sh" bash -c \
 	- "$root"
 install -Dm644 -t "$root/usr/lib/firmware" "$wifi_fw"/{boot,fw,sdd}_xr829.bin "$wifi_fw"/fw_xr829_bt.bin
 # the program that loads the Bluetooth firmware (cheip/files/a50-bluetooth)
-A50=$name bash "$mainline/bluetooth/build.sh"
-install -Dm755 "$work/out/bluetooth/root/xr829-bt" "$root/usr/lib/a50/xr829-bt"
+A50=$name bash "$mainline/xr829-bt/build.sh"
+install -Dm755 "$work/out/xr829-bt/root/xr829-bt" "$root/usr/lib/a50/xr829-bt"
 rm -f "$root"/usr/lib/modules/*/build
 install -Dm644 "$work/out/zImage" "$root/boot/vmlinuz"
 install -Dm644 "$work/out/sun8i-a50-multilaser-m9s-go.dtb" -t "$root/boot/dtbs/allwinner"

@@ -1,8 +1,8 @@
 # Runs on the tablet's test kernel: load the XR829's Bluetooth firmware from /bt.tar, attach it
 # and count the LE advertisers heard. Addresses are never printed.
 #
-#   tablet-revive push $HOME/$A50/out/bluetooth/bt.tar /bt.tar
-#   tablet-revive shell --file bluetooth/scan.sh
+#   tablet-revive push $HOME/$A50/out/xr829-bt/bt.tar /bt.tar
+#   tablet-revive shell --file xr829-bt/scan.sh
 set -e
 cd /
 [ -x /xr829-bt ] || tar -xf /bt.tar

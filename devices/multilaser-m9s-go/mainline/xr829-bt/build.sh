@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build xr829-bt, which loads the XR829's Bluetooth firmware, and pack it with the firmware for a
-# test on the tablet: bluetooth/build.sh -> $HOME/$A50/out/bluetooth/bt.tar
+# test on the tablet: xr829-bt/build.sh -> $HOME/$A50/out/xr829-bt/bt.tar
 #
 # Needs Docker. The firmware is the vendor's data and comes from the private backup
 # (XR829_FIRMWARE, as wifi/build.sh). A50=<name> as for build.sh.
@@ -9,7 +9,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 export A50=${A50:-a50}
 fw=${XR829_FIRMWARE:-$HOME/tablet-private/multilaser-m9s-go/xr829}
-out=${OUT:-$HOME/$A50/out}/bluetooth
+out=${OUT:-$HOME/$A50/out}/xr829-bt
 
 mkdir -p "$out/root/lib/firmware"
 cp "$fw/fw_xr829_bt.bin" "$out/root/lib/firmware/"
