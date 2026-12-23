@@ -92,24 +92,24 @@ Setting it up by hand takes a few things Android's init would do, all in [`devic
 
 The same [init](ramdisk/init.c), with `m9s.boot_android` on the command line, boots a newer Android from the `recovery` partition. Its system and data are files on the data partition, in `/data/local/tmp/boot-android/`. Nothing is wiped, and `system`, `boot` and the installed Android stay as they are. The init makes every NAND partition but the data partition and `misc` read-only, so the newer Android, running as root, cannot write them.
 
-- [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27, the [`vndservicemanager` stand-in](boot/m9s.rc), the tablet's [device permissions](boot/ueventd.sun8iw15p1.rc), a few [properties](boot/m9s.prop) and Android 10's `healthd` to the GSI. Its `<vndk dir>` and `<healthd dir>` are described at the top of the script.
+- [`boot/prepare.sh`](boot/prepare.sh) adds VNDK 27, the [`vndservicemanager` stand-in](boot/m9s.rc), the tablet's [device permissions](boot/ueventd.sun8iw15p1.rc), a few [properties](boot/m9s.prop), Android 10's `healthd` and [stand-ins](boot/camera-compat.c) for libraries the camera can't load to the GSI, and takes Android 12's kernel demands out of its compatibility matrix. Its `<vndk dir>` and `<healthd dir>` are described at the top of the script.
 - [`boot/fstab`](boot/fstab) replaces the vendor's, which names the real data partition, `misc` and the SD card. The newer Android sees none of the three.
 - Android wants a factory reset protection partition. The init gives it a blank file as `/dev/block/by-name/frp`, so the real one is left alone.
 - The init mounts what first-stage init would and runs the image's own `init` from its `selinux_setup` step, with SELinux permissive.
-- A child of the init stays behind. It runs `logcat` inside the newer Android, and 90 s after `boot_completed`, or after 15 minutes (`m9s.deadline=` seconds) or a fourth start of `system_server`, saves the state and a screenshot and reboots.
+- A child of the init stays behind. It runs `logcat` inside the newer Android and, once it has booted, [`boot/probe.sh`](boot/probe.sh), which tries the screen, touch, Wi-Fi, audio and camera. 90 s after `boot_completed`, or after 15 minutes (`m9s.deadline=` seconds) or a fourth start of `system_server`, saves the state and a screenshot and reboots.
 
 ```
 bash userspace/prepare.sh <gsi.img.xz> D:/m9s-gsi/a12                      # Linux or WSL, also the next two
 bash boot/prepare.sh D:/m9s-gsi/a12/system.img D:/m9s-gsi/vndk27 D:/m9s-gsi/healthd D:/m9s-gsi/boot-android
 bash ramdisk/build.sh D:/m9s-gsi/ramdisk
 tablet-revive pack-ramdisk boot.img test.img --file init=D:/m9s-gsi/ramdisk/init \
-    --file binder64.ko=D:/m9s-gsi/ramdisk/binder64.ko --file fstab=boot/fstab --file m9s.prop=boot/m9s.prop \
+    --file binder64.ko=D:/m9s-gsi/ramdisk/binder64.ko --file fstab=boot/fstab --file m9s.prop=boot/m9s.prop --file probe.sh=boot/probe.sh \
     --append "binder.devices=binder32,hwbinder32,vndbinder32 panic=5 ignore_loglevel printk.devkmsg=on androidboot.selinux=permissive androidboot.init_fatal_reboot_target=system m9s.boot_android"
 tablet-revive try-recovery test.img --stock stock-recovery.img --files D:/m9s-gsi/boot-android \
-    --result /data/local/tmp/boot-android/result.txt --wait 1200 --yes
+    --result /data/local/tmp/boot-android/out/result.txt --pull D:/m9s-gsi/results --wait 1200 --yes
 ```
 
-The folder afterwards holds `result.txt`, `kmsg.txt`, `logcat.txt`, `getprop.txt`, `blocks.txt`, `ps.txt`, `meminfo.txt` and `screen.png`.
+`--pull` copies back `result.txt`, `kmsg.txt`, `logcat.txt`, `probe.txt`, `getprop.txt`, `blocks.txt`, `ps.txt`, `meminfo.txt` and `screen.png`.
 
 ### Results
 
@@ -122,3 +122,8 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
 - **Sixth run:** `system_server` started, the package manager finished its scan, and `BatteryService` then found no `IHealth` service. Android 12 [dropped](https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/7e5913e73e7c4387eb23c51784b8d7740e7fc615) `healthd`, and the 8.1 vendor has no health HAL. `boot/prepare.sh` now adds Android 10's.
 - **Seventh run:** `system_server` got the health service and reached boot phase 500, then died with `invalid checksum`: the test boot had no `/dev/block/by-name/frp`, which first-stage init would have made. The init now makes one over a blank file.
 - **Eighth run:** **Android 12.1 booted** (`sys.boot_completed=1`, `system_server` started once), 4 min 44 s after the kernel on a first boot. It has 496 MB of 1006 MB available afterwards. The screen timed out before the screenshot, so nobody has seen it yet. The camera HAL and the Bluetooth HAL keep crashing. Wi-Fi, touch and sound are untested.
+- **Ninth run** (`boot/probe.sh`):
+  - The screen renders on the Mali-400 (OpenGL ES 2.0), Wi-Fi scans and finds networks, and the battery reads right. The touchscreen and an audio output are registered; nobody has touched or listened yet.
+  - A popup on every boot reports an internal problem. The framework wants kernel 4.9.84 and four options the stock 4.9.56 lacks (`CRYPTO_GCM`, `CRYPTO_SHA512`, `IPV6_VTI`, `NETFILTER_XT_MATCH_BPF`). `boot/prepare.sh` now takes those demands out of `compatibility_matrix.3.xml`.
+  - No camera: the vendor's `libSmileEyeBlink.so` lists `libandroid_runtime`, `libnativehelper` and `libskia`, which a vendor process can't load on 12. It takes only `__aeabi_llsr` from them, so `boot/prepare.sh` adds stand-ins.
+  - SELinux, still permissive, logged 1606 denials.

@@ -7,9 +7,9 @@
  *   partition (pstore does not survive a reboot here), or
  * - with m9s.boot_android on the command line, boots the Android in the data partition's
  *   local/tmp/boot-android/ (system.img, and data.img, which it makes), in place of the installed
- *   one. A child stays behind to collect result.txt, kmsg.txt, logcat.txt and, before it reboots,
- *   getprop.txt, ps.txt, meminfo.txt, blocks.txt and screen.png in that folder. Nothing else is
- *   written but misc, where the recovery command is cleared, data.img and frp.img, which stands in
+ *   one. A child stays behind to collect result.txt, kmsg.txt and logcat.txt in out/ there, to run
+ *   the ramdisk's probe.sh once Android has booted and, before it reboots, to save getprop.txt,
+ *   ps.txt, meminfo.txt, blocks.txt and screen.png. Nothing else is written but misc, where the recovery command is cleared, data.img and frp.img, which stands in
  *   for the factory reset protection partition. The other NAND partitions are made read-only.
  */
 #define _FILE_OFFSET_BITS 64 /* data.img is over 2 GiB, more than a 32-bit off_t */
@@ -36,6 +36,7 @@
 /* a first boot optimises the apps, which is slow on this tablet; m9s.deadline= changes it */
 #define BOOT_DEADLINE_S 900
 #define BOOT_DIR "/store/local/tmp/boot-android"
+#define OUT_DIR BOOT_DIR "/out" /* what the test leaves behind */
 #define DATA_BYTES (3LL << 30) /* sparse: only what Android writes takes room */
 #define FRP_BYTES (512 << 10) /* the real partition's size */
 #define AID_SYSTEM 1000
@@ -193,7 +194,7 @@ static int create(const char *name, int flags)
 {
 	char path[128];
 
-	snprintf(path, sizeof(path), BOOT_DIR "/%s", name);
+	snprintf(path, sizeof(path), OUT_DIR "/%s", name);
 	return open(path, O_WRONLY | O_CREAT | O_CLOEXEC | flags, 0644);
 }
 
@@ -217,7 +218,7 @@ static void copy_kernel_log(void)
 }
 
 /* starts a program of the newer Android, whose root is init's once it has switched */
-static pid_t in_android(int out, const char *const argv[])
+static pid_t in_android(int in, int out, const char *const argv[])
 {
 	pid_t pid = fork();
 
@@ -225,6 +226,8 @@ static pid_t in_android(int out, const char *const argv[])
 		return pid;
 	if (chroot("/proc/1/root") || chdir("/"))
 		_exit(126);
+	if (in >= 0)
+		dup2(in, 0);
 	dup2(out, 1);
 	dup2(out, 2);
 	execv(argv[0], (char *const *)argv);
@@ -240,7 +243,7 @@ static long property_number(const char *name)
 
 	if (pipe(pipes))
 		return 0;
-	pid = in_android(pipes[1], argv);
+	pid = in_android(-1, pipes[1], argv);
 	close(pipes[1]);
 	if (read(pipes[0], got, sizeof(got) - 1) < 0)
 		got[0] = 0;
@@ -250,18 +253,31 @@ static long property_number(const char *name)
 }
 
 /* one command's output in a file; a hung command must not hold up the reboot */
-static void save(const char *file, const char *const argv[])
+static void save(const char *file, const char *const argv[], int in, int seconds)
 {
 	int out = create(file, O_TRUNC), i;
-	pid_t pid = in_android(out, argv);
+	pid_t pid = in_android(in, out, argv);
 
 	close(out);
-	for (i = 0; i < 300; i++) {
+	for (i = 0; i < seconds * 10; i++) {
 		if (waitpid(pid, NULL, WNOHANG))
 			return;
 		usleep(100000);
 	}
 	kill(pid, SIGKILL);
+}
+
+/* the ramdisk's probe.sh, if it has one, run by the booted Android's shell */
+static void probe(void)
+{
+	static const char *const sh[] = { "/system/bin/sh", NULL };
+	int script = open("/probe.sh", O_RDONLY | O_CLOEXEC);
+
+	if (script < 0)
+		return;
+	say("probing what works", "");
+	save("probe.txt", sh, script, 180);
+	close(script);
 }
 
 static long uptime(void)
@@ -285,7 +301,7 @@ static void collect(long deadline)
 	pid_t log = 0;
 
 	/* appended to below, so that logcat can be restarted; not onto the last run's */
-	unlink(BOOT_DIR "/logcat.txt");
+	unlink(OUT_DIR "/logcat.txt");
 
 	while (uptime() - start < deadline && (!booted || uptime() - booted < 90)) {
 		sleep(5);
@@ -294,23 +310,24 @@ static void collect(long deadline)
 		if (!log || waitpid(log, NULL, WNOHANG) == log) {
 			int out = create("logcat.txt", O_APPEND);
 
-			log = in_android(out, logcat);
+			log = in_android(-1, out, logcat);
 			close(out);
 		}
 		if (!booted && property_number("sys.boot_completed") == 1) {
 			booted = uptime();
 			say("boot completed", "");
+			probe();
 		}
 		/* restarting over and over gets it no further */
 		if (!booted && property_number("sys.system_server.start_count") > 3)
 			break;
 	}
 	say(booted ? "saving the state" : "no boot_completed", "");
-	save("getprop.txt", getprop);
-	save("ps.txt", ps);
-	save("meminfo.txt", meminfo);
-	save("blocks.txt", blocks);
-	save("screen.png", screen);
+	save("getprop.txt", getprop, -1, 30);
+	save("ps.txt", ps, -1, 30);
+	save("meminfo.txt", meminfo, -1, 30);
+	save("blocks.txt", blocks, -1, 30);
+	save("screen.png", screen, -1, 30);
 	clear_recovery_command();
 	reboot_now("done");
 }
@@ -400,8 +417,9 @@ static void boot_android(void)
 	mkdir("/newroot", 0755);
 	must(mount(path, "/store", "f2fs", MS_NOATIME, NULL), "mounting the data partition");
 
+	mkdir(OUT_DIR, 0755);
 	/* a result from this run already: Android came back to recovery, so let it go on */
-	if (!access(BOOT_DIR "/result.txt", F_OK))
+	if (!access(OUT_DIR "/result.txt", F_OK))
 		reboot_now("already tried once");
 	/* close-on-exec: the newer Android must not inherit the file */
 	fd = create("result.txt", O_APPEND | O_SYNC);

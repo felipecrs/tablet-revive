@@ -1,15 +1,15 @@
 #!/bin/bash
 # Make the system image the boot test mounts, from the system.img that ../userspace/prepare.sh
 # made: VNDK 27 for the Android 8.1 vendor, m9s.rc and the tablet's device permissions. On Linux or in WSL,
-# with e2fsprogs.
+# with e2fsprogs and python3.
 #
 #   prepare.sh <system.img> <vndk dir> <healthd dir> <out dir>
 #
 # <vndk dir> holds shared/{vndk-core,vndk-sp} (AOSP prebuilts/vndk/v27,
 # arm64/arch-arm-armv7-a-neon) and etc/ with llndk.libraries.27.txt and vndksp.libraries.27.txt
-# from the installed Android's /system/etc. In shared/vndk-core also put libeffectsconfig.so,
-# libskia.so and libstdc++.so from the installed Android's /system/lib/vndk-27: the vendor's audio
-# and camera HALs need them and the snapshot lacks them.
+# from the installed Android's /system/etc. In shared/vndk-core also put libeffectsconfig.so and
+# libstdc++.so from the installed Android's /system/lib/vndk-27: the vendor's audio and camera HALs
+# need them and the snapshot lacks them.
 #
 # <healthd dir> holds, from the installed Android (Android 10): healthd (/system/bin, root only),
 # android.hardware.health@1.0.so (/system/lib) and manifest_healthd.xml (/system/etc/vintf/manifest).
@@ -29,15 +29,24 @@ resize2fs "$img" >/dev/null 2>&1
 e2fsck -fy -E unshare_blocks "$img" >/dev/null || [ $? -le 1 ]
 
 # the same compiler image as the binder module's
-docker run --rm --user "$(id -u):$(id -g)" -v "$here:$here:ro" -v "$tmp:$tmp" \
-	"binder64-build:$(sha256sum "$here/../binder64/Dockerfile" | cut -c1-12)" \
-	arm-linux-gnueabihf-gcc -shared -nostdlib -fPIC -O2 -Wall -Werror \
-	-o "$tmp/libm9s_string8.so" "$here/healthd-compat.c"
+shlib() { # <output> <gcc input>...
+	docker run --rm --user "$(id -u):$(id -g)" -v "$here:$here:ro" -v "$tmp:$tmp" \
+		"binder64-build:$(sha256sum "$here/../binder64/Dockerfile" | cut -c1-12)" \
+		arm-linux-gnueabihf-gcc -shared -nostdlib -fPIC -O2 -Wall -Werror \
+		-Wl,-soname,"${1##*/}" -o "$@"
+}
+shlib "$tmp/libm9s_string8.so" "$here/healthd-compat.c"
+# Stand-ins for libraries the camera's vendor code lists but (bar one helper) does not use, and that
+# a vendor process can't load on Android 12
+mkdir "$tmp/stubs"
+shlib "$tmp/stubs/libandroid_runtime.so" -x c /dev/null
+shlib "$tmp/stubs/libnativehelper.so" -x c /dev/null
+shlib "$tmp/stubs/libskia.so" "$here/camera-compat.c"
 
 printf 'u:object_r:system_file:s0\0' >"$tmp/file"
 printf 'u:object_r:system_lib_file:s0\0' >"$tmp/lib"
 printf '\x0a\x14com.android.vndk.v27\x10\x01' >"$tmp/apex_manifest.pb"
-(cd "$vndk/shared/vndk-core" && ls -- *.so) >"$tmp/vndkcore.libraries.27.txt"
+{ (cd "$vndk/shared/vndk-core" && ls -- *.so) && ls "$tmp/stubs"; } | sort -u >"$tmp/vndkcore.libraries.27.txt"
 : >"$tmp/vndkprivate.libraries.27.txt"
 : >"$tmp/vndkproduct.libraries.27.txt"
 cp "$vndk"/etc/{llndk,vndksp}.libraries.27.txt "$tmp/"
@@ -62,7 +71,9 @@ file "$tmp/apex_manifest.pb" "$apex/apex_manifest.pb" file
 for f in "$tmp"/*.libraries.27.txt; do
 	file "$f" "$apex/etc/${f##*/}" file
 done
-for f in "$vndk"/shared/vndk-core/*.so "$vndk"/shared/vndk-sp/*.so; do
+for f in "$vndk"/shared/vndk-core/*.so "$vndk"/shared/vndk-sp/*.so "$tmp"/stubs/*.so; do
+	# a stand-in wins over the real one
+	[ "${f%/*}" != "$tmp/stubs" ] && [ -e "$tmp/stubs/${f##*/}" ] && continue
 	case ${f##*/} in
 	*-impl.so) file "$f" "$apex/lib/hw/${f##*/}" lib ;; # passthrough HALs
 	*) file "$f" "$apex/lib/${f##*/}" lib ;;
@@ -83,6 +94,24 @@ file "$healthd/android.hardware.health@1.0.so" /system/lib/m9s/android.hardware.
 file "$healthd/manifest_healthd.xml" /system/etc/vintf/manifest/manifest_healthd.xml file
 file "$healthd/healthd" /system/bin/healthd healthd_exec
 echo "set_inode_field /system/bin/healthd mode 0100755" >>"$cmds"
+
+# Android 12 wants a 4.9.84 kernel with a few options the stock 4.9.56 lacks, and says so in a
+# popup on every boot: take those demands out of the matrix for this vendor's level
+matrix=/system/etc/vintf/compatibility_matrix.3.xml
+debugfs -R "cat $matrix" "$img" >"$tmp/compatibility_matrix.3.xml" 2>/dev/null
+python3 -I - "$tmp/compatibility_matrix.3.xml" <<'END'
+import sys, xml.etree.ElementTree as ET
+
+tree = ET.parse(sys.argv[1])
+for kernel in tree.getroot().findall("kernel"):
+    if kernel.get("version").startswith("4.9."):
+        kernel.set("version", "4.9.56")
+        for config in kernel.findall("config"):
+            kernel.remove(config)
+tree.write(sys.argv[1])
+END
+echo "rm $matrix" >>"$cmds"
+file "$tmp/compatibility_matrix.3.xml" "$matrix" file
 
 # debugfs exits 0 whatever happens, so its messages are the check
 debugfs -w -f "$cmds" "$img" >"$tmp/log" 2>&1
