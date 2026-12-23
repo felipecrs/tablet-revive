@@ -1,13 +1,15 @@
 #!/bin/bash
 # Make the system image the boot test mounts, from the system.img that ../userspace/prepare.sh
-# made: VNDK 27 for the Android 8.1 vendor, and m9s.rc. On Linux or in WSL,
+# made: VNDK 27 for the Android 8.1 vendor, m9s.rc and the tablet's device permissions. On Linux or in WSL,
 # with e2fsprogs.
 #
 #   prepare.sh <system.img> <vndk dir> <out dir>
 #
 # <vndk dir> holds shared/{vndk-core,vndk-sp} (AOSP prebuilts/vndk/v27,
 # arm64/arch-arm-armv7-a-neon) and etc/ with llndk.libraries.27.txt and vndksp.libraries.27.txt
-# from the installed Android's /system/etc.
+# from the installed Android's /system/etc. In shared/vndk-core also put libeffectsconfig.so,
+# libskia.so and libstdc++.so from the installed Android's /system/lib/vndk-27: the vendor's audio
+# and camera HALs need them and the snapshot lacks them.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -40,7 +42,7 @@ dir() {
 	label "$1" 040755 file
 }
 file() { # <host file> <path in the image> <file|lib>
-	printf 'cd %s\nwrite %s %s\ncd /\n' "${2%/*}" "$1" "${2##*/}" >>"$cmds"
+	printf 'cd %s\nwrite %s %s\ncd /\n' "${2%/*}/" "$1" "${2##*/}" >>"$cmds"
 	label "$2" 0100644 "$3"
 }
 
@@ -57,10 +59,16 @@ for f in "$vndk"/shared/vndk-core/*.so "$vndk"/shared/vndk-sp/*.so; do
 	esac
 done
 file "$here/m9s.rc" /system/etc/init/m9s.rc file
+file "$here/ueventd.sun8iw15p1.rc" /ueventd.sun8iw15p1.rc file
+debugfs -R "cat /system/build.prop" "$img" >"$tmp/build.prop" 2>/dev/null
+{ echo; cat "$here/m9s.prop"; } >>"$tmp/build.prop"
+echo "rm /system/build.prop" >>"$cmds"
+file "$tmp/build.prop" /system/build.prop file
+echo "set_inode_field /system/build.prop mode 0100600" >>"$cmds"
 
 # debugfs exits 0 whatever happens, so its messages are the check
 debugfs -w -f "$cmds" "$img" >"$tmp/log" 2>&1
-if grep -vE '^(debugfs|Allocated inode)' "$tmp/log"; then
+if grep -vE '^(debugfs|Allocated inode|$)' "$tmp/log"; then
 	echo "debugfs failed" >&2
 	exit 1
 fi

@@ -1,0 +1,8 @@
+# Properties the newer Android needs here. prepare.sh appends them to the image's build.prop; the
+# test ramdisk offers them too, so that a new one can be tried without copying the image again.
+
+# The 8.1 vendor sets this only at post-fs, too late for the one linkerconfig run
+ro.vndk.version=27
+# Mali-400 has no 16-bit float buffers: SurfaceFlinger's shader warm-up asks for one, and the
+# vendor's GL driver segfaults on the failed allocation
+service.sf.prime_shader_cache=0

@@ -36,6 +36,8 @@
 #define BOOT_DEADLINE_S 900
 #define BOOT_DIR "/store/local/tmp/boot-android"
 #define DATA_BYTES (3LL << 30) /* sparse: only what Android writes takes room */
+/* init reads this before the image's own property files, which win */
+#define RAMDISK_PROP "/newroot/second_stage_resources/system/etc/ramdisk/build.prop"
 
 static void say(const char *what, const char *detail)
 {
@@ -277,6 +279,9 @@ static void collect(long deadline)
 	long start = uptime(), booted = 0;
 	pid_t log = 0;
 
+	/* appended to below, so that logcat can be restarted; not onto the last run's */
+	unlink(BOOT_DIR "/logcat.txt");
+
 	while (uptime() - start < deadline && (!booted || uptime() - booted < 90)) {
 		sleep(5);
 		if (access("/proc/1/root/dev/socket/logdr", F_OK))
@@ -361,10 +366,9 @@ static void boot_android(void)
 	dup2(fd, 2);
 	watch_boot();
 
-	fd = open(BOOT_DIR "/data.img", O_WRONLY | O_CREAT, 0600);
-	/* zeroes: Android's fs_mgr formats it (`formattable` in the fstab) */
-	must(fd < 0 || (lseek(fd, 0, SEEK_END) < DATA_BYTES && ftruncate(fd, DATA_BYTES)),
-	     "making data.img");
+	/* every run is a first boot. Zeroes: Android's fs_mgr formats it (`formattable` in the fstab) */
+	fd = open(BOOT_DIR "/data.img", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	must(fd < 0 || ftruncate(fd, DATA_BYTES), "making data.img");
 	close(fd);
 	attach(BOOT_DIR "/system.img", "/dev/loop0", O_RDONLY);
 	attach(BOOT_DIR "/data.img", "/dev/loop1", O_RDWR);
@@ -403,6 +407,11 @@ static void boot_android(void)
 		   "mode=0755"), "/debug_ramdisk");
 	must(mount("tmpfs", "/newroot/second_stage_resources", "tmpfs",
 		   MS_NOEXEC | MS_NOSUID | MS_NODEV, "mode=0755"), "/second_stage_resources");
+	mkdir("/newroot/second_stage_resources/system", 0755);
+	mkdir("/newroot/second_stage_resources/system/etc", 0755);
+	mkdir("/newroot/second_stage_resources/system/etc/ramdisk", 0755);
+	close(open(RAMDISK_PROP, O_WRONLY | O_CREAT, 0644));
+	must(mount("/m9s.prop", RAMDISK_PROP, NULL, MS_BIND, NULL), "/m9s.prop");
 	/* where the newer Android writes its own results */
 	mkdir("/newroot/mnt/m9s", 0755);
 	must(mount(BOOT_DIR, "/newroot/mnt/m9s", NULL, MS_BIND, NULL), "/mnt/m9s");
@@ -410,9 +419,10 @@ static void boot_android(void)
 	say("handing over to Android's init", "");
 	must(chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"),
 	     "switching root");
-	fd = open("/dev/null", O_RDONLY);
+	/* close-on-exec: zygote aborts over a file it does not know, such as a second /dev/kmsg */
+	fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
 	dup2(fd, 0);
-	fd = open("/dev/kmsg", O_WRONLY);
+	fd = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 	dup2(fd, 1);
 	dup2(fd, 2);
 	clearenv();
@@ -430,7 +440,7 @@ int main(void)
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, "mode=0755");
 	if (strstr(command_line(), "m9s.boot_android")) {
-		int kmsg = open("/dev/kmsg", O_WRONLY);
+		int kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 
 		dup2(kmsg, 1);
 		dup2(kmsg, 2);

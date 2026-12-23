@@ -1,0 +1,15 @@
+# This tablet's device permissions. The stock boot ramdisk carries them, and a system-as-root image
+# has no ramdisk of the vendor's: without them gralloc can't open ion and keymaster's TEE calls crash.
+/dev/disp        0770 system system
+/dev/mali        0666 system graphics
+/dev/ion         0777 system graphics
+/dev/g2d         0660 system graphics
+/dev/transform   0660 system system
+/dev/cedar_dev   0666 media  camera
+/dev/ace_dev     0666 system system
+/dev/sunxi_mem   0666 media  media
+/dev/tee0        0776 media  mediadrm
+/dev/teepriv0    0776 media  mediadrm
+/dev/video*      0770 camera camera
+/dev/media*      0770 camera camera
+/dev/v4l-subdev* 0770 camera camera
