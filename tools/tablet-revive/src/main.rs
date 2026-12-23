@@ -220,10 +220,17 @@ enum Cmd {
         dir: PathBuf,
     },
     /// Hold the tablet (other TABLET_OWNERs' commands refuse); without a name, say who holds it
+    /// and who waits
     Lock {
         owner: Option<String>,
         #[arg(long, default_value_t = 30)]
         minutes: u64,
+        /// Stand in line until the tablet is free, for at most this many minutes
+        #[arg(long, num_args = 0..=1, default_missing_value = "120", requires = "owner")]
+        wait: Option<u64>,
+        /// Go to the head of the line: for a short job someone is waiting on
+        #[arg(long, requires = "wait")]
+        first: bool,
     },
     /// Let go of the tablet
     Unlock { owner: String },
@@ -517,7 +524,12 @@ fn run(cli: Cli) -> Result<()> {
         lock::check()?;
     }
     match cli.cmd {
-        Cmd::Lock { owner, minutes } => lock::lock(owner.as_deref(), minutes),
+        Cmd::Lock {
+            owner,
+            minutes,
+            wait,
+            first,
+        } => lock::lock(owner.as_deref(), minutes, wait, first),
         Cmd::Unlock { owner } => lock::unlock(&owner),
         Cmd::States => {
             for (v, p, name, what) in KNOWN {

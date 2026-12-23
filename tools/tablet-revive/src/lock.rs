@@ -1,10 +1,13 @@
-//! One tablet, several agents: a lock file in the temp folder says who is using it. Commands that
-//! change what the tablet runs refuse while another owner (`TABLET_OWNER`) holds it, and a lock
-//! that was forgotten runs out by itself.
+//! One tablet, several agents: a lock file in the temp folder says who is using it, and a queue
+//! file says who is next. Commands that change what the tablet runs refuse while another owner
+//! (`TABLET_OWNER`) holds it, and a lock that was forgotten runs out by itself.
+//!
+//! The lock file stays "owner, expiry" so that older builds still honour it; they ignore the queue.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, Write};
 use std::path::PathBuf;
+use std::thread::sleep;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -68,26 +71,130 @@ pub fn check() -> Result<()> {
     }
 }
 
-/// Takes or renews the lock for `owner`; without an owner, says who has it.
-pub fn lock(owner: Option<&str>, minutes: u64) -> Result<()> {
-    let (mut file, text) = open()?;
-    let current = holder(&text, now());
+/// A waiter polls every `POLL`; one that has not for `GONE` seconds has given up.
+const POLL: Duration = Duration::from_secs(2);
+const GONE: u64 = 20;
+
+/// The queue, first in line first, from lines of "name last-seen".
+fn waiting(text: &str, now: u64) -> Vec<(String, u64)> {
+    text.lines()
+        .filter_map(|l| {
+            let (name, seen) = l.rsplit_once(' ')?;
+            let seen: u64 = seen.parse().ok()?;
+            (now.saturating_sub(seen) <= GONE).then(|| (name.to_string(), seen))
+        })
+        .collect()
+}
+
+/// Puts `owner` in the queue, or says it is still there. `first` moves it to the head.
+fn stand_in_line(queue: &mut Vec<(String, u64)>, owner: &str, now: u64, first: bool) {
+    match queue.iter().position(|(n, _)| n == owner) {
+        Some(at) => queue[at].1 = now,
+        None => queue.push((owner.into(), now)),
+    }
+    if first && let Some(at) = queue.iter().position(|(n, _)| n == owner) {
+        let me = queue.remove(at);
+        queue.insert(0, me);
+    }
+}
+
+/// Whether `owner` gets the tablet now: it already has it, or it is free and nobody is ahead.
+fn may_take(holder: Option<(&str, u64)>, queue: &[(String, u64)], owner: &str) -> bool {
+    match holder {
+        Some((other, _)) => other == owner,
+        None => queue.first().is_none_or(|(n, _)| n == owner),
+    }
+}
+
+fn names(queue: &[(String, u64)]) -> String {
+    let names: Vec<&str> = queue.iter().map(|(n, _)| n.as_str()).collect();
+    names.join(", ")
+}
+
+/// The queue file, only touched while the lock file is held.
+fn queue_path() -> PathBuf {
+    path().with_extension("queue")
+}
+
+fn read_queue() -> Vec<(String, u64)> {
+    waiting(
+        &std::fs::read_to_string(queue_path()).unwrap_or_default(),
+        now(),
+    )
+}
+
+fn write_queue(queue: &[(String, u64)]) -> Result<()> {
+    let text: String = queue.iter().map(|(n, t)| format!("{n} {t}\n")).collect();
+    std::fs::write(queue_path(), text).context("writing the queue file")
+}
+
+/// Takes or renews the lock for `owner`; without an owner, says who has it and who waits. With
+/// `wait` (minutes) it stands in line until the tablet is free, at the head of it with `first`.
+pub fn lock(owner: Option<&str>, minutes: u64, wait: Option<u64>, first: bool) -> Result<()> {
     let Some(owner) = owner else {
-        match current {
-            Some((o, left)) => println!("held by {o}, {} left", human(Duration::from_secs(left))),
-            None => println!("free"),
+        let (_file, text) = open()?;
+        let queue = read_queue();
+        match holder(&text, now()) {
+            Some((o, left)) => print!("held by {o}, {} left", human(Duration::from_secs(left))),
+            None => print!("free"),
+        }
+        match queue.is_empty() {
+            true => println!(),
+            false => println!("; waiting: {}", names(&queue)),
         }
         return Ok(());
     };
-    ensure!(!owner.contains('\n') && !owner.is_empty(), "a plain name");
-    if let Some((other, left)) = current
-        && other != owner
-    {
-        return Err(refuse(other, left));
+    ensure!(
+        !owner.is_empty() && !owner.contains(char::is_whitespace),
+        "a plain name"
+    );
+    let deadline = now() + wait.unwrap_or(0) * 60;
+    let mut said = false;
+    loop {
+        let (mut file, text) = open()?;
+        let current = holder(&text, now());
+        let mut queue = read_queue();
+        if wait.is_some() && current.is_none_or(|(o, _)| o != owner) {
+            stand_in_line(&mut queue, owner, now(), first && !said);
+        }
+        if may_take(current, &queue, owner) {
+            queue.retain(|(n, _)| n != owner);
+            write_queue(&queue)?;
+            replace(&mut file, &format!("{owner}\n{}\n", now() + minutes * 60))?;
+            println!("locked for {owner}, {minutes} minutes");
+            if !queue.is_empty() {
+                println!(
+                    "waiting for it: {}: unlock as soon as you can",
+                    names(&queue)
+                );
+            }
+            return Ok(());
+        }
+        if wait.is_none() {
+            return Err(match current {
+                Some((other, left)) => refuse(other, left),
+                None => anyhow::anyhow!(
+                    "free, but {} is waiting: stand in line with `--wait`",
+                    names(&queue)
+                ),
+            });
+        }
+        if now() >= deadline {
+            queue.retain(|(n, _)| n != owner);
+            write_queue(&queue)?;
+            bail!("the tablet did not come free in time");
+        }
+        write_queue(&queue)?;
+        if !said {
+            let held = current.map_or("free".to_string(), |(o, left)| {
+                format!("held by {o} for up to {}", human(Duration::from_secs(left)))
+            });
+            println!("waiting: {held}; in line: {}", names(&queue));
+            said = true;
+        }
+        drop(file);
+        sleep(POLL);
     }
-    replace(&mut file, &format!("{owner}\n{}\n", now() + minutes * 60))?;
-    println!("locked for {owner}, {minutes} minutes");
-    Ok(())
 }
 
 pub fn unlock(owner: &str) -> Result<()> {
@@ -98,7 +205,10 @@ pub fn unlock(owner: &str) -> Result<()> {
         bail!("{other} holds it, not {owner}");
     }
     replace(&mut file, "")?;
-    println!("free");
+    match read_queue().first() {
+        Some((next, _)) => println!("free; next: {next}"),
+        None => println!("free"),
+    }
     Ok(())
 }
 
@@ -112,5 +222,20 @@ mod tests {
         assert_eq!(holder("display\n100\n", 100), None);
         assert_eq!(holder("display\n100\n", 200), None);
         assert_eq!(holder("", 0), None);
+    }
+
+    #[test]
+    fn the_queue_is_served_in_order_unless_someone_goes_first() {
+        let mut queue = waiting("wifi 100\nsound 60\n", 100);
+        assert_eq!(names(&queue), "wifi", "sound stopped polling");
+        stand_in_line(&mut queue, "power", 101, false);
+        stand_in_line(&mut queue, "wifi", 102, false);
+        assert_eq!(names(&queue), "wifi, power");
+        assert!(may_take(None, &queue, "wifi"));
+        assert!(!may_take(None, &queue, "power"));
+        assert!(!may_take(Some(("cheip", 60)), &queue, "wifi"));
+        assert!(may_take(Some(("power", 60)), &queue, "power"), "renewing");
+        stand_in_line(&mut queue, "main", 103, true);
+        assert_eq!(names(&queue), "main, wifi, power");
     }
 }
