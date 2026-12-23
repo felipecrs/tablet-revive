@@ -1,5 +1,5 @@
 From 48b34556a982c09a8d42ee67a07e34c7177593b7 Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 11:56:51 -0300
 Subject: [PATCH 07/11] ASoC: sun8i-codec: report the headphone jack
 
@@ -8,7 +8,7 @@ without get_jack_type no card could hand the codec a jack. Report a
 headphone jack: simple-card then creates one for a codec listed in its
 aux-devs.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  sound/soc/sunxi/sun8i-codec.c | 11 +++++++++++
  1 file changed, 11 insertions(+)

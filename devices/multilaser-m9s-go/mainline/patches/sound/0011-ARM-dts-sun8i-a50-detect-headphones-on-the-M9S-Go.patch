@@ -1,12 +1,12 @@
 From 3d5e1d3c871e8543f60c2d5f42762bdd90cf8277 Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 11:56:53 -0300
 Subject: [PATCH 11/11] ARM: dts: sun8i-a50: detect headphones on the M9S-Go
 
 The speaker amplifier takes the headphone output, so switch the speaker
 off while headphones are in.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts | 6 +++++-
  1 file changed, 5 insertions(+), 1 deletion(-)

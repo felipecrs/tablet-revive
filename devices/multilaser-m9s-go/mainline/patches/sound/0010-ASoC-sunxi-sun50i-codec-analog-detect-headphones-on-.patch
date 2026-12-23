@@ -1,5 +1,5 @@
 From 39afcd7acd53fbccf94ea3d35cb537d8fb7e76ee Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 11:56:52 -0300
 Subject: [PATCH 10/11] ASoC: sunxi: sun50i-codec-analog: detect headphones on
  the A50
@@ -7,7 +7,7 @@ Subject: [PATCH 10/11] ASoC: sunxi: sun50i-codec-analog: detect headphones on
 Set up the A50's headphone detection with the values of the vendor driver
 for a detect pin that is high with a plug in.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  sound/soc/sunxi/sun50i-codec-analog.c | 21 +++++++++++++++++++++
  1 file changed, 21 insertions(+)

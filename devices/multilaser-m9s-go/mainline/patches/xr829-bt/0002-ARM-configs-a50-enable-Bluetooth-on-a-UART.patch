@@ -1,12 +1,12 @@
 From f514d1b98c5bd63a5093a614adfa31053453e692 Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 11:57:35 -0300
 Subject: [PATCH 2/2] ARM: configs: a50: enable Bluetooth on a UART
 
 For the XR829 on UART1, which userspace attaches to hci_uart once it has
 loaded the chip's firmware.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  arch/arm/configs/a50.config | 7 +++++++
  1 file changed, 7 insertions(+)

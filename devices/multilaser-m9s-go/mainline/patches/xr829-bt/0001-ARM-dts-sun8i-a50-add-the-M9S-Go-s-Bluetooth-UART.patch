@@ -1,5 +1,5 @@
 From 5a511130a59e90eb8cc053155b6a07d42e066694 Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 11:57:34 -0300
 Subject: [PATCH 1/2] ARM: dts: sun8i-a50: add the M9S-Go's Bluetooth UART
 
@@ -7,7 +7,7 @@ The XR829's Bluetooth side is on UART1 with flow control (PG6-PG9), its
 reset on PL2 and its wake line on PL4. It needs firmware from userspace
 before it speaks HCI.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 29 +++++++++++++++++++
  arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    |  7 +++++

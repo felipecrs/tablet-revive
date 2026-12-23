@@ -1,12 +1,12 @@
 From 8cb9fdfb71f49551f8af7dd9048cf97f1f164578 Mon Sep 17 00:00:00 2001
-From: builder <builder@localhost>
+From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 12:06:20 -0300
 Subject: [PATCH 08/11] ASoC: dt-bindings: simple-card: add hp-mute-pins
 
 Name the DAPM pins to disable while headphones are in, for a speaker that
 is wired to the headphone output.
 
-Signed-off-by: builder <builder@localhost>
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  Documentation/devicetree/bindings/sound/simple-card.yaml | 6 ++++++
  1 file changed, 6 insertions(+)
