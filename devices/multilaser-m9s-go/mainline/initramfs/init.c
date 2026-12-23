@@ -1,8 +1,8 @@
 // First-boot test init for the mainline A50 kernel. Static, no libraries beyond libc.
 //
-// It shows on the screen (and copies to the ramoops pmsg zone, so Android can read it) what the
-// kernel found, in pages that repeat, then reboots by itself after BOOT_SECONDS so a
-// test image never leaves the tablet stuck.
+// It shows one still screen (kernel, CPUs, memory, where the shell is, when it reboots), writes
+// what the kernel found to the ramoops pmsg zone so Android can read it, and reboots by itself
+// after BOOT_SECONDS so a test image never leaves the tablet stuck.
 //
 //   arm-linux-gnueabihf-gcc -O2 -static -o init init.c
 #define _GNU_SOURCE
@@ -21,19 +21,20 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #ifndef BOOT_SECONDS
 #define BOOT_SECONDS 40
 #endif
-#define PAGE_SECONDS 7
+// after this long the slow devices are in, and the details are logged
+#define LOG_SECONDS (BOOT_SECONDS < 30 ? BOOT_SECONDS : 30)
 // boot from the SD card when it has a root made by rootfs/build.sh (CARD_ROOT=0 stays here)
 #ifndef CARD_ROOT
 #define CARD_ROOT 1
 #endif
 
 static int pmsg = -1;
+static int on_screen = 1; // else say() writes to the pmsg log only
 
 static void say(const char *fmt, ...)
 {
@@ -43,10 +44,12 @@ static void say(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
-	printf("%s\n", line);
-	fflush(stdout);
+	if (on_screen) {
+		printf("%s\n", line);
+		fflush(stdout);
+	}
 	// /dev/pmsg0 is the ramoops pmsg zone: it survives the reset and shows up in Android as
-	// /sys/fs/pstore/pmsg-ramoops-0, without going through the console (which the pages use).
+	// /sys/fs/pstore/pmsg-ramoops-0, without going through the console (which the screen uses).
 	if (pmsg >= 0 && write(pmsg, line, strlen(line)) >= 0)
 		write(pmsg, "\n", 1);
 }
@@ -199,6 +202,22 @@ static void page_irq(void)
 	show_file("/proc/interrupts", 30, NULL);
 }
 
+// What a person looking at the tablet needs; the rest goes to the log.
+static void show_screen(void)
+{
+	struct utsname u;
+
+	uname(&u);
+	say("=== A50 mainline test: %s %s ===", u.release, u.machine);
+	say("cpus online: %ld", sysconf(_SC_NPROCESSORS_ONLN));
+	show_file("/proc/meminfo", 1, NULL);
+	say("shell: 172.16.42.1 port 2323, over the USB cable");
+	if (BOOT_SECONDS < 3600)
+		say("reboots to Android in %d s", BOOT_SECONDS);
+	else // tablet-revive leaves the reset to the start stub's 45 minute timer
+		say("back to Android: run reboot -f, or wait (45 min after tablet-revive boot or dev)");
+}
+
 // Write a string to a file (configfs attributes take one value each).
 static int put(const char *path, const char *value)
 {
@@ -321,6 +340,10 @@ static void supervise(char *const argv[])
 		pid_t pid = fork();
 
 		if (pid == 0) {
+			int null = open("/dev/null", O_WRONLY); // keep the screen still
+
+			dup2(null, 1);
+			dup2(null, 2);
 			execv("/bin/busybox", argv);
 			_exit(1);
 		}
@@ -411,16 +434,14 @@ static void card_root(void)
 
 int main(void)
 {
-	void (*pages[])(void) = { page_system, page_devices, page_clocks, page_irq };
-	time_t start = time(NULL);
-
 	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("debugfs", "/sys/kernel/debug", "debugfs", 0, NULL);
 	mount("pstore", "/sys/fs/pstore", "pstore", 0, NULL);
 	pmsg = open("/dev/pmsg0", O_WRONLY);
-	klogctl(8, NULL, 4); // console loglevel: keep later kernel messages off the pages
+	klogctl(8, NULL, 4); // console loglevel: keep later kernel messages off the screen
+	printf("\033[2J\033[H"); // clear the boot messages
 	setenv("PATH", "/bin:/sbin", 1);
 	if (!fork()) {
 		execl("/bin/busybox", "busybox", "--install", "-s", "/bin", (char *)NULL);
@@ -433,20 +454,18 @@ int main(void)
 	shell_on_gadget();
 	network_up();
 
-	for (;;) {
-		for (size_t i = 0; i < sizeof(pages) / sizeof(*pages); i++) {
-			say("\n\n");
-			pages[i]();
-			say("--- page %zu of %zu, reboot in %ld s ---", i + 1,
-			    sizeof(pages) / sizeof(*pages), BOOT_SECONDS - (long)(time(NULL) - start));
-			sleep(PAGE_SECONDS);
-			if (time(NULL) - start >= BOOT_SECONDS) {
-				say("rebooting");
-				sync();
-				reboot(RB_AUTOBOOT);
-				for (;;)
-					sleep(1);
-			}
-		}
-	}
+	show_screen();
+	sleep(LOG_SECONDS);
+	on_screen = 0;
+	page_system();
+	page_devices();
+	page_clocks();
+	page_irq();
+	on_screen = 1;
+	sleep(BOOT_SECONDS - LOG_SECONDS);
+	say("rebooting");
+	sync();
+	reboot(RB_AUTOBOOT);
+	for (;;)
+		sleep(1);
 }
