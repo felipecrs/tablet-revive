@@ -8,7 +8,7 @@ Status on 2026-12-22: **mainline 7.4 boots on the tablet** and an interactive sh
 
 ## What is here
 
-Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting the interrupt that is not wired).
+Review of the patches, for anything meant to go upstream: `tablet-revive check` runs `checkpatch.pl` and the device tree schema check. On 2026-12-22 it found no errors and 40 warnings (commit wrapping, `MAINTAINERS`, licence headers, compatibles without a binding document, and the PMIC binding wanting an interrupt, wired since).
 
 | Part | Where | State |
 | --- | --- | --- |
@@ -91,9 +91,9 @@ The kernel (7.4.0 with `patches/test/`) runs to userspace on the tablet and star
 
 - **Touch (2026-12-22):** the GSL1680 loads its firmware and registers as an input device (`patches/0009`; the chip ID reads `0xB4820000`). Two things had to be fixed. The pin driver numbered its four external-interrupt banks 0 to 3, but the registers sit at `0x200 + port * 0x20` (hardware banks 1, 5, 6, 7 for PB, PF, PG, PH; the vendor driver's `irq_bank_base`), so the PH8 touch interrupt and the PF6 card-detect one were written to banks that don't exist: found by dumping the registers (PF6 showed as pending at `0x2b4` while its setup sat at `0x220`). Fixed in `patches/0003`; the touch interrupt now counts. And the first I2C transfer after boot ends in a bus error on this controller, which failed the probe; `patches/0010` lets the I2C core retry once (Armbian patches the FT5x06 driver for the same [symptom](https://github.com/armbian/build/pull/11294)). The vendor's firmware blob goes into the initramfs from the private backup (`TOUCH_FIRMWARE`), never into this repository. Verified with fingers: 8 touches gave 267 positions and 488 interrupts, X from left to right and Y from top to bottom. The raw space is 960 x 640, from the vendor's own config array in `gslX680new.ko` (`gsl_config_data_id_1680_7inch`: `drv_num` 15 and `sen_num` 10, each times 64, which the vendor driver scales to the 800 x 480 of the stock tree and then exchanges X and Y); the corner taps agreed. The vendor's smoothing and edge correction (`gsl_point_id.c`) is not in mainline.
 
-- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). The PMIC's own interrupt is not wired: its line goes to an NMI block the arisc owns (writes to both candidate NMI register blocks read back as zero, and a PMIC timer event moved nothing in the GIC), so the MFD runs in regulator-only mode: no power key, no plug events. Worth trying next: the A50 datasheet puts the NMI registers at `0x07021000` (control `0x0c`, pending `0x10`, enable `0x40`, mask `0x50`) and its interrupt at SPI 84, an address never tried here. The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
+- **PMIC (2026-12-22):** the AXP223 answers on the R_RSB bus from the mainline kernel and its 20 regulators register with their live voltages and states (`/sys/class/regulator`): `dcdc1` 3.3 V, `dcdc5` 1.5 V (the DRAM), `aldo1` 1.8 V, `aldo2` 2.5 V, `dc1sw` on (the LCD supply), `ldo_io0` (the touch supply) off until the touchscreen driver turns it on at 3.3 V. The pieces: `patches/0007` (the PRCM clock unit, a copy of the A100 one with the RSB gate at `0x1bc`) and `patches/0008` (r_ccu, r_rsb, the PMIC node). The vendor kernel never touches this bus from the ARM side (the arisc firmware does), so the register layout came from the arisc code: it is the A23 one, and the controller's interrupt is SPI 96, found by running a transaction with the interrupt enabled and diffing the GIC pending registers (the vendor tree's 140 is a PMU interrupt here). Its interrupt came a day later, see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23). The stock tree's rails: `vcc-ctp` is `ldo_io0` (3.3 V), `vcc-lcd` is `dc1sw`, `vcc-wifi` and `vcc-wifi-io` are `dldo3` and `dldo2`, `vcc-sdc` and `vcc-nand` hang on `dcdc1`.
 
-Not working yet, from the same logs: no power supply class (battery and charger need the PMIC interrupt or polling), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
+Not working yet, from the same logs: no power supply class (added [later](#battery-charging-and-power-key-2026-12-23)), no thermal zone; no display driver yet (added since, see [Display](#display-2026-12-23)).
 
 ## First results (2026-12-22)
 
@@ -160,7 +160,7 @@ Still not checked:
 
 1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
 2. The DMA controller (`sun50i-a100-dma` is the closest match, node disabled).
-3. Wi-Fi, audio, sensors, the battery and the power button have no mainline support yet.
+3. Wi-Fi, audio and sensors have no mainline support yet.
 
 ## Display (2026-12-23)
 
@@ -171,6 +171,22 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 - The card is `/dev/dri/card1`, not `card0`: `simpledrm` still holds the first number when `sun4i-drm` allocates its own.
 - The connector reads `Unknown-2`, because mainline `sun4i` sets no type for parallel panels.
 
+## Battery, charging and power key (2026-12-23)
+
+`patches/power/` gives the AXP223 its interrupt. The PMIC's IRQ pin is the A50's NMI pin, and the R_INTC at `0x07021000` passes it to GIC SPI 84. Evidence:
+
+- The vendor's arisc firmware source ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc), `plat-sun8iw15p1`) has the R_INTC at that address and maps its NMI to interrupt 116 (SPI 84). It maps RSB to 128, the SPI 96 measured before.
+- Stock Android lists `axp22x_irq_chip` on GIC interrupt 116.
+- On the tablet, a PMIC timer interrupt latched in the R_INTC and set SPI 84 pending; the NMI enable bit gates it.
+
+The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc, which has no handler for it, and leaves the GIC line alone.
+
+Mainline's AXP drivers do the rest: `/sys/class/power_supply` has `axp20x-battery`, `axp20x-usb` and `axp22x-ac`, and `axp20x-pek` is the power key (no press recorded yet). On the same charge, mainline read 99 %, charging, 4.195 V, and Android a few minutes later 99 %, charging, 4.173 V.
+
+Charging: the battery node has no `monitored-battery`, so the kernel writes no charger setting, and a register dump before and after showed `0x30` and `0x33` to `0x36` unchanged. What changed besides live readings is the ADC enable (`0x82`) and the interrupt enables (`0x40` to `0x44`). Still to do: `0x33` holds 1350 mA, which the vendor configuration uses while suspended or off; it asks for 750 mA while running (`pmu_runtime_chgcur`), and mainline does not set that yet.
+
+Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -179,7 +195,7 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 | 2 | Root filesystem | Alpine on the microSD card (2026-12-22) | turn it into a postmarketOS install with Cheip on it |
 | 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on Alpine 2026-12-22 | serial gadget and a CDC NCM network adapter next to it; `ssh` on Alpine | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
-| 5 | PMIC AXP223 on the R-bank RSB bus | works in regulator-only mode (2026-12-22) | the interrupt (power key, plug events) goes through the arisc; the battery and charger classes need that or polling |
+| 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, and battery, USB and AC power supplies (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | lower the charge current while running; map the other rails |
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | `gpu` node in the device tree (disabled), mainline `lima` | enable once the display can scan out its buffers |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | none in mainline | an out-of-tree driver or a port of the vendor one |

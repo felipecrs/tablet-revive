@@ -1,0 +1,38 @@
+From 8bccbdf7385154e7288fac5d59bdd3283b58edb9 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Wed, 23 Dec 2026 01:20:03 -0300
+Subject: [PATCH 3/4] ARM: dts: sun8i-a50: add the R_INTC
+
+The external NMI pin, which the PMIC interrupt uses, reaches the GIC
+through the R_INTC: SPI 84, as the vendor kernel registers its
+axp22x_irq_chip and as the arisc firmware's interrupt table maps its NMI
+(CPUX INTID 116).
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index c3da9bc18..11203c403 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -638,6 +638,18 @@ r_ccu: clock@7010000 {
+ 			#reset-cells = <1>;
+ 		};
+ 
++		/*
++		 * The external NMI pin, where the PMIC's interrupt is wired. The
++		 * SCP firmware shares the controller.
++		 */
++		r_intc: interrupt-controller@7021000 {
++			compatible = "allwinner,sun8i-a50-r-intc";
++			reg = <0x07021000 0x400>;
++			interrupts = <GIC_SPI 84 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-controller;
++			#interrupt-cells = <3>;
++		};
++
+ 		r_pio: pinctrl@7022000 {
+ 			compatible = "allwinner,sun8i-a50-r-pinctrl";
+ 			reg = <0x07022000 0x400>;
