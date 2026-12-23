@@ -332,6 +332,12 @@ enum Cmd {
         /// Partition to flash: `boot`, or `recovery` to leave the boot image alone
         #[arg(long, default_value = "boot", value_parser = ["boot", "recovery"])]
         partition: String,
+        /// Also flash this image to `system`, before the boot image
+        #[arg(long)]
+        system: Option<PathBuf>,
+        /// Also erase the data partition: the installed Android's apps and data are gone
+        #[arg(long, value_parser = ["UDISK", "userdata"])]
+        erase: Option<String>,
         #[arg(long)]
         serial: Option<String>,
         /// Refuse to flash below this battery percentage
@@ -758,6 +764,8 @@ fn run(cli: Cli) -> Result<()> {
                 image: &image,
                 rollback: &stock,
                 partition: "recovery",
+                system: None,
+                erase: None,
                 min_battery,
                 dry_run,
                 yes,
@@ -888,6 +896,8 @@ fn run(cli: Cli) -> Result<()> {
             image,
             rollback,
             partition,
+            system,
+            erase,
             serial,
             min_battery,
             dry_run,
@@ -898,6 +908,8 @@ fn run(cli: Cli) -> Result<()> {
             image: &image,
             rollback: &rollback,
             partition: &partition,
+            system: system.as_deref(),
+            erase: erase.as_deref(),
             min_battery,
             dry_run,
             yes,

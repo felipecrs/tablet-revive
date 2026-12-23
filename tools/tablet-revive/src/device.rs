@@ -177,6 +177,10 @@ pub struct FlashBoot<'a> {
     pub rollback: &'a Path,
     /// `boot` normally; `recovery` keeps Android's own boot image untouched
     pub partition: &'a str,
+    /// An image for `system`, flashed with a `boot` that needs it
+    pub system: Option<&'a Path>,
+    /// The data partition, to erase it
+    pub erase: Option<&'a str>,
     pub min_battery: u8,
     pub dry_run: bool,
     pub yes: bool,
@@ -237,6 +241,13 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         new_id != old_id || o.partition == "recovery",
         "image and rollback are the same file content; the rollback must be the stock image"
     );
+    ensure!(
+        o.partition == "boot" || (o.system.is_none() && o.erase.is_none()),
+        "--system and --erase go with the boot partition"
+    );
+    if let Some(system) = o.system {
+        ensure!(system.is_file(), "no file {}", system.display());
+    }
     let state = adb(o.serial, &["get-state"])?;
     ensure!(
         state.trim() == "device",
@@ -257,6 +268,12 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         o.partition,
         o.rollback.display()
     );
+    if let Some(system) = o.system {
+        println!("also: flash {} to system", system.display());
+    }
+    if let Some(data) = o.erase {
+        println!("also: erase {data}, which deletes every app and its data");
+    }
     if o.dry_run {
         println!("dry run: nothing was changed");
         return Ok(());
@@ -290,6 +307,12 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     println!("fastboot answers at +{:.0}s", start.elapsed().as_secs_f32());
     one_fastboot_device()?;
 
+    if let Some(system) = o.system {
+        let system = system.display().to_string();
+        run("fastboot", &["flash".into(), "system".into(), system])
+            .context("system may be half written: flash it again before anything else")?;
+        println!("system flashed at +{:.0}s", start.elapsed().as_secs_f32());
+    }
     run(
         "fastboot",
         &[
@@ -299,6 +322,10 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         ],
     )?;
     println!("flash reported OKAY");
+    if let Some(data) = o.erase {
+        run("fastboot", &["erase".into(), data.into()])?;
+        println!("{data} erased");
+    }
     run("fastboot", &["continue".into()])?;
     if !wait_state(&o.device.usb, "android", Duration::from_secs(150))? {
         bail!(
@@ -308,7 +335,13 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         );
     }
     println!("android on USB at +{:.0}s", start.elapsed().as_secs_f32());
-    wait_booted(o.serial, Duration::from_secs(180)).with_context(|| {
+    // a first boot takes minutes, and adb waits for someone to allow this computer again
+    let mut wait = Duration::from_secs(180);
+    if o.erase.is_some() {
+        wait = Duration::from_secs(900);
+        println!("first boot: allow USB debugging on the tablet when it asks");
+    }
+    wait_booted(o.serial, wait).with_context(|| {
         format!(
             "roll back: fastboot flash {} {}",
             o.partition,

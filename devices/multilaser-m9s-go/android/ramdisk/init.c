@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * The test ramdisk's init, for the recovery partition. It loads binder64.ko under the usual binder
- * names (binder.devices= on the command line renames the built-in driver), and then either:
+ * The init of the ramdisk that boots a newer Android. It loads binder64.ko under the usual binder
+ * names (binder.devices= on the command line renames the built-in driver), and then:
+ *
+ * - with m9s.boot_system on the command line, boots the Android installed in the system partition
+ *   (the boot partition), or, from the recovery partition as a test, either:
  *
  * - runs binder-test on all three and reboots, with the results in m9s-result.txt on the cache
  *   partition (pstore does not survive a reboot here), or
@@ -18,6 +21,7 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <linux/loop.h>
+#include <linux/reboot.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -166,11 +170,17 @@ static int load_binder(void)
 	return failed;
 }
 
+/* set for the installed Android, whose failed boot must not loop */
+static int installed;
+
 static void reboot_now(const char *why)
 {
 	say(why, ", rebooting");
 	sync();
 	sleep(2);
+	if (installed) /* into fastboot, where the computer can reflash */
+		syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+			LINUX_REBOOT_CMD_RESTART2, "bootloader");
 	reboot(RB_AUTOBOOT);
 }
 
@@ -404,9 +414,8 @@ static void protect_nand(void)
  * Do what Android 12.1's first-stage init does (system/core init/first_stage_init.cpp), with the
  * system image as the root, and hand over to its second step.
  */
-static void boot_android(void)
+static void prepare_test(void)
 {
-	static const gid_t readproc = 3009;
 	char path[64];
 	int fd;
 
@@ -414,7 +423,6 @@ static void boot_android(void)
 	clear_recovery_command();
 	must(partition("UDISK", path, sizeof(path)) || wait_for(path), "no data partition");
 	mkdir("/store", 0755);
-	mkdir("/newroot", 0755);
 	must(mount(path, "/store", "f2fs", MS_NOATIME, NULL), "mounting the data partition");
 
 	mkdir(OUT_DIR, 0755);
@@ -434,15 +442,30 @@ static void boot_android(void)
 	close(fd);
 	attach(BOOT_DIR "/system.img", "/dev/loop0", O_RDONLY);
 	attach(BOOT_DIR "/data.img", "/dev/loop1", O_RDWR);
-	must(mount("/dev/loop0", "/newroot", "ext4", MS_RDONLY, NULL), "mounting system.img");
-	must(partition("vendor", path, sizeof(path)), "no vendor partition");
+}
+
+static void boot_android(void)
+{
+	static const gid_t readproc = 3009;
+	char system[64] = "/dev/loop0", path[64];
+	int fd;
+
+	if (!installed)
+		prepare_test();
+	else
+		must(partition("system", system, sizeof(system)) || wait_for(system),
+		     "no system partition");
+	mkdir("/newroot", 0755);
+	must(mount(system, "/newroot", "ext4", MS_RDONLY, NULL), "mounting the system");
+	must(partition("vendor", path, sizeof(path)) || wait_for(path), "no vendor partition");
 	must(mount(path, "/newroot/vendor", "ext4", MS_RDONLY, NULL), "mounting vendor");
 	/*
-	 * The vendor's fstab names the installed Android's data partition: this one mounts data.img
+	 * The vendor's fstab names the installed Android's data partition: the test's mounts data.img
 	 * instead and knows no misc and no SD card, so Android cannot touch them
 	 */
-	must(mount("/fstab", "/newroot/vendor/etc/fstab.sun8iw15p1", NULL, MS_BIND, NULL),
-	     "replacing the vendor's fstab");
+	if (!installed)
+		must(mount("/fstab", "/newroot/vendor/etc/fstab.sun8iw15p1", NULL, MS_BIND, NULL),
+		     "replacing the vendor's fstab");
 	must(load_binder(), "no 64-bit binder");
 
 	umask(0);
@@ -474,11 +497,10 @@ static void boot_android(void)
 	mkdir("/newroot/second_stage_resources/system/etc/ramdisk", 0755);
 	close(open(RAMDISK_PROP, O_WRONLY | O_CREAT, 0644));
 	must(mount("/m9s.prop", RAMDISK_PROP, NULL, MS_BIND, NULL), "/m9s.prop");
-	add_frp();
-	protect_nand();
-	/* where the newer Android writes its own results */
-	mkdir("/newroot/mnt/m9s", 0755);
-	must(mount(BOOT_DIR, "/newroot/mnt/m9s", NULL, MS_BIND, NULL), "/mnt/m9s");
+	if (!installed) {
+		add_frp();
+		protect_nand();
+	}
 
 	say("handing over to Android's init", "");
 	must(chdir("/newroot") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || chdir("/"),
@@ -503,7 +525,8 @@ int main(void)
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
 	mount("devtmpfs", "/dev", "devtmpfs", 0, "mode=0755");
-	if (strstr(command_line(), "m9s.boot_android")) {
+	installed = !!strstr(command_line(), "m9s.boot_system");
+	if (installed || strstr(command_line(), "m9s.boot_android")) {
 		int kmsg = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
 
 		dup2(kmsg, 1);
