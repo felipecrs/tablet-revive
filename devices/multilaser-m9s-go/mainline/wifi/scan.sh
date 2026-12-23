@@ -11,7 +11,9 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 	[ -d /sys/class/net/wlan0 ] && break
 	sleep 1
 done
-dmesg | grep -iE 'mmc1|xr_|xradio|sdio|wlan' | grep -viE '([0-9a-f]{2}:){5}' | tail -n 30
+grep -h SDIO_ID /sys/bus/sdio/devices/*/uevent || echo "no SDIO function found"
+# without the lines that carry addresses or the chip's fuses
+dmesg | grep -E '\] \[[A-Z]|mmc1|sdio|SDIO|wlan' | grep -viE '([0-9a-f]{2}:){5}|hwinfo' | tail -n 30
 [ -d /sys/class/net/wlan0 ] || { echo "no wlan0"; exit 1; }
 ip link set wlan0 up
 found=$(chroot /wifi /usr/sbin/iw dev wlan0 scan | grep -c '^BSS ') || true
