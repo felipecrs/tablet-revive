@@ -67,7 +67,7 @@ Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s;
 
 ## Inherited state
 
-The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. Not run on the tablet yet (2026-12-24). No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
+The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
 
 ```
 # what Linux inherits: one boot, nothing written
@@ -78,6 +78,13 @@ bash devices/multilaser-m9s-go/mainline/docker.sh bash scrub/no-32k.sh    # in L
 bash devices/multilaser-m9s-go/mainline/wifi/build.sh
 tablet-revive scrub devices/multilaser-m9s-go/mainline --dtb no-32k.dtb --push wifi/wifi.tar=/wifi.tar --check wifi/scan.sh
 ```
+
+Run on the tablet on 2026-12-24, from RAM, with a Wi-Fi scan (`wifi/scan.sh`) as the check:
+
+| Run | Result | Boots and time |
+| --- | --- | --- |
+| Without the 32 kHz claim (`no-32k.dtb`) | 29 of the 77 registers were not at reset. Named `LOSC_OUT_GATING` (`0x07000060`: held 1, reset 0) by itself; the other 28 at reset worked | 16, 10 min 17 s |
+| Normal device tree | All 29 at reset worked: nothing inherited matters to the scan | 2, 2 min 15 s |
 
 ## The system on the SD card
 
