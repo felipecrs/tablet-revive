@@ -75,7 +75,7 @@ bwrap: Creating new namespace failed, likely because the kernel does not support
 
 The cost: any local program can now make its own user namespace and hold `CAP_NET_ADMIN` inside it, which opens kernel code that only root reached before (a common way to root on Linux). No security module is configured to limit it.
 
-These options change the kernel's module versions, so a card written before 2026-12-24 boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
+These options change the kernel's module versions, so a card written without them boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
 
 Checked on 2026-12-24, with the browser started from a root shell:
 

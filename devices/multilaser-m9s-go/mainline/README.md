@@ -397,7 +397,8 @@ What should wake it, read from the sources and not seen to work:
 ### Before trying again
 
 - Have someone at the tablet.
-- `CONFIG_SUSPEND` is off in `cheip/kernel/config-additions`, so `/sys/power/state` offers no suspend, to idle included, and `CONFIG_DPM_WATCHDOG` is dropped with it. Turn it back on there, and `CONFIG_SUN8I_A50_STANDBY` in `a50.config`.
+- Without the driver there is no suspend to RAM: the monitor has no PSCI `SYSTEM_SUSPEND`. `mem` and `freeze` in `/sys/power/state` still suspend to idle, with the watchdog stopped and no wake ever tried, and nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24). Don't turn `CONFIG_SUSPEND` off to close that: on 32-bit ARM it silently takes kexec, and so `tablet-revive dev`, with it.
+- Turn `CONFIG_SUN8I_A50_STANDBY` on in `a50.config`.
 - Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
 - `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
 - The second watchdog, `R_WDOG` (`0x07020400`), is unknown to Linux and stays armed. It has not been shown to reset anything.
