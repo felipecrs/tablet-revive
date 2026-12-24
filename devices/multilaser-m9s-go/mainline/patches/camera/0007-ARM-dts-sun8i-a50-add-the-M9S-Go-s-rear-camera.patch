@@ -1,4 +1,4 @@
-From 2faa7ef24ec676c197c987ce2d4ac20dd31f594e Mon Sep 17 00:00:00 2001
+From 72f3ba6bfc80391bef2471f2060ec7b021e4c0c3 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:44:30 -0300
 Subject: [PATCH 7/8] ARM: dts: sun8i-a50: add the M9S-Go's rear camera
@@ -8,11 +8,14 @@ AXP223's dldo4, eldo2 and eldo3 and 24 MHz from the CSI master clock. The
 wiring is that of the stock device tree. The stock configuration also
 names a front sensor, but has it disabled.
 
+The receiver's module clock comes from pll-periph0, whose rate nothing
+changes. The vendor tree takes pll-video1.
+
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 78 +++++++++++++++++++
- arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 66 ++++++++++++++++
- 2 files changed, 144 insertions(+)
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 69 ++++++++++++++++
+ 2 files changed, 147 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 index eb47d2961..a0a624922 100644
@@ -54,7 +57,7 @@ index eb47d2961..a0a624922 100644
 +};
 +
 +&csi {
-+	status = "disabled";
++	status = "okay";
 +};
 +
 +&i2c2 {
@@ -88,7 +91,7 @@ index eb47d2961..a0a624922 100644
 +};
 +
 +&mipi_csi2 {
-+	status = "disabled";
++	status = "okay";
 +};
 +
 +&mipi_csi2_in {
@@ -104,7 +107,7 @@ index eb47d2961..a0a624922 100644
  	status = "okay";
  };
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index b716f07c3..4a7ddf422 100644
+index b716f07c3..6b1d527d9 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 @@ -215,6 +215,17 @@ pio: pinctrl@300b000 {
@@ -125,7 +128,7 @@ index b716f07c3..4a7ddf422 100644
  			mmc0_pins: mmc0-pins {
  				pins = "PF0", "PF1", "PF2", "PF3", "PF4", "PF5";
  				function = "mmc0";
-@@ -528,6 +539,61 @@ r_rsb_pins: r-rsb-pins {
+@@ -528,6 +539,64 @@ r_rsb_pins: r-rsb-pins {
  			};
  		};
  
@@ -160,6 +163,9 @@ index b716f07c3..4a7ddf422 100644
 +				 <&ccu CLK_CSI_MIPI>,
 +				 <&ccu CLK_CSI_MISC>;
 +			clock-names = "bus", "mod", "mipi", "misc";
++			/* a fixed PLL: the driver locks the module clock's rate */
++			assigned-clocks = <&ccu CLK_CSI_TOP>;
++			assigned-clock-parents = <&ccu CLK_PLL_PERIPH0>;
 +			resets = <&ccu RST_BUS_CSI>;
 +			status = "disabled";
 +
