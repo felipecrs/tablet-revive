@@ -136,6 +136,14 @@ cheip() {
 			case $path in *glupload*) echo "  frames reach the GPU as DMABuf: $(grep -c 'glupload.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)" ;; esac
 		done
 	done
+	# Cheip plays through playbin: does it hand those buffers on to the bin? Its soft colour balance
+	# only takes frames in system memory.
+	for flags in video+soft-volume+deinterlace video+soft-volume+deinterlace+soft-colorbalance; do
+		run "playbin $flags, DMABuf sink" 300 gst-launch-1.0 -v playbin uri="file://$PWD/long/app.mp4" flags="$flags" \
+			"video-sink=videoconvert ! videoscale ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format=NV12 ! fakesink sync=false" audio-sink=fakesink
+		grep -oE 'v4l2sl[a-z0-9]*dec|avdec_[a-z0-9]+' /tmp/out | sort -u | head -3
+		echo "  the sink got DMABuf: $(grep -c 'fakesink.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)"
+	done
 }
 
 "$@"
