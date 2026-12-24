@@ -11,6 +11,10 @@
  *    firmware's crash dump, which keeps the log.
  * 4. Jumps into the kernel (the zImage follows this stub at 0x400) with r0-r2 as received.
  *
+ * With FASTBOOT_ON_RESET, for a kernel flashed into `boot`: before anything else, it sets the flag
+ * that makes the bootloader stay in fastboot on the next reset. Only a system that came up clears
+ * it, so every crash or hang before that ends in fastboot, where a PC can put Android back.
+ *
  * To move the deadline while the system runs (`tablet-revive kexec` does), write the seconds from
  * now to MAILBOX + 4, then "DEAD" to MAILBOX.
  */
@@ -21,12 +25,21 @@
 #define WDT_BASE	0x030090a0
 #define MAILBOX		0x7fffff00	/* in the reserved top 8 KiB */
 #define DEAD		0x44414544
+#define BOOT_FLAG	0x07000118	/* an RTC word the bootloader reads; it survives a reset */
+#define FASTBOOT	0x5f
 
 	.syntax unified
 	.arm
 	.global _start
 _start:
 	cpsid	if
+
+#ifdef FASTBOOT_ON_RESET
+	ldr	r3, =BOOT_FLAG
+	mov	r4, #FASTBOOT
+	str	r4, [r3]
+	dsb
+#endif
 
 	@ the string into the console zone, then its header
 	ldr	r4, =RAMOOPS_CONSOLE

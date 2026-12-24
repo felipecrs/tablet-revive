@@ -5,7 +5,12 @@
 # only once the USB network is up: a system nobody can reach goes back to Android by itself.
 (
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
-	devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
+	if grep -q 'lowerdir=/rom' /proc/mounts; then
+		# started from internal storage: up, so no deadline, and a reset starts it again
+		devmem 0x7fffff00 32 0 && devmem 0x7fffff08 32 0 && devmem 0x07000118 32 0
+	else
+		devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
+	fi
 ) &
 
 # Sound: the codec starts muted and with nothing routed (README "Sound"). These are the card's
