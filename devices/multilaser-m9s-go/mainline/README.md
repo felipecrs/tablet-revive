@@ -21,6 +21,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
+| CPU idle states, and a suspend-to-RAM driver that is off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle states work on the tablet; suspend has not woken it (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -346,7 +347,58 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 - `axp20x_usb_power` cannot set this PMIC's input limit: it uses the AXP20x table, whose last entry (no limit) matches any value. The limit was set for the test by writing register `0x30` from a small module. The vendor u-boot's values are 0 = 900 mA, 1 = 500 mA, else none.
 - There is no `userspace` governor; to fix a frequency, set `scaling_min_freq` and `scaling_max_freq` to it.
 
-Not done: suspend to RAM, and no CPU idle states (the cores only wait for interrupts).
+## CPU idle and suspend to RAM (2026-12-24)
+
+`patches/suspend/`. CPU idle works. Suspend to RAM does not yet: the one real suspend tried has not woken, so `a50.config` leaves its driver off.
+
+### CPU idle
+
+One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
+
+| Core | Entries | Refused | Time in the state |
+| --- | --- | --- | --- |
+| 0 | 0 | 4542 | 0 s |
+| 1 | 1398 | 0 | 156 s |
+| 2 | 1472 | 0 | 146 s |
+| 3 | 2166 | 0 | 82 s |
+
+A call that returns without powering the core down counts as refused, so every entry of cores 1 to 3 powered down and came back through the resume address. Core 0 is refused each time, because the secure monitor only does `WFI` for it. The kernel log shows no lockup or stall.
+
+The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
+
+### What suspends the SoC
+
+The secure monitor (OP-TEE) answers PSCI 0.2, which has no `SYSTEM_SUSPEND`. Read from the monitor's binary with Ghidra:
+
+- `CPU_SUSPEND` needs StateID 0, or it returns "invalid parameters".
+- On cores 1 to 3 a power-down state arms the core's power-down and waits in `WFI`.
+- On core 0, level 0 or 1 is only a `WFI`. Level 2 (`0x02010000`, the vendor tree's `sys-sleep`) sends the arisc coprocessor a message and hands it the SoC. On a wake event its firmware returns through the monitor to the address Linux gave.
+
+The firmware reads what to do from 2 KiB of DRAM at `0x40020000` (the vendor's `super_standby_t`, then `extended_standby_t` at `+0x400`): wake events, a timeout, which power domains stay on and whether the DRAM self-refreshes.
+
+`patches/suspend/` has both halves. A `platform_suspend_ops` driver, `sun8i-a50-standby`, fills the block and calls `CPU_SUSPEND`, and `irq-sun6i-r` lets the firmware see the PMIC's interrupt while suspended. By default the driver keeps every power domain on, the CPU's included.
+
+### The suspend that did not wake
+
+A real suspend ran by mistake. The test script meant to stop before the firmware with `/sys/power/pm_test`, which a kernel without `CONFIG_PM_DEBUG` does not have, and went on to `echo mem >/sys/power/state`. No RTC alarm or timeout was set. The tablet left USB and has not woken. How far the suspend got is unknown.
+
+The SoC watchdog did not reset it because Linux turns it off: the suspend callback of `sunxi_wdt` stops a watchdog that is running, also one the boot stub started. Nothing resets a hang after that point, and `s2idle` goes through the same callback.
+
+What should wake it, read from the sources and not seen to work:
+
+- The power key. `axp20x-pek` keeps the AXP223's key edge interrupts as wake sources, `irq-sun6i-r` unmasks the PMIC's line towards the firmware, and the driver asks for key press and release, as the vendor kernel does (`CPUS_MEM_WAKEUP`).
+- Plugging USB in, over the same line (`VBUS_PLUGIN`). Unplugging does not.
+- The RTC alarm, which the driver also asks for.
+
+### Before trying again
+
+- Have someone at the tablet.
+- Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
+- `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
+- The second watchdog, `R_WDOG` (`0x07020400`), is unknown to Linux and stays armed. It has not been shown to reset anything.
+- The test loop's deadline counts while the tablet sleeps, so a wake after `WATCH_SECONDS` panics at once.
+
+Not tested: any wake, `s2idle`, `pm_test`, `R_WDOG` and the DPM watchdog. The firmware writes progress codes (`0xf3f3xxxx`) to the RTC register `0x0700010c`.
 
 ## GPU (2026-12-23)
 
