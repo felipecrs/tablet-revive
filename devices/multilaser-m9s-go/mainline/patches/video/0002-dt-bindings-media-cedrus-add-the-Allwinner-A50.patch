@@ -1,0 +1,33 @@
+From ea63ded6e05f19f2f6a1d95049918cd7e2661eed Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:37:27 -0300
+Subject: [PATCH 2/4] dt-bindings: media: cedrus: add the Allwinner A50
+
+The A50's video engine uses both SRAM areas, like the H6 and H616, but
+has a single IOMMU port in the vendor device tree.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../bindings/media/allwinner,sun4i-a10-video-engine.yaml        | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml b/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml
+index 20c430795..3863d6bc2 100644
+--- a/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml
++++ b/Documentation/devicetree/bindings/media/allwinner,sun4i-a10-video-engine.yaml
+@@ -20,6 +20,7 @@ properties:
+       - allwinner,sun8i-h3-video-engine
+       - allwinner,sun8i-v3s-video-engine
+       - allwinner,sun8i-r40-video-engine
++      - allwinner,sun8i-a50-video-engine
+       - allwinner,sun20i-d1-video-engine
+       - allwinner,sun50i-a64-video-engine
+       - allwinner,sun50i-h5-video-engine
+@@ -112,6 +113,7 @@ allOf:
+         compatible:
+           contains:
+             enum:
++              - allwinner,sun8i-a50-video-engine
+               - allwinner,sun50i-h6-video-engine
+               - allwinner,sun50i-h616-video-engine
+     then:

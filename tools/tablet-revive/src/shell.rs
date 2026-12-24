@@ -285,6 +285,16 @@ impl Shell {
             Duration::from_secs(20),
         )?;
         ensure!(mounted != 0, "{device} is in use (mounted) on the tablet");
+        self.write_block(image, device)?;
+        self.run(
+            &format!("blockdev --rereadpt '{device}'"),
+            Duration::from_secs(30),
+        )?;
+        Ok(())
+    }
+
+    /// Write `image` to a block device, compressed on the way, then read it back and compare.
+    pub fn write_block(&mut self, image: &[u8], device: &str) -> Result<()> {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(image)?;
         let gz = gz.finish()?;
@@ -295,12 +305,7 @@ impl Shell {
             "sync; echo 3 > /proc/sys/vm/drop_caches; head -c {} '{device}' | sha1sum",
             image.len()
         );
-        self.verify(image, &read, timeout)?;
-        self.run(
-            &format!("blockdev --rereadpt '{device}'"),
-            Duration::from_secs(30),
-        )?;
-        Ok(())
+        self.verify(image, &read, timeout)
     }
 }
 
