@@ -81,7 +81,7 @@ Checked on 2026-12-24, with the browser started from a root shell:
 
 - On the tablet with the old kernel, it failed as above. With only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` added, it was still running after 76 s. That turns WebKit's sandbox off, so it was only a test.
 - In QEMU, with a kernel for its `virt` machine built from the same tree and config, it ran for 6 minutes with the sandbox on, its test page counting up the whole time. With `/proc/sys/user/max_user_namespaces` then set to 0, it aborted the same way.
-- Not checked: the new kernel on the tablet, which was asleep by then, and opening the browser with a tap. On a running system, `ls /proc/self/ns` must list `user` and `ipc`.
+- On the tablet with the new kernel (started with `boot --ram`), `/proc/self/ns` lists `user` and `ipc`, and the person using it reported that the browser works.
 
 The browser also draws on the CPU: GTK gets no GL context (`No EGL configuration available`), so WebKit turns hardware acceleration off. Not looked into.
 

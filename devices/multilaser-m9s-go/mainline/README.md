@@ -483,9 +483,11 @@ After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUM
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
 
-Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
+Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, and a release that reads it has to mirror its side orientations to match: check rotation again after upgrading Cheip.
 
-Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. Not yet checked on the tablet.
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz.
+
+On the tablet at 100 Hz (2026-12-24), the person holding it reported that the screen turns for upright and both sides. Upside down it stays as it is: the shell treats that as upright on purpose (`orientation()` in its `ctl_rotate.rs`), though the sensor reports it (y -996, against +1016 upright).
 
 ## Bluetooth
 
