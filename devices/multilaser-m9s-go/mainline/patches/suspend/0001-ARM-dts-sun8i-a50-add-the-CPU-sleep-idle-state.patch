@@ -30,7 +30,7 @@ index 94f912e01..daab023aa 100644
 +
 +			CPU_SLEEP: cpu-sleep {
 +				compatible = "arm,idle-state";
-+				/* off: systems with it on have died without a log */
++				/* off: the tablet died with it on, without a log */
 +				status = "disabled";
 +				local-timer-stop;
 +				arm,psci-suspend-param = <0x0010000>;
