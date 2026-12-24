@@ -62,6 +62,12 @@ Limits:
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
 - Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
 
+## Battery protection
+
+Cheip has no charge limit setting, so the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+
+What Cheip would need is a "Protect battery" choice on its Battery settings page that writes that file, or the kernel attribute where it has one (with a udev rule giving the shell's group the right to write it, as its Redmi Note 7 port does for `charge_behaviour`).
+
 ## Browser
 
 Cheip Web closed by itself a few seconds after opening (2026-12-24: cheip-shell 0.6.40, webkit2gtk-6.0 2.54.4-r1, started with `boot --ram`). WebKit runs its helpers under bubblewrap, and the kernel had no user or IPC namespaces, so the first helper failed and WebKit aborted the whole browser:

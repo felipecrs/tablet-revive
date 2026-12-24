@@ -1,0 +1,87 @@
+From a21797801d1415eb6f23b81091c353ec904e49da Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 13:49:47 -0300
+Subject: [PATCH 1/2] power: supply: axp20x_battery: add charge_behaviour
+
+The AXP20x, AXP22x and AXP813 switch the battery charger with bit 7 of
+charge control register 1. The driver already flips it when "status" is
+written, which says nothing about why the battery isn't charging and
+can't be read back.
+
+Offer it as charge_behaviour, "auto" or "inhibit-charge". With external
+power the system then runs from it and the battery is left alone.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/power/supply/axp20x_battery.c | 27 ++++++++++++++++++++++++++-
+ 1 file changed, 26 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/axp20x_battery.c b/drivers/power/supply/axp20x_battery.c
+index 4af1a209c..67fa58454 100644
+--- a/drivers/power/supply/axp20x_battery.c
++++ b/drivers/power/supply/axp20x_battery.c
+@@ -418,6 +418,16 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
+ 
+ 		break;
+ 
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		ret = regmap_read(axp20x_batt->regmap, AXP20X_CHRG_CTRL1, &reg);
++		if (ret)
++			return ret;
++
++		val->intval = reg & AXP20X_CHRG_CTRL1_ENABLE ?
++			      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++			      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++		break;
++
+ 	default:
+ 		return -EINVAL;
+ 	}
+@@ -785,6 +795,17 @@ static int axp20x_battery_set_prop(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
+ 		return axp20x_set_max_constant_charge_current(axp20x_batt,
+ 							      val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		/* the core passes any behaviour on, offered or not */
++		switch (val->intval) {
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++			return regmap_set_bits(axp20x_batt->regmap, AXP20X_CHRG_CTRL1,
++					       AXP20X_CHRG_CTRL1_ENABLE);
++		case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++			return regmap_clear_bits(axp20x_batt->regmap, AXP20X_CHRG_CTRL1,
++						 AXP20X_CHRG_CTRL1_ENABLE);
++		}
++		return -EINVAL;
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 		switch (val->intval) {
+ 		case POWER_SUPPLY_STATUS_CHARGING:
+@@ -850,6 +871,7 @@ static enum power_supply_property axp20x_battery_props[] = {
+ 	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+ 	POWER_SUPPLY_PROP_VOLTAGE_MIN,
+ 	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ };
+ 
+ static enum power_supply_property axp717_battery_props[] = {
+@@ -873,7 +895,8 @@ static int axp20x_battery_prop_writeable(struct power_supply *psy,
+ 	       psp == POWER_SUPPLY_PROP_VOLTAGE_MIN ||
+ 	       psp == POWER_SUPPLY_PROP_VOLTAGE_MAX ||
+ 	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
+-	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX;
++	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX ||
++	       psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+ }
+ 
+ static int axp717_battery_prop_writeable(struct power_supply *psy,
+@@ -888,6 +911,8 @@ static int axp717_battery_prop_writeable(struct power_supply *psy,
+ static const struct power_supply_desc axp209_batt_ps_desc = {
+ 	.name = "axp20x-battery",
+ 	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ 	.properties = axp20x_battery_props,
+ 	.num_properties = ARRAY_SIZE(axp20x_battery_props),
+ 	.property_is_writeable = axp20x_battery_prop_writeable,
+-- 
+2.56.1
+

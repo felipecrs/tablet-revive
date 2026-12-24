@@ -22,6 +22,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
 | A CPU idle state and a suspend-to-RAM driver, both off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle state off, the tablet died with it on; suspend has not woken it (2026-12-24) |
+| Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
 | Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
@@ -228,6 +229,42 @@ Tested by hand on the tablet: one short press gave `KEY_POWER` down and up, 0.19
 Charging: the boot loader leaves the PMIC at 1350 mA. The stock configuration asks for 750 mA while running (`pmu_runtime_chgcur`) and 1350 mA suspended or off, so the device tree describes the battery with that one current. On the tablet, `0x33` went from `0xd7` to `0xd3` and `constant_charge_current` reads 750000; `0x30`, `0x31` and `0x34` to `0x36` are unchanged. The kernel also writes the ADC enable (`0x82`) and the interrupt enables (`0x40` to `0x44`). Nothing raises the current back to 1350 mA for suspend or power-off.
 
 Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
+
+## Battery protection (2026-12-24)
+
+`patches/charge-limit/` stops the battery below full while a charger stays plugged in, through the kernel's standard files in `/sys/class/power_supply/axp20x-battery` ([ABI](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-power)):
+
+| File | What it takes |
+| --- | --- |
+| `charge_control_end_threshold` | 50 to 100: charging stops here, 100 is off. Below 50 reads back as 50 |
+| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set |
+| `charge_behaviour` | `auto`, or `inhibit-charge` to keep the charger off |
+
+```
+echo 80 >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold
+```
+
+On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s and at every boot). Cheip 0.6.40 has no setting for it.
+
+**Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
+
+The limit lives in the running kernel only:
+
+- Every boot starts at 100, so something has to set it again (on the Cheip card, `a50.start`).
+- Nothing holds it while powered off, in the boot loader or in stock Android.
+- While suspended nothing watches the gauge and the charger stays as it was, off if the limit was holding. The tablet doesn't suspend yet.
+- Shutdown, reboot and unbind turn the charger back on. A reset that skips them (a panic, the watchdog) leaves it off: the boot loader doesn't turn it on, but Android and this kernel do (checked, below).
+
+Checked on the tablet on 2026-12-24, with the test kernel from RAM and a USB port as the charger:
+
+- End threshold 90 at 100 %: register `0x33` went from `0xd3` to `0x53` (bit 7 is the charger's switch), with 0 to 2 mA in or out of the battery. At 100 it went back to `0xd3`, and charged at 641 mA.
+- From 97 % with the end at 99: it charged at about 650 mA, and within 30 s of the gauge reading 99 the driver had switched the charger off, with no command.
+- `charge_behaviour` refused `force-discharge`, `7` and a made-up word; an end of 101 was refused and 30 read back as 50.
+- A forced reset (a panic) with the limit holding: the next boot of this kernel, with no other system in between, found `0x57`, so the boot loader had changed the current and left the charger off. After the same reset into Android, the next boot found `0xd7`: on.
+
+Not checked: charging again after the level falls below the start threshold (it takes an hour of draining), the shutdown hook, `status` while the limit holds, and the Cheip card's file (no working card).
+
+To drain the battery on the bench without unplugging, raise the USB supply's `voltage_min` to 4700000 and load the CPU: the PMIC then draws less and the battery gave about 350 mA. `input_current_limit` can't do it: on this PMIC every value written selects "no limit" (the driver's table ends in -1, which is below any request).
 
 ## Sound (2026-12-23)
 
