@@ -30,9 +30,9 @@ index b3a9e65f6..6a16649b4 100644
 +	accelerometer@19 {
 +		compatible = "silan,sc7a20";
 +		reg = <0x19>;
-+		mount-matrix = "0", "-1", "0",
-+			       "1", "0", "0",
-+			       "0", "0", "1";
++		mount-matrix = "-1", "0", "0",
++			       "0", "1", "0",
++			       "0", "0", "-1";
 +	};
 +};
 +

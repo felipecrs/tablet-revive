@@ -196,7 +196,6 @@ Still not checked:
 
 1. Which pads carry the debug UART (PB9 and PB10 per `sys_config.fex`, PF2 and PF4 are the other option in the pin table): no serial adapter has been tried.
 2. The DMA controller (`sun50i-a100-dma` is the closest match) has only moved audio, see [Sound](#sound-2026-12-23).
-3. The volume keys, the accelerometer's orientation and headphone detection have not been tried by hand.
 
 ## Display (2026-12-23)
 
@@ -292,7 +291,7 @@ echo 4021000.mmc > /sys/bus/platform/drivers/sunxi-mmc/bind; sleep 2
 echo 0 > $rf
 ```
 
-Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and these lines (without the first release, which a fresh boot does not need), run by hand on the test kernel, brought it up in all 5. The final script, with `insmod` standing in for `modprobe` and the port removed by hand to force the retry, gave `wlan0` and `hci0` on the test kernel, with Bluetooth on or blocked. It has not run from the card image yet, and 10 later boots in a row did not miss. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
+Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and these lines (without the first release, which a fresh boot does not need), run by hand on the test kernel, brought it up in all 5. The final script, with `insmod` standing in for `modprobe` and the port removed by hand to force the retry, gave `wlan0` and `hci0` on the test kernel, with Bluetooth on or blocked. It has not run from the card image yet, and 10 later boots in a row did not miss. A boot on 2026-12-24 then missed on its own (`Failed to initialize` at 2 s): the retry in `wifi/scan.sh` found the card at 60 s, and `wifi-join` then reached the internet with no ping lost. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
 
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
@@ -373,7 +372,7 @@ glmark2-es2-drm --winsys-options drm-device=/dev/dri/card2 -b build:duration=3 -
 
 On the build with everything merged, and no card in the tablet: `kmscube` with Alpine 3.25's Mesa, in a chroot in RAM with `/dev`, `/proc` and `/sys` mounted, rendered on `Mali400` at 56 frames/s with no kernel error.
 
-Not checked: nobody looked at the panel while the GPU drew (screenshots came from the scanout buffer).
+The `kmscube` cube was also watched on the panel (56 fps, 2026-12-24); the screenshots came from the scanout buffer.
 
 ### GPU speed and temperature
 
@@ -422,7 +421,7 @@ Leave the GPU on, which the image already does. Swiping goes from 3.6 to 19 fram
 
 The accelerometer is an SC7A20 on I2C1 at `0x19` (PH2, PH3), which mainline's `st_accel` knows. The stock system polls it, so the node has no interrupt. Its mount matrix maps the chip to the panel's native landscape orientation.
 
-After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Not checked yet: key presses, and the mount matrix, which needs the tablet tilted.
+After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Checked by hand on 2026-12-24: both volume keys register. Held flat, upright and on its right edge, the chip read about 1 g on −Z, +Y and +X, which gives the matrix in the tree; the one first derived from vendor code was wrong. With the fix, `in_accel_mount_matrix` reads it back and the tablet lying flat reads z = +936 raw (about +1 g) after it (2026-12-24).
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
 
@@ -455,7 +454,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
-| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and [Bluetooth](#bluetooth) come up; no video decode | try keys, rotation and headphones by hand |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; no video decode | screen rotation in Cheip (`iio-sensor-proxy`), video decode |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.
