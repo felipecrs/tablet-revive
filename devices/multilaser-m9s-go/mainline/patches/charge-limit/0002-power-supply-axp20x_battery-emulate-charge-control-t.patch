@@ -1,4 +1,4 @@
-From e7c28f81d2eadb883398acb315c463f560b8b8d7 Mon Sep 17 00:00:00 2001
+From ee2454b0313f3acb7f59cba07a0c132d8ac4dcdb Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 14:05:03 -0300
 Subject: [PATCH 2/2] power: supply: axp20x_battery: emulate charge control
@@ -9,8 +9,8 @@ no charge thresholds, only the charger's switch, so apply
 charge_control_end_threshold and charge_control_start_threshold in the
 driver: while a threshold below 100 is set, read the fuel gauge every
 30 seconds, switch the charger off at the end one and on again below the
-start one. Without a start threshold it is 5 below the end one. An end
-threshold under 50 is rounded up to 50.
+start one. Without a start threshold under the end one it is 5 below the
+end one. An end threshold under 50 is rounded up to 50.
 
 With the charger off, "status" doesn't read "Charging" any more: the bit
 behind it is the direction of the current, and it can read "in" at none.
@@ -21,17 +21,18 @@ can't disagree.
 
 Nothing watches the gauge while suspended: the charger stays as it was,
 off if the limit was holding. Nothing holds the limit while powered off,
-in the boot loader or in another system. Shutdown, reboot and unbind
-leave the charger on. A reset that skips them, a panic or a watchdog,
-leaves it as it was until the next probe turns it on.
+in the boot loader or in another system. Probe, shutdown, reboot and
+unbind turn the charger on, and after shutdown nothing turns it off
+again. A reset that skips the shutdown, a panic or a watchdog, leaves it
+as it was until the next probe.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- drivers/power/supply/axp20x_battery.c | 221 +++++++++++++++++++++++---
- 1 file changed, 198 insertions(+), 23 deletions(-)
+ drivers/power/supply/axp20x_battery.c | 241 +++++++++++++++++++++++---
+ 1 file changed, 218 insertions(+), 23 deletions(-)
 
 diff --git a/drivers/power/supply/axp20x_battery.c b/drivers/power/supply/axp20x_battery.c
-index 67fa58454..6c1ce7403 100644
+index 67fa58454..fc0b5bd47 100644
 --- a/drivers/power/supply/axp20x_battery.c
 +++ b/drivers/power/supply/axp20x_battery.c
 @@ -18,16 +18,19 @@
@@ -66,7 +67,7 @@ index 67fa58454..6c1ce7403 100644
  struct axp20x_batt_ps;
  
  struct axp_data {
-@@ -120,6 +128,13 @@ struct axp20x_batt_ps {
+@@ -120,6 +128,14 @@ struct axp20x_batt_ps {
  	unsigned int max_ccc;
  	const struct axp_data	*data;
  	bool ts_disable;
@@ -77,10 +78,11 @@ index 67fa58454..6c1ce7403 100644
 +	int charge_start;	/* 0: AXP20X_CHARGE_HYSTERESIS below charge_end */
 +	int charge_end;
 +	bool charge_held;	/* from charge_end until below the start threshold */
++	bool shut_down;		/* the charger stays on from here */
  };
  
  static int axp20x_battery_get_max_voltage(struct axp20x_batt_ps *axp20x_batt,
-@@ -273,6 +288,14 @@ static int axp717_get_constant_charge_current(struct axp20x_batt_ps *axp,
+@@ -273,6 +289,14 @@ static int axp717_get_constant_charge_current(struct axp20x_batt_ps *axp,
  	return 0;
  }
  
@@ -95,7 +97,7 @@ index 67fa58454..6c1ce7403 100644
  static int axp20x_battery_get_prop(struct power_supply *psy,
  				   enum power_supply_property psp,
  				   union power_supply_propval *val)
-@@ -297,7 +320,16 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
+@@ -297,7 +321,16 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
  		if (ret)
  			return ret;
  
@@ -113,7 +115,7 @@ index 67fa58454..6c1ce7403 100644
  			val->intval = POWER_SUPPLY_STATUS_CHARGING;
  			return 0;
  		}
-@@ -419,13 +451,15 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
+@@ -419,13 +452,15 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
  		break;
  
  	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
@@ -122,23 +124,44 @@ index 67fa58454..6c1ce7403 100644
 -			return ret;
 +		val->intval = axp20x_batt->charge_behaviour;
 +		break;
++
++	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
++		val->intval = axp20x_battery_charge_start(axp20x_batt);
++		break;
  
 -		val->intval = reg & AXP20X_CHRG_CTRL1_ENABLE ?
 -			      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
 -			      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
-+	case POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD:
-+		val->intval = axp20x_battery_charge_start(axp20x_batt);
-+		break;
-+
 +	case POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD:
 +		val->intval = axp20x_batt->charge_end;
  		break;
  
  	default:
-@@ -435,6 +469,112 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
+@@ -435,6 +470,126 @@ static int axp20x_battery_get_prop(struct power_supply *psy,
  	return 0;
  }
  
++/* Switch the charger on or off, through to the PMIC. */
++static int axp20x_battery_switch_charger(struct axp20x_batt_ps *batt, bool on,
++					 bool *changed)
++{
++	int ret;
++
++	/* regmap caches this register: read what the PMIC really has */
++	regcache_drop_region(batt->regmap, AXP20X_CHRG_CTRL1,
++			     AXP20X_CHRG_CTRL1);
++	ret = regmap_update_bits_check(batt->regmap, AXP20X_CHRG_CTRL1,
++				       AXP20X_CHRG_CTRL1_ENABLE,
++				       on ? AXP20X_CHRG_CTRL1_ENABLE : 0,
++				       changed);
++	/* it caches a value before writing it: forget one that never arrived */
++	if (ret)
++		regcache_drop_region(batt->regmap, AXP20X_CHRG_CTRL1,
++				     AXP20X_CHRG_CTRL1);
++
++	return ret;
++}
++
 +/*
 + * The PMIC can only switch its charger on and off. Switch it off when the fuel
 + * gauge reaches the end threshold and on again below the start one, so that
@@ -148,8 +171,7 @@ index 67fa58454..6c1ce7403 100644
 +					 struct power_supply *psy)
 +{
 +	union power_supply_propval capacity;
-+	unsigned int enable = 0;
-+	bool changed;
++	bool changed, on;
 +	int ret;
 +
 +	lockdep_assert_held(&batt->charger_lock);
@@ -163,17 +185,11 @@ index 67fa58454..6c1ce7403 100644
 +	else if (capacity.intval < axp20x_battery_charge_start(batt))
 +		batt->charge_held = false;
 +
-+	if (batt->charge_behaviour == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
-+	    !batt->charge_held)
-+		enable = AXP20X_CHRG_CTRL1_ENABLE;
++	on = batt->shut_down ||
++	     (batt->charge_behaviour == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
++	      !batt->charge_held);
 +
-+	ret = regmap_update_bits_check(batt->regmap, AXP20X_CHRG_CTRL1,
-+				       AXP20X_CHRG_CTRL1_ENABLE, enable,
-+				       &changed);
-+	/* regmap caches a value before writing it: forget one that never arrived */
-+	if (ret)
-+		regcache_drop_region(batt->regmap, AXP20X_CHRG_CTRL1,
-+				     AXP20X_CHRG_CTRL1);
++	ret = axp20x_battery_switch_charger(batt, on, &changed);
 +
 +	/* the gauge raises no interrupt at a given level; a failed write is retried */
 +	if (ret || batt->charge_end < 100)
@@ -234,8 +250,8 @@ index 67fa58454..6c1ce7403 100644
 +{
 +	struct axp20x_batt_ps *batt = data;
 +
-+	regmap_set_bits(batt->regmap, AXP20X_CHRG_CTRL1,
-+			AXP20X_CHRG_CTRL1_ENABLE);
++	if (axp20x_battery_switch_charger(batt, true, NULL))
++		dev_err(batt->dev, "could not turn the charger on\n");
 +}
 +
 +static void axp20x_battery_stop_polling(void *data)
@@ -248,7 +264,7 @@ index 67fa58454..6c1ce7403 100644
  static int axp717_battery_get_prop(struct power_supply *psy,
  				   enum power_supply_property psp,
  				   union power_supply_propval *val)
-@@ -796,26 +936,21 @@ static int axp20x_battery_set_prop(struct power_supply *psy,
+@@ -796,26 +951,21 @@ static int axp20x_battery_set_prop(struct power_supply *psy,
  		return axp20x_set_max_constant_charge_current(axp20x_batt,
  							      val->intval);
  	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
@@ -284,7 +300,7 @@ index 67fa58454..6c1ce7403 100644
  		}
  		fallthrough;
  	default:
-@@ -872,6 +1007,8 @@ static enum power_supply_property axp20x_battery_props[] = {
+@@ -872,6 +1022,8 @@ static enum power_supply_property axp20x_battery_props[] = {
  	POWER_SUPPLY_PROP_VOLTAGE_MIN,
  	POWER_SUPPLY_PROP_CAPACITY,
  	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
@@ -293,7 +309,7 @@ index 67fa58454..6c1ce7403 100644
  };
  
  static enum power_supply_property axp717_battery_props[] = {
-@@ -896,7 +1033,9 @@ static int axp20x_battery_prop_writeable(struct power_supply *psy,
+@@ -896,7 +1048,9 @@ static int axp20x_battery_prop_writeable(struct power_supply *psy,
  	       psp == POWER_SUPPLY_PROP_VOLTAGE_MAX ||
  	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT ||
  	       psp == POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX ||
@@ -304,7 +320,7 @@ index 67fa58454..6c1ce7403 100644
  }
  
  static int axp717_battery_prop_writeable(struct power_supply *psy,
-@@ -1140,6 +1279,30 @@ static int axp20x_power_probe(struct platform_device *pdev)
+@@ -1140,6 +1294,30 @@ static int axp20x_power_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  
@@ -320,10 +336,10 @@ index 67fa58454..6c1ce7403 100644
 +	/* The chips with the charger's switch in charge control register 1. */
 +	if (axp20x_batt->data->ccc_reg == AXP20X_CHRG_CTRL1) {
 +		/* a reset that skipped the shutdown may have left it off */
-+		ret = regmap_set_bits(axp20x_batt->regmap, AXP20X_CHRG_CTRL1,
-+				      AXP20X_CHRG_CTRL1_ENABLE);
++		ret = axp20x_battery_switch_charger(axp20x_batt, true, NULL);
 +		if (ret)
-+			return ret;
++			return dev_err_probe(dev, ret,
++					     "could not turn the charger on\n");
 +
 +		/* before the power supply, so that it runs after that one goes */
 +		ret = devm_add_action_or_reset(dev, axp20x_battery_charger_on,
@@ -335,7 +351,7 @@ index 67fa58454..6c1ce7403 100644
  	axp20x_batt->batt = devm_power_supply_register(&pdev->dev,
  						       axp20x_batt->data->bat_ps_desc,
  						       &psy_cfg);
-@@ -1160,11 +1323,23 @@ static int axp20x_power_probe(struct platform_device *pdev)
+@@ -1160,11 +1338,28 @@ static int axp20x_power_probe(struct platform_device *pdev)
  	 */
  	axp20x_get_constant_charge_current(axp20x_batt, &axp20x_batt->max_ccc);
  
@@ -350,8 +366,13 @@ index 67fa58454..6c1ce7403 100644
 +	struct axp20x_batt_ps *axp20x_batt = platform_get_drvdata(pdev);
 +
 +	axp20x_battery_stop_polling(axp20x_batt);
-+	if (axp20x_batt->data->ccc_reg == AXP20X_CHRG_CTRL1)
-+		axp20x_battery_charger_on(axp20x_batt);
++	if (axp20x_batt->data->ccc_reg != AXP20X_CHRG_CTRL1)
++		return;
++
++	/* a write from user space still to come must not turn it off again */
++	guard(mutex)(&axp20x_batt->charger_lock);
++	axp20x_batt->shut_down = true;
++	axp20x_battery_charger_on(axp20x_batt);
  }
  
  static struct platform_driver axp20x_batt_driver = {

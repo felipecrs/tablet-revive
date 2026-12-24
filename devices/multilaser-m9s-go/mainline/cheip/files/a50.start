@@ -34,6 +34,8 @@ done
 # Battery protection: Cheip has no setting for a charge limit, so the level is a number in a file, in
 # the file of Cheip's own port for the Redmi Note 7: 50 to 100, no file or 100 is off (../README.md
 # "Battery protection"). Only a change is written, so a limit set straight in sysfs stays.
+# TODO: remove once the image ships a Cheip release with the Protect battery setting,
+# https://github.com/felipecrs/cheip-os/tree/shell-protect-battery (no upstream pull request yet)
 (
 	file=/home/user/.local/share/cheip/charge-limit
 	last=100

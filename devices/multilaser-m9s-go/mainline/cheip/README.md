@@ -64,9 +64,11 @@ Limits:
 
 ## Battery protection
 
-Cheip has no charge limit setting, so the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+Cheip's releases have no charge limit setting, so in this image the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
 
-What Cheip would need is a "Protect battery" choice on its Battery settings page that writes that file, or the kernel attribute where it has one (with a udev rule giving the shell's group the right to write it, as its Redmi Note 7 port does for `charge_behaviour`).
+The setting itself is written: [Protect battery](https://github.com/felipecrs/cheip-os/tree/shell-protect-battery) on Cheip's Battery page offers Off, 80, 85, 90 and 95 where the kernel has `charge_control_end_threshold`. Its root helper saves the level and applies it again at each start.
+
+TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting (no upstream pull request yet).
 
 ## Browser
 
