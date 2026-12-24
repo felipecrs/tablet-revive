@@ -459,7 +459,7 @@ fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     let test = format!("test -f {}", mainline.root_marker);
     let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
     if on_card == 0 {
-        bail!("the tablet runs from the card itself: start it without --card first");
+        bail!("the tablet runs from the card or from RAM: run plain `boot` first");
     }
     timing::step("write the card and check it", || {
         shell.write_image(&image, &mainline.sd_card)

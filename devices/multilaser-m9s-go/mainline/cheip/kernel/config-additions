@@ -11,7 +11,7 @@ CONFIG_MODVERSIONS=y
 CONFIG_ZSMALLOC=y
 CONFIG_ZRAM=y
 CONFIG_ZRAM_BACKEND_LZ4=y
-# for the root of a system run from RAM (`tablet-revive boot --ram`): a third smaller than lz4
+# for the root of a system run from RAM (`tablet-revive boot --ram`): smaller than with lz4, and it stays there
 CONFIG_ZRAM_BACKEND_ZSTD=y
 
 # file portal, containers, VPNs and images
