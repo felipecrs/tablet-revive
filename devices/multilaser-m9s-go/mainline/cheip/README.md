@@ -58,9 +58,15 @@ Limits:
 - The volume is not saved across reboots.
 - The speaker plays the right channel only (it is wired to it), so a sound on the left channel alone is silent on it. Mixing both into it would make headphones mono too; not decided.
 - The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted from a card: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Its files, laid over the card's older image in RAM and started from the merged kernel, put the Cheip shell on the screen (seen by eye, 2026-12-23); nothing else of it was checked. Everything above was checked on images from before them.
-- No camera. The `modemmanager` service fails (there is no modem). The `bluetooth` service failed too, before the kernel had Bluetooth.
+- No camera. The `modemmanager` service fails (there is no modem). `polkit` failed to start at boot from RAM, both times it was looked at (2026-12-24), and started with `rc-service polkit start` the one time that was tried. The `bluetooth` service failed too, before the kernel had Bluetooth.
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
-- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
+- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). From RAM on 2026-12-24 all four cores stayed online with the screen off; why is not known. The 720 MHz cap and Wi-Fi power save were not checked.
+
+## Battery protection
+
+Cheip has no charge limit setting, so the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+
+What Cheip would need is a "Protect battery" choice on its Battery settings page that writes that file, or the kernel attribute where it has one (with a udev rule giving the shell's group the right to write it, as its Redmi Note 7 port does for `charge_behaviour`).
 
 ## Browser
 
