@@ -1,0 +1,75 @@
+From 45ec81d17ba8a6f3ef183faee706de113d3d22c9 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:37:28 -0300
+Subject: [PATCH 4/4] ARM: dts: sun8i-a50: add the video engine and the system
+ control
+
+The addresses are the datasheet's memory map and the interrupt is the
+vendor device tree's. The IOMMU resets to bypass for every master, so the
+video engine needs no iommus property.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 49 ++++++++++++++++++++++
+ 1 file changed, 49 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index 14cba3afc..37aa041a3 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -313,6 +313,55 @@ mixer0_out_tcon_top: endpoint {
+ 			};
+ 		};
+ 
++		video-codec@1c0e000 {
++			compatible = "allwinner,sun8i-a50-video-engine";
++			reg = <0x01c0e000 0x1000>;
++			interrupts = <GIC_SPI 25 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&ccu CLK_BUS_VE>, <&ccu CLK_VE>,
++				 <&ccu CLK_MBUS_VE>;
++			clock-names = "ahb", "mod", "ram";
++			resets = <&ccu RST_BUS_VE>;
++			allwinner,sram = <&ve_sram 1>, <&sram_c 1>;
++		};
++
++		syscon: system-control@3000000 {
++			compatible = "allwinner,sun8i-a50-system-control",
++				     "allwinner,sun4i-a10-system-control";
++			reg = <0x03000000 0x1000>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++			ranges;
++
++			/* SRAM C: the video engine's 112 KiB, then the display engine's 20 KiB */
++			sram@38000 {
++				compatible = "mmio-sram";
++				reg = <0x00038000 0x21000>;
++				#address-cells = <1>;
++				#size-cells = <1>;
++				ranges = <0 0x00038000 0x21000>;
++
++				sram_c: sram-section@0 {
++					compatible = "allwinner,sun8i-a50-sram-c",
++						     "allwinner,sun50i-a64-sram-c";
++					reg = <0x00000 0x21000>;
++				};
++			};
++
++			sram@1a00000 {
++				compatible = "mmio-sram";
++				reg = <0x01a00000 0x200000>;
++				#address-cells = <1>;
++				#size-cells = <1>;
++				ranges = <0 0x01a00000 0x200000>;
++
++				ve_sram: sram-section@0 {
++					compatible = "allwinner,sun8i-a50-ve-sram",
++						     "allwinner,sun50i-h616-ve-sram";
++					reg = <0x00000 0x200000>;
++				};
++			};
++		};
++
+ 		ccu: clock@3001000 {
+ 			compatible = "allwinner,sun8i-a50-ccu";
+ 			reg = <0x03001000 0x1000>;
