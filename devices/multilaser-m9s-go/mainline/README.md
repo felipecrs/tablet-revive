@@ -357,7 +357,7 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 
 ### CPU idle
 
-The state is off (`status = "disabled"` in the device tree). On 2026-12-24 two boots of Cheip from RAM with it on died without a panic log, after about 5 and 7.5 minutes, with the screen on and four cores online (kernel log streamed to the PC). A third, with the state disabled through sysfs once it was up, was still running at 9.5 minutes. One boot is not proof: whether the state is the cause, and what goes wrong, is not known.
+The state is off (`status = "disabled"` in the device tree). On 2026-12-24 two boots of Cheip from RAM with it on died without a panic log, after about 5 and 7.5 minutes, with the screen on and four cores online (kernel log streamed to the PC). A third, with the state disabled through sysfs once it was up, was still running at 9.5 minutes. In a later check a boot ran 19 minutes with the state off, had it turned on through sysfs at uptime 1123 s, and reset the same way about 300 s after that (the log ends at 1422 s). The 5 minute death also came at 301 s of uptime, 300 s after the state came into use; the 7.5 minute one does not fit. So the state is the likely cause; what goes wrong inside it, and what would take 300 s, is not known.
 
 One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Measured before it was turned off, read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
 
