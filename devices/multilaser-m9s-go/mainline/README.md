@@ -111,18 +111,20 @@ tablet-revive boot --nand                  # try it from RAM
 tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM
 tablet-revive android                      # flash from Android, so that the battery is checked
 tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
-tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
+tablet-revive lock <name> --wait -- tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
 ```
 
 The image in `--rollback` has to be what Android needs: on this tablet that is the patched boot image in `boot`, not the stock one. Without this tool, `fastboot flash boot <image>` does the same from fastboot; from the running system, `tablet-revive shell 'devmem 0x07000118 32 0x5f && devmem 0x7fffff04 32 2 && devmem 0x7fffff00 32 0x44414544'` gets it there.
 
-With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back (`cheip/files/a50.start`, once the USB network is up). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back. `flash-boot --mainline` does so by itself if the new image does not come up.
+With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back, a minute after the USB network is up (`cheip/files/a50.start`). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back; the system has 5 minutes to get there. `flash-boot --mainline` does so by itself if the new image does not come up. Run it under the lock for the whole flash, as above, and give it at least 15 minutes: it takes any fastboot for a failure.
 
-The system cannot suspend to RAM: nothing has woken the tablet from it, so `a50.start` puts `/dev/null` over `/sys/power/state`. No Cheip program in `root.squashfs` names `/sys/power` and there is no elogind (checked 2026-12-24); the mask was tried in a container, not yet on the tablet.
+`fastboot boot` runs a `uImage` through `bootm`, while `boot` is started with `boota` (the bootloader's environment), so the two tries above do not prove that the image starts from `boot`. A kernel without the stub hung at the logo from there on 2026-12-22. `recovery` is started the same way: `flash-boot mainline-nand.img --partition recovery --rollback <the recovery image> --yes` and then `adb reboot recovery` try it with Android still in `boot`.
 
-With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script, not tried), so a reset in the first minute lands in fastboot.
+No Cheip program writes `/sys/power/state`: the power key turns the screen off, the power menu powers off or reboots, and the idle sleep calls a `cheip-sleep` program that the image does not have (read from `cheip-helper`, 2026-12-24). The kernel keeps `CONFIG_SUSPEND`, which `kexec` needs, so writing `mem` there would suspend to idle with the watchdog stopped, and nothing has woken the tablet from a suspend yet. `a50.start` puts `/dev/null` over the file so that not even a root shell asks by mistake (tried in a container, not on the tablet). The suspend firmware driver is off.
 
-Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`.
+With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script, not tried), so a reset in the first two minutes lands in fastboot.
+
+Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That works from Android, fastboot and the running system. While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
 
 ### Writing
 

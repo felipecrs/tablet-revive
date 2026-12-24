@@ -12,7 +12,9 @@ mount -o bind /dev/null /sys/power/state
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
 	if [ "$(($(devmem 0x07000118 32)))" -eq 95 ]; then
 		# started by a stub that asks for fastboot (0x5f) on the next reset, for a kernel in
-		# `boot`: up, so take that back and drop the deadline
+		# `boot`: up. A crash in the first minute should still end in fastboot, so only then take
+		# that back and drop the deadline
+		sleep 60
 		devmem 0x7fffff00 32 0 && devmem 0x7fffff08 32 0 && devmem 0x07000118 32 0
 	else
 		devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544

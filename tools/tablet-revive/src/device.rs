@@ -328,7 +328,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     println!("fastboot answers at +{:.0}s", start.elapsed().as_secs_f32());
     one_fastboot_device()?;
 
-    flash_and_continue(o.partition, o.image)?;
+    flash_and_continue(o.partition, o.image).with_context(|| by_hand(o))?;
     let serial = serial.as_deref().or(o.serial);
     if o.mainline {
         return wait_mainline(o, serial, start);
@@ -351,11 +351,21 @@ fn flash_and_continue(partition: &str, image: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What to do when the tool cannot put the rollback image back itself.
+fn by_hand(o: &FlashBoot) -> String {
+    format!(
+        "do not reboot it from the bootloader: fastboot flash {} {}",
+        o.partition,
+        o.rollback.display()
+    )
+}
+
 /// Waits for the flashed mainline system to come up: its shell answers and it has cleared the
 /// bootloader's flag. One that does not get there ends in fastboot, and the rollback image goes back.
 fn wait_mainline(o: &FlashBoot, serial: Option<&str>, start: Instant) -> Result<()> {
     let cleared = format!(
-        "[ $(($(devmem {:#x} 32))) -eq 0 ]",
+        // the whole word: an empty answer is not a cleared flag
+        "[ \"$(devmem {:#x} 32)\" = 0x00000000 ]",
         o.device.soc()?.boot_flag
     );
     // fastboot stays listed for a moment after `continue`; one that never leaves is rolled back too
@@ -384,7 +394,7 @@ fn wait_mainline(o: &FlashBoot, serial: Option<&str>, start: Instant) -> Result<
         if current_states(&o.device.usb)?.contains("fastboot") {
             println!("the tablet is in fastboot: putting the rollback image back");
             one_fastboot_device()?;
-            flash_and_continue(o.partition, o.rollback)?;
+            flash_and_continue(o.partition, o.rollback).with_context(|| by_hand(o))?;
             wait_android(o, serial, start)?;
             bail!(
                 "the image did not come up; {} holds the rollback image again",
@@ -394,7 +404,9 @@ fn wait_mainline(o: &FlashBoot, serial: Option<&str>, start: Instant) -> Result<
         sleep(Duration::from_millis(500));
     }
     bail!(
-        "neither a mainline system nor fastboot after 420 s. When the tablet shows fastboot: fastboot flash {} {}",
+        "neither a mainline system nor fastboot after 420 s. If the tablet is up and this PC has no \
+         172.16.42.x address, fix that and run flash-boot with the rollback image. When it shows \
+         fastboot: fastboot flash {} {}",
         o.partition,
         o.rollback.display()
     )

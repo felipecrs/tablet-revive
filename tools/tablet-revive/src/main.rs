@@ -468,9 +468,10 @@ fn boot(
             "build.sh",
         )
     })?;
-    // a flashed kernel has 3 minutes to get its system up, then a reset (to fastboot)
+    // a flashed kernel has 5 minutes to get its system up and keep it up for one, then a reset
+    // (to fastboot)
     let stub: &[&str] = if fallback {
-        &["WATCH_SECONDS=180", "FASTBOOT_ON_RESET=1"]
+        &["WATCH_SECONDS=300", "FASTBOOT_ON_RESET=1"]
     } else {
         &["WATCH_SECONDS=2700"]
     };
