@@ -22,6 +22,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -442,6 +443,46 @@ Blocking the chip's rfkill (`rfkill block bluetooth`, or airplane mode) drives i
 
 Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Started while the rfkill was blocked, it waited, then brought `hci0` up 5 s after the unblock and scanned. Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
 
+## Camera (2026-12-24)
+
+`patches/camera/`, `camera/`. The sensor is found and powered and the drivers register, but no frame arrives yet.
+
+The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
+
+| | Rear (`sensor1`) | Front (`sensor0`) |
+| --- | --- | --- |
+| Used by stock | yes | no (`sensor0_used = 0`) |
+| Sensor | GalaxyCore GC030A, VGA, one MIPI lane | the same name |
+| Address on I2C2 | `0x21` (`sys_config.fex` writes `0x42`) | `0x21` |
+| Power-down, reset | PE5, PE6 | PE3, PE4 |
+
+Both use the master clock on PE0 (24 MHz), the bus on PE1/PE2 and the same supplies: I/O 1.8 V from `dldo4` (also port E's supply), analog 2.8 V from `eldo2`, core 1.2 V from `eldo3`. The stock kernel's log finds one GC030A.
+
+`sun6i-csi` does not drive the A50's capture block, which Allwinner calls CSIC, so `sun8i-a50-csi` is a new driver: one parser and one DMA channel write raw Bayer straight to memory, and the ISP and scalers stay unused. The MIPI CSI-2 receiver is the A83T's, and on the A50 the vendor driver adds three writes to it.
+
+Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`:
+
+- The rear sensor answers its chip ID, and the sensor, the receiver and the video node register.
+- The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
+- While streaming, the master clock runs at 24 MHz, the CSI module clock at 297 MHz and the MBUS gate at 400 MHz.
+- With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
+- With the A83T's receiver setup alone, streaming starts but the capture interrupt never fires, with the sensor's test pattern or without.
+
+Not tested: the three added receiver writes, so no frame yet. The tablet was down when they were ready.
+
+`tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
+
+To test, build the capture program in WSL or Linux, from this folder, then boot and run it:
+
+```
+bash docker.sh arm-linux-gnueabihf-gcc -O2 -Wall -static camera/capture.c -o $HOME/a50/out/capture
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive push <path to capture> /dev/capture
+tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/camera/test.sh
+```
+
+`capture -p` turns on the sensor's test pattern (its register is from MediaTek's GC030A driver, unverified on this part). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -456,5 +497,6 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; no video decode | screen rotation in Cheip (`iio-sensor-proxy`), video decode |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
+| 11 | Rear camera GC030A on MIPI CSI-2 | drivers probe and power the sensor, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
 
 Newer Android is a separate path; see the device README.

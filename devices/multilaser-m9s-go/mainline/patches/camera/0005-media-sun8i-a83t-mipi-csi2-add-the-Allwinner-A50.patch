@@ -1,0 +1,149 @@
+From fbae10415b44ec4af5a7996a420a139552654230 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:05:44 -0300
+Subject: [PATCH 5/8] media: sun8i-a83t-mipi-csi2: add the Allwinner A50
+
+The A50's MIPI CSI-2 receiver takes the A83T's register values, and the
+vendor driver adds three writes: D-PHY control bit 0, test code 0x75
+through the D-PHY's test port, and configuration bit 25. With the A83T
+sequence alone the M9S-Go's camera delivered no frame.
+
+Not yet tested on the tablet.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c    | 27 +++++++++++++++++++
+ .../sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h    |  8 ++++++
+ .../sun8i_a83t_mipi_csi2.c                    |  4 +++
+ .../sun8i_a83t_mipi_csi2.h                    |  1 +
+ .../sun8i_a83t_mipi_csi2_reg.h                |  2 ++
+ 5 files changed, 42 insertions(+)
+
+diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c
+index 24bbcc850..71bf56a4d 100644
+--- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c
++++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c
+@@ -16,6 +16,26 @@ static int sun8i_a83t_dphy_configure(struct phy *dphy,
+ 	return phy_mipi_dphy_config_validate(&opts->mipi_dphy);
+ }
+ 
++static void sun8i_a50_dphy_test_write(struct regmap *regmap, u8 code, u8 data)
++{
++	regmap_set_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			SUN8I_A50_DPHY_TEST_CTRL_EN);
++	regmap_set_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			SUN8I_A50_DPHY_TEST_CTRL_CLK);
++	regmap_write(regmap, SUN8I_A50_DPHY_TEST_DIN_REG, code << 16);
++	/* the falling edge takes the code */
++	regmap_clear_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			  SUN8I_A50_DPHY_TEST_CTRL_CLK);
++	regmap_clear_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			  SUN8I_A50_DPHY_TEST_CTRL_EN);
++	regmap_write(regmap, SUN8I_A50_DPHY_TEST_DIN_REG, data << 16);
++	/* and the next pulse the data */
++	regmap_set_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			SUN8I_A50_DPHY_TEST_CTRL_CLK);
++	regmap_clear_bits(regmap, SUN8I_A50_DPHY_TEST_CTRL_REG,
++			  SUN8I_A50_DPHY_TEST_CTRL_CLK);
++}
++
+ static int sun8i_a83t_dphy_power_on(struct phy *dphy)
+ {
+ 	struct sun8i_a83t_mipi_csi2_device *csi2_dev = phy_get_drvdata(dphy);
+@@ -30,6 +50,13 @@ static int sun8i_a83t_dphy_power_on(struct phy *dphy)
+ 		     SUN8I_A83T_DPHY_ANA0_RINT(2) |
+ 		     SUN8I_A83T_DPHY_ANA0_SNK(2));
+ 
++	if (csi2_dev->is_a50) {
++		regmap_set_bits(regmap, SUN8I_A83T_DPHY_CTRL_REG,
++				SUN8I_A50_DPHY_CTRL_LANE);
++		/* the vendor's values for the test code 0x75, unexplained */
++		sun8i_a50_dphy_test_write(regmap, 0x75, 0xa0);
++	}
++
+ 	return 0;
+ };
+ 
+diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
+index 9ab709060..ce8cc6cb6 100644
+--- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
++++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
+@@ -15,6 +15,8 @@
+ #define SUN8I_A83T_DPHY_CTRL_RESET_N		BIT(31)
+ #define SUN8I_A83T_DPHY_CTRL_SHUTDOWN_N		BIT(15)
+ #define SUN8I_A83T_DPHY_CTRL_DEBUG		BIT(8)
++/* A50: set by the vendor driver for a sensor with one data lane */
++#define SUN8I_A50_DPHY_CTRL_LANE		BIT(0)
+ #define SUN8I_A83T_DPHY_STATUS_REG		0x14
+ #define SUN8I_A83T_DPHY_STATUS_CLK_STOP		BIT(10)
+ #define SUN8I_A83T_DPHY_STATUS_CLK_ULPS		BIT(9)
+@@ -28,6 +30,12 @@
+ #define SUN8I_A83T_DPHY_STATUS_D1_ULPS		BIT(1)
+ #define SUN8I_A83T_DPHY_STATUS_D0_ULPS		BIT(0)
+ 
++/* A50: the D-PHY's test port, a code and data written through DIN and strobed by CTRL */
++#define SUN8I_A50_DPHY_TEST_DIN_REG		0x10c
++#define SUN8I_A50_DPHY_TEST_CTRL_REG		0x110
++#define SUN8I_A50_DPHY_TEST_CTRL_CLK		BIT(16)
++#define SUN8I_A50_DPHY_TEST_CTRL_EN		BIT(28)
++
+ #define SUN8I_A83T_DPHY_ANA0_REG		0x30
+ #define SUN8I_A83T_DPHY_ANA0_REXT_EN		BIT(31)
+ #define SUN8I_A83T_DPHY_ANA0_REXT		BIT(30)
+diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
+index a5e3815a8..e7f01fd6a 100644
+--- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
++++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
+@@ -166,6 +166,7 @@ sun8i_a83t_mipi_csi2_configure(struct sun8i_a83t_mipi_csi2_device *csi2_dev,
+ 	dev_dbg(dev, "A83T MIPI CSI-2 version: %04x\n", version);
+ 
+ 	regmap_write(regmap, SUN8I_A83T_MIPI_CSI2_CFG_REG,
++		     (csi2_dev->is_a50 ? SUN8I_A50_MIPI_CSI2_CFG_BIT25 : 0) |
+ 		     SUN8I_A83T_MIPI_CSI2_CFG_UNPKT_EN |
+ 		     SUN8I_A83T_MIPI_CSI2_CFG_SYNC_DLY_CYCLE(8) |
+ 		     SUN8I_A83T_MIPI_CSI2_CFG_N_CHANNEL(1) |
+@@ -788,6 +789,8 @@ static int sun8i_a83t_mipi_csi2_probe(struct platform_device *platform_dev)
+ 		return -ENOMEM;
+ 
+ 	csi2_dev->dev = dev;
++	csi2_dev->is_a50 = of_device_is_compatible(dev->of_node,
++						   "allwinner,sun8i-a50-mipi-csi2");
+ 	platform_set_drvdata(platform_dev, csi2_dev);
+ 
+ 	ret = sun8i_a83t_mipi_csi2_resources_setup(csi2_dev, platform_dev);
+@@ -816,6 +819,7 @@ static void sun8i_a83t_mipi_csi2_remove(struct platform_device *platform_dev)
+ }
+ 
+ static const struct of_device_id sun8i_a83t_mipi_csi2_of_match[] = {
++	{ .compatible	= "allwinner,sun8i-a50-mipi-csi2" },
+ 	{ .compatible	= "allwinner,sun8i-a83t-mipi-csi2" },
+ 	{},
+ };
+diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.h b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.h
+index 819527bcd..0195a1cb2 100644
+--- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.h
++++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.h
+@@ -46,6 +46,7 @@ struct sun8i_a83t_mipi_csi2_device {
+ 	struct clk				*clock_misc;
+ 	struct reset_control			*reset;
+ 	struct phy				*dphy;
++	bool					is_a50;
+ 
+ 	struct sun8i_a83t_mipi_csi2_bridge	bridge;
+ };
+diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2_reg.h b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2_reg.h
+index 2cfc9eb49..e78bdb5ad 100644
+--- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2_reg.h
++++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2_reg.h
+@@ -131,6 +131,8 @@
+ #define SUN8I_A83T_MIPI_CSI2_CFG_NONE_UNPKT_RX_MODE		BIT(27)
+ #define SUN8I_A83T_MIPI_CSI2_CFG_YC_SWAB			BIT(26)
+ #define SUN8I_A83T_MIPI_CSI2_CFG_N_BYTE				BIT(24)
++/* set by the vendor driver on the A50, meaning unknown */
++#define SUN8I_A50_MIPI_CSI2_CFG_BIT25				BIT(25)
+ #define SUN8I_A83T_MIPI_CSI2_CFG_SYNC_DLY_CYCLE(v)		(((v) << 18) & \
+ 								 GENMASK(22, 18))
+ #define SUN8I_A83T_MIPI_CSI2_CFG_N_CHANNEL(v)			((((v) - 1) << 16) & \
+-- 
+2.56.1
+
