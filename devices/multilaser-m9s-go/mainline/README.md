@@ -22,6 +22,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
+| Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -442,6 +443,49 @@ Blocking the chip's rfkill (`rfkill block bluetooth`, or airplane mode) drives i
 
 Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Started while the rfkill was blocked, it waited, then brought `hci0` up 5 s after the unblock and scanned. Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
 
+## Video engine (2026-12-24)
+
+`patches/video/` brings up the video engine with mainline's `cedrus`, which decodes H.264, HEVC, MPEG-2 and VP8 through the V4L2 stateless API. It adds the A50 to `cedrus`, the engine's node, and the two pieces of SRAM it takes from the system controller. `sunxi_defconfig` already builds `cedrus` in, so the config does not change.
+
+- The engine is at `0x01c0e000`, interrupt SPI 25. Its clock is 456 MHz from `pll-ve` (the vendor's device tree asks for 460), the MBUS gate 400 MHz and the bus 200 MHz. All of them, and the PLL, are off when nothing decodes.
+- The system controller (`0x03000000`) has to hand it two SRAM areas: 2 MiB at `0x01a00000` (bit 0 of register 0, as on the H616) and SRAM C at `0x00038000` (bit 24 of register 4, as on the A64). The vendor driver also clears bits 1 to 30 of register 0; decoding did not need that.
+- The vendor kernel puts the engine behind the IOMMU. The IOMMU resets to bypass, so the engine works with physical addresses and no IOMMU driver.
+- The 64 MiB of CMA set for the [GPU](#gpu-2026-12-23) was enough at 1080p.
+
+Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GStreamer 1.28.9, FFmpeg 9.1):
+
+- 60-frame clips from libx264, libx265, libvpx and FFmpeg's MPEG-2 encoder. H.264 baseline 640x480, main 720p, high 1080p, 720p with 4 slices and B-frames, interlaced 576p, HEVC main 720p and 1080p, and VP8 720p: every frame identical to software decoding (MD5 of each). MPEG-2 720p: PSNR 71 dB against FFmpeg's decode (MPEG-2 does not require a bit-exact inverse DCT).
+- With the driver unbound and both SRAM areas handed back to the CPU, binding it again takes them again and it decodes. Decoding with one of them handed back reset the tablet (which one was not recorded).
+
+10 s of 1080p30 (H.264 at 8 Mbit/s, HEVC at 6 Mbit/s), one run each, start-up included, so about 28 fps is full speed for a 30 fps playback. CPU is in percent of one of the four cores.
+
+| | Video engine | Software |
+| --- | --- | --- |
+| H.264, decode only | 79 fps, 34 % | 34 fps, 322 % (`ffmpeg`, 4 threads) |
+| HEVC, decode only | 120 fps, 42 % | 17 fps, 257 % (`ffmpeg`, 4 threads) |
+| H.264 to the screen, at 30 fps (`playbin`, `kmssink`) | 28 fps, 12 % | 27 fps, 233 % |
+| H.264 through the pipeline of Cheip's player, at 30 fps | **2.4 fps**, 100 % | 18 fps, 258 % |
+
+### Apps
+
+- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower: it converts every frame to RGBA on the CPU, and the engine's frames are in uncached memory (the likely cause, not yet proven). GStreamer does not ask for cached ones. The Cheip image therefore keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)).
+- A player that hands the frames to the display, as `kmssink` does, gets the whole gain.
+- mpv and FFmpeg cannot use it yet: V4L2 request decoding is still unmerged ([FFmpeg 20847](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847), [mpv 14690](https://github.com/mpv-player/mpv/pull/14690)).
+- Cheip's browser (WebKitGTK) passes the video devices into its sandbox (read in `BubblewrapLauncher.cpp`); decoding there was not tried, and it probably inherits the player's setting.
+
+Not checked: the Cheip image itself with the engine or with the setting above (the pipeline was run in the test userland), a start from power-off, suspend, 1080p60, and 10-bit streams. `cedrus` has no VP9 or MJPEG, which the chip's datasheet lists.
+
+### Run the test again
+
+```
+bash devices/multilaser-m9s-go/mainline/video/build.sh   # in Linux or WSL: $HOME/a50/out/video.tar.gz
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive shell 'mkdir /video && mount -t tmpfs -o size=700m tmpfs /video'
+tablet-revive push <path to video.tar.gz> /video/video.tar.gz
+tablet-revive shell --timeout 600 'cd /video && gzip -dc video.tar.gz | tar -xf - && rm video.tar.gz && mkdir -p dev sys proc tmp && mount -o bind /dev dev && mount -o bind /sys sys && mount -t proc proc proc && mount -t tmpfs tmpfs tmp'
+tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check'   # or speed, or play
+```
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -454,7 +498,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
-| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; no video decode | screen rotation in Cheip (`iio-sensor-proxy`), video decode |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | screen rotation in Cheip (`iio-sensor-proxy`), cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 
 Newer Android is a separate path; see the device README.
