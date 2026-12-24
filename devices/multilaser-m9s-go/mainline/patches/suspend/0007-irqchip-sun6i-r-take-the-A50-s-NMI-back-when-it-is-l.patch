@@ -9,11 +9,11 @@ setting bit 0 delivered the latched press.
 
 Which write clears it is not known. The SCP firmware has a handler for
 the NMI, which disables it until a message from the ARM side turns it
-back on, and Linux sends none. MASK keeps the handler from running, so
-either MASK was cleared too, or ENABLE alone was written from outside.
+back on, and Linux sends none. MASK should keep that handler from
+running, so with MASK still set the write would come from elsewhere, and
+with both bits clear from the handler or from a write to both words.
 
-Check both bits once a second, put them back and log what they read,
-which tells the two apart.
+Check both bits once a second, put them back and log what they read.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---

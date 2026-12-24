@@ -90,7 +90,7 @@ index 23251831c..b139a39a4 100644
  	int i;
  
 +	if (shared_with_scp) {
-+		/* The SCP has no handler for the NMI: mask it there, route it to the GIC. */
++		/* Hide the NMI from the SCP's handler for it, and route it to the GIC. */
 +		sun6i_r_intc_set_nmi_bit(SUN6I_IRQ_MASK(0));
 +		sun6i_r_intc_set_nmi_bit(SUN6I_IRQ_ENABLE(0));
 +		return;

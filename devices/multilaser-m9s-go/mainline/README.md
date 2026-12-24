@@ -219,7 +219,7 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 
 The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc and leaves the GIC line alone.
 
-The line can still be lost. On 2026-12-24 a running system gave no event for the power key: ENABLE read `0x4`, without bit 0, and setting that bit delivered the waiting press. What clears it is not known. The arisc's firmware (disassembled) has its own handler for the NMI, which disables it until the ARM side sends message `0x52`, and Linux sends none; MASK should keep that handler from running. So `patches/suspend/0007` checks ENABLE and MASK once a second, sets the bits again and logs what they read (`NMI lost` in `dmesg`). A `MASK` with bit 0 clear there means the arisc took the interrupt. Not run on the tablet yet.
+The line can still be lost. On 2026-12-24 a running system gave no event for the power key: ENABLE read `0x4`, without bit 0, and setting that bit delivered the waiting press. What clears it is not known. The arisc's firmware (disassembled) has its own handler for the NMI, which disables it until the ARM side sends message `0x52`, and Linux sends none; MASK should keep that handler from running. So `patches/suspend/0007` checks ENABLE and MASK once a second, sets the bits again and logs what they read (`NMI lost` in `dmesg`). Both bits clear there points at the arisc's handler or a write to both words; `MASK` still set points at a write to `ENABLE`, as far as `MASK` does what it should. Not run on the tablet yet.
 
 Mainline's AXP drivers do the rest: `/sys/class/power_supply` has `axp20x-battery`, `axp20x-usb` and `axp22x-ac`, and `axp20x-pek` is the power key. On the same charge, mainline read 99 %, charging, 4.195 V, and Android a few minutes later 99 %, charging, 4.173 V.
 
@@ -353,7 +353,7 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 
 ## CPU idle and suspend to RAM (2026-12-24)
 
-`patches/suspend/`. Neither part is in use: the CPU idle state is off because the tablet has died with it on, and `a50.config` leaves the suspend driver off because the one real suspend tried has not woken.
+`patches/suspend/`. Neither CPU idle nor suspend to RAM is in use (`0007` in the same folder, which keeps the PMIC's interrupt on, is): the CPU idle state is off because the tablet has died with it on, and `a50.config` leaves the suspend driver off because the one real suspend tried has not woken.
 
 ### CPU idle
 
