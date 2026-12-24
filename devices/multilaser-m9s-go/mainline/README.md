@@ -22,6 +22,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
 | CPU idle states, and a suspend-to-RAM driver that is off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle states work on the tablet; suspend has not woken it (2026-12-24) |
+| Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | builds (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
 | Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
@@ -226,6 +227,26 @@ Tested by hand on the tablet: one short press gave `KEY_POWER` down and up, 0.19
 Charging: the boot loader leaves the PMIC at 1350 mA. The stock configuration asks for 750 mA while running (`pmu_runtime_chgcur`) and 1350 mA suspended or off, so the device tree describes the battery with that one current. On the tablet, `0x33` went from `0xd7` to `0xd3` and `constant_charge_current` reads 750000; `0x30`, `0x31` and `0x34` to `0x36` are unchanged. The kernel also writes the ADC enable (`0x82`) and the interrupt enables (`0x40` to `0x44`). Nothing raises the current back to 1350 mA for suspend or power-off.
 
 Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
+
+## Battery protection (2026-12-24)
+
+`patches/charge-limit/` stops the battery below full while a charger stays plugged in, through the kernel's standard files in `/sys/class/power_supply/axp20x-battery` ([ABI](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-power)):
+
+| File | What it takes |
+| --- | --- |
+| `charge_control_end_threshold` | 50 to 100: charging stops here, 100 is off. Below 50 reads back as 50 |
+| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set |
+| `charge_behaviour` | `auto`, or `inhibit-charge` to keep the charger off |
+
+```
+echo 80 >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold
+```
+
+On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s and at every boot). Cheip 0.6.40 has no setting for it.
+
+**Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
+
+The limit does not hold while powered off, in the boot loader, suspended (the tablet doesn't suspend yet) or in stock Android. Shutdown, reboot and unbind turn the charger back on.
 
 ## Sound (2026-12-23)
 

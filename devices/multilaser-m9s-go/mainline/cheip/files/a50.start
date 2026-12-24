@@ -31,6 +31,20 @@ for a in /sys/bus/iio/devices/iio:device*/in_accel_x_raw; do
 	[ -e "$a" ] && echo 100 >"${a%/*}/sampling_frequency"
 done
 
+# Battery protection: Cheip has no setting for a charge limit, so the level is a number in a file, in
+# the format of Cheip's own port for the Redmi Note 7: 80 to 100, no file or 100 is off (../README.md
+# "Battery protection"). Only a change is written, so a limit set straight in sysfs stays.
+(
+	last=
+	while :; do
+		limit=$(head -c 8 /home/user/.local/share/cheip/charge-limit 2>/dev/null | tr -dc 0-9)
+		if [ "${limit:=100}" != "$last" ]; then
+			echo "$limit" >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold && last=$limit
+		fi
+		sleep 10
+	done
+) &
+
 # Clock: Cheip sets it from the network when there is one, and the kernel reads the RTC at boot,
 # but nothing writes the RTC back until a clean shutdown. 2026 is Cheip's own "clock is set" test.
 while sleep 60; do [ "$(date +%Y)" -ge 2026 ] && hwclock -w; done &
