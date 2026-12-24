@@ -61,6 +61,20 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
+## Inherited state
+
+The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
+
+```
+# what Linux inherits: one boot, nothing written
+tablet-revive scrub devices/multilaser-m9s-go/mainline
+
+# the known case: Wi-Fi without the device tree's claim on the 32 kHz clock
+bash devices/multilaser-m9s-go/mainline/docker.sh bash scrub/no-32k.sh    # in Linux or WSL
+bash devices/multilaser-m9s-go/mainline/wifi/build.sh
+tablet-revive scrub devices/multilaser-m9s-go/mainline --dtb no-32k.dtb --push wifi/wifi.tar=/wifi.tar --check wifi/scan.sh
+```
+
 ## The system on the SD card
 
 Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is built on) from its microSD slot, on the mainline kernel, and `ssh root@172.16.42.1` logs in over the USB cable (Cheip's porting goal).

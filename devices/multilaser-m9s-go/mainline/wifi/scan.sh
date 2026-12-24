@@ -31,3 +31,4 @@ dmesg | grep -E '\] \[[A-Z]|mmc1|sdio|SDIO|wlan' | grep -viE '([0-9a-f]{2}:){5}|
 ip link set wlan0 up
 found=$(chroot /wifi /usr/sbin/iw dev wlan0 scan | grep -c '^BSS ') || true
 echo "wlan0 up, $found networks heard"
+[ "$found" -gt 0 ] # for `tablet-revive scrub`: hearing nothing is a failure too
