@@ -126,11 +126,13 @@ cheip() {
 			"engine, linear NV12:v4l2slh264dec ! video/x-raw,format=NV12 ! videoconvert ! videoscale ! $rgba" \
 			"engine, scale first:v4l2slh264dec ! videoscale ! video/x-raw,width=720,pixel-aspect-ratio=1/1 ! videoconvert ! $rgba" \
 			"engine, GPU and back:v4l2slh264dec ! $gpu ! gldownload ! $rgba" \
-			"engine, GPU only:v4l2slh264dec ! $gpu"; do
+			"engine, GPU only:v4l2slh264dec ! $gpu" \
+			"engine, passed through Cheip's bin:v4l2slh264dec ! videoconvert ! videoscale ! video/x-raw(memory:DMABuf),format=DMA_DRM,drm-format=NV12"; do
 			# shellcheck disable=SC2086
 			run "$file ${path%%:*}" "$n" gst-launch-1.0 -v filesrc location="$file" ! h264parse ! identity eos-after=$((n + 1)) ! ${path#*:} ! fakesink sync=false
 			# the layout the decoder was asked for: NV12_32L32 is the engine's tiled one
 			case $path in *v4l2sl*) echo "  decoder output: $(grep -m1 'v4l2slh264dec[0-9]*.GstPad:src: caps' /tmp/out | grep -oE '(drm-)?format=.string.[^,;]*' | tr '\n' ' ')" ;; esac
+			case $path in *Cheip\'s\ bin*) echo "  the sink got DMABuf: $(grep -c 'fakesink.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)" ;; esac
 			case $path in *glupload*) echo "  frames reach the GPU as DMABuf: $(grep -c 'glupload.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)" ;; esac
 		done
 	done
