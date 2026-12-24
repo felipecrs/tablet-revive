@@ -1,0 +1,43 @@
+From f083b9dd4e5e4aae6869ee3d415c8607b8e1af82 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:49:51 -0300
+Subject: [PATCH 1/8] dt-bindings: clock, reset: a50: add the camera IDs
+
+IDs of the CSI block's clocks and reset.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ include/dt-bindings/clock/sun8i-a50-ccu.h | 6 ++++++
+ include/dt-bindings/reset/sun8i-a50-ccu.h | 1 +
+ 2 files changed, 7 insertions(+)
+
+diff --git a/include/dt-bindings/clock/sun8i-a50-ccu.h b/include/dt-bindings/clock/sun8i-a50-ccu.h
+index 39bd7a63a..9c841c599 100644
+--- a/include/dt-bindings/clock/sun8i-a50-ccu.h
++++ b/include/dt-bindings/clock/sun8i-a50-ccu.h
+@@ -106,5 +106,11 @@
+ #define CLK_MBUS_CE		97
+ #define CLK_MBUS_NAND		98
+ #define CLK_MBUS_G2D		99
++#define CLK_BUS_CSI		100
++#define CLK_CSI_TOP		101
++#define CLK_CSI_MCLK		102
++#define CLK_CSI_MISC		103
++#define CLK_CSI_MIPI		104
++#define CLK_MBUS_CSI		105
+ 
+ #endif /* _DT_BINDINGS_CLK_SUN8I_A50_H_ */
+diff --git a/include/dt-bindings/reset/sun8i-a50-ccu.h b/include/dt-bindings/reset/sun8i-a50-ccu.h
+index 986a15fa2..a1a8d68b8 100644
+--- a/include/dt-bindings/reset/sun8i-a50-ccu.h
++++ b/include/dt-bindings/reset/sun8i-a50-ccu.h
+@@ -51,5 +51,6 @@
+ #define RST_BUS_DISPLAY_TOP	42
+ #define RST_BUS_TCON_LCD0	43
+ #define RST_BUS_LVDS		44
++#define RST_BUS_CSI		45
+ 
+ #endif /* _DT_BINDINGS_RESET_SUN8I_A50_H_ */
+-- 
+2.56.1
+

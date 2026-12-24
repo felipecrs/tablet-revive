@@ -436,7 +436,7 @@ fn card_root(card: bool) -> &'static str {
 fn boot(device: &Profile, dir: &Path, serial: Option<String>, card: bool, ram: bool) -> Result<()> {
     let mainline = device.mainline()?;
     let soc = *device.soc()?;
-    // before the tablet is touched: it takes minutes
+    // first: it takes minutes, and it builds the kernel without the next step's settings
     let system = ram.then(|| system_image(device, dir, true)).transpose()?;
     timing::step("build", || {
         build(
@@ -450,6 +450,7 @@ fn boot(device: &Profile, dir: &Path, serial: Option<String>, card: bool, ram: b
         build(device, dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
     })?;
     let kernel = built(device, "kernel-stub.bin")?;
+    lock::check()?; // the builds took minutes
     timing::step("to the bootloader", || {
         ramboot::to_fastboot(device, serial.as_deref())
     })?;
@@ -532,6 +533,7 @@ fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     let mainline = device.mainline()?;
     let path = system_image(device, dir, cheip)?;
     let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    lock::check()?; // the build took minutes
     let mut shell = shell::Shell::net(Duration::from_secs(10))?;
     let test = format!("test -f {}", mainline.root_marker);
     let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
@@ -596,6 +598,7 @@ fn dev(device: &Profile, dir: &Path, card: bool) -> Result<()> {
             "build.sh",
         )
     })?;
+    lock::check()?; // the build took minutes
     kexec::run(&kexec::Kexec {
         zimage: &built(device, "zImage")?,
         dtb: &built(device, &mainline.dtb)?,

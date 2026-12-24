@@ -1,0 +1,225 @@
+From 1983576c42313a93d2aaa152dfca9f0bce571c26 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:15:06 -0300
+Subject: [PATCH] soc: sunxi: add suspend to RAM for the A50
+
+The secure monitor's PSCI 0.2 has no SYSTEM_SUSPEND. CPU_SUSPEND of the
+last core with the system power level makes it hand the SoC to the
+firmware on the SCP, which reads what to switch off and what wakes it
+from a fixed block of DRAM.
+
+The parameters are the vendor's USB standby preset, which keeps the SoC
+rail, I/O and PLLs: the kernel does not restore the clock controllers or
+pin controllers yet. The CPU rail stays on unless cpu_rail_off is set.
+
+Not enabled by a50.config: on the tablet the system went down and has
+not been seen to wake.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/soc/sunxi/Kconfig             |  10 ++
+ drivers/soc/sunxi/Makefile            |   1 +
+ drivers/soc/sunxi/sun8i-a50-standby.c | 164 ++++++++++++++++++++++++++
+ 3 files changed, 175 insertions(+)
+ create mode 100644 drivers/soc/sunxi/sun8i-a50-standby.c
+
+diff --git a/drivers/soc/sunxi/Kconfig b/drivers/soc/sunxi/Kconfig
+index 8aecbc9b1..0192fe733 100644
+--- a/drivers/soc/sunxi/Kconfig
++++ b/drivers/soc/sunxi/Kconfig
+@@ -11,6 +11,16 @@ config SUNXI_MBUS
+ 	  Say y to enable the fixups needed to support the Allwinner
+ 	  MBUS DMA quirks.
+ 
++config SUN8I_A50_STANDBY
++	bool "Allwinner A50 suspend to RAM"
++	depends on ARM && ARM_PSCI_FW && SUSPEND
++	depends on ARCH_SUNXI || COMPILE_TEST
++	help
++	  Say y to suspend an Allwinner A50 to RAM. The secure monitor hands
++	  the SoC to the firmware on its SCP (ARISC) core, which puts the DRAM
++	  into self-refresh and wakes the system on the power key, the RTC
++	  alarm or the PMIC's charger and battery events.
++
+ config SUNXI_SRAM
+ 	bool
+ 	default ARCH_SUNXI
+diff --git a/drivers/soc/sunxi/Makefile b/drivers/soc/sunxi/Makefile
+index 549159571..e5a2dd699 100644
+--- a/drivers/soc/sunxi/Makefile
++++ b/drivers/soc/sunxi/Makefile
+@@ -1,3 +1,4 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-$(CONFIG_SUNXI_MBUS) +=	sunxi_mbus.o
+ obj-$(CONFIG_SUNXI_SRAM) +=	sunxi_sram.o
++obj-$(CONFIG_SUN8I_A50_STANDBY) +=	sun8i-a50-standby.o
+diff --git a/drivers/soc/sunxi/sun8i-a50-standby.c b/drivers/soc/sunxi/sun8i-a50-standby.c
+new file mode 100644
+index 000000000..a4b2b5e5c
+--- /dev/null
++++ b/drivers/soc/sunxi/sun8i-a50-standby.c
+@@ -0,0 +1,164 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Suspend to RAM on the Allwinner A50.
++ *
++ * The A50's secure monitor speaks PSCI 0.2, which has no SYSTEM_SUSPEND. A CPU_SUSPEND of the
++ * last core with the system power level hands the SoC to the firmware on the SCP (the ARISC
++ * core), which puts the DRAM into self-refresh, switches off what the parameters below say and
++ * waits for a wake-up event. The firmware reads the parameters from a fixed block of DRAM, laid
++ * out as in Allwinner's vendor kernel.
++ */
++
++#include <linux/cacheflush.h>
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/of_reserved_mem.h>
++#include <linux/platform_device.h>
++#include <linux/psci.h>
++#include <linux/suspend.h>
++
++#include <asm/suspend.h>
++
++/* CPU_SUSPEND power_state: power down at the system level (power level 2). */
++#define A50_SYSTEM_STATE	0x02010000
++
++/* The parameter block, as 32-bit words. The first part says what wakes the system. */
++#define PARA_SIZE		0x800
++#define PARA_EVENT		0
++#define PARA_TIMEOUT_MS		4
++#define PARA_EXT_PHYS		7
++/* The second part says what the firmware switches off. */
++#define PARA_EXT		(0x400 / 4)
++#define PARA_ID			(PARA_EXT + 0)
++#define PARA_DOMAINS_ON		(PARA_EXT + 3)
++#define PARA_DOMAINS_HANDLED	(PARA_EXT + 4)
++#define PARA_DRAM_SELFREFRESH	(PARA_EXT + 25)
++#define PARA_OSC_ON		(PARA_EXT + 36)
++#define PARA_PLL_OFF		(PARA_EXT + 37)
++
++#define WAKE_LOW_BATTERY	BIT(12)
++#define WAKE_USB		BIT(13)
++#define WAKE_AC			BIT(14)
++#define WAKE_KEY_UP		BIT(15)
++#define WAKE_KEY_DOWN		BIT(16)
++#define WAKE_RTC_ALARM		BIT(20)
++#define WAKE_TIMEOUT		BIT(22)
++
++/* Power domains. The firmware leaves alone what is not handled. */
++#define PD_CPU			BIT(0)
++#define PD_DRAM			BIT(2)
++#define PD_SYS			BIT(4)
++#define PD_SCP			BIT(6)
++#define PD_PL			BIT(9)
++#define PD_IO			BIT(11)
++#define PD_PLL			BIT(14)
++#define PD_LPDDR		BIT(15)
++#define PD_HANDLED		(PD_CPU | PD_DRAM | PD_SYS | PD_SCP | PD_PL | PD_IO | PD_PLL | \
++				 PD_LPDDR)
++
++/* The two LDOs, the 32 kHz and the 24 MHz oscillators. */
++#define OSC_ALL			0xf
++#define PLL_DRAM		BIT(5)
++
++static u32 *para;
++static phys_addr_t para_phys;
++
++static bool cpu_rail_off;
++module_param(cpu_rail_off, bool, 0644);
++MODULE_PARM_DESC(cpu_rail_off, "Switch the CPU rail (vdd-cpua) off during suspend");
++
++static uint wake_after_ms;
++module_param(wake_after_ms, uint, 0644);
++MODULE_PARM_DESC(wake_after_ms, "Let the SCP wake the system after this long (0: never)");
++
++static int sun8i_a50_standby_finisher(unsigned long unused)
++{
++	return psci_ops.cpu_suspend(A50_SYSTEM_STATE, __pa_symbol(cpu_resume));
++}
++
++static int sun8i_a50_standby_enter(suspend_state_t state)
++{
++	u32 event = WAKE_LOW_BATTERY | WAKE_USB | WAKE_AC | WAKE_KEY_UP | WAKE_KEY_DOWN |
++		    WAKE_RTC_ALARM;
++	int ret;
++
++	memset(para, 0, PARA_SIZE);
++	if (wake_after_ms) {
++		event |= WAKE_TIMEOUT;
++		para[PARA_TIMEOUT_MS] = wake_after_ms;
++	}
++	para[PARA_EVENT] = event;
++	para[PARA_EXT_PHYS] = para_phys + PARA_EXT * sizeof(u32);
++	/* the vendor's "USB standby" preset, with the CPU rail left on unless asked */
++	para[PARA_ID] = 2;
++	para[PARA_DOMAINS_HANDLED] = PD_HANDLED;
++	para[PARA_DOMAINS_ON] = cpu_rail_off ? PD_HANDLED & ~PD_CPU : PD_HANDLED;
++	para[PARA_DRAM_SELFREFRESH] = 1;
++	para[PARA_OSC_ON] = OSC_ALL;
++	para[PARA_PLL_OFF] = PLL_DRAM;
++	/* the SCP reads DRAM, not the CPU's caches */
++	__sync_cache_range_w(para, PARA_SIZE);
++
++	ret = cpu_suspend(0, sun8i_a50_standby_finisher);
++	if (ret) {
++		pr_err("sun8i-a50-standby: the firmware did not suspend (%d)\n", ret);
++		return ret < 0 ? ret : -EIO;
++	}
++
++	return 0;
++}
++
++static const struct platform_suspend_ops sun8i_a50_standby_ops = {
++	.valid = suspend_valid_only_mem,
++	.enter = sun8i_a50_standby_enter,
++};
++
++static int sun8i_a50_standby_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct clk_bulk_data *clks;
++	struct resource res;
++	void *mem;
++	int ret;
++
++	if (!psci_ops.cpu_suspend)
++		return dev_err_probe(dev, -ENODEV, "PSCI has no CPU_SUSPEND\n");
++
++	/* the secure monitor talks to the SCP through the message box and a hardware spinlock */
++	ret = devm_clk_bulk_get_all_enabled(dev, &clks);
++	if (ret < 0)
++		return dev_err_probe(dev, ret, "no clocks\n");
++
++	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &res);
++	if (ret)
++		return dev_err_probe(dev, ret, "no memory region\n");
++	if (resource_size(&res) < PARA_SIZE)
++		return dev_err_probe(dev, -EINVAL, "memory region too small\n");
++
++	mem = devm_memremap(dev, res.start, PARA_SIZE, MEMREMAP_WB);
++	if (IS_ERR(mem))
++		return PTR_ERR(mem);
++
++	para = mem;
++	para_phys = res.start;
++	suspend_set_ops(&sun8i_a50_standby_ops);
++
++	return 0;
++}
++
++static const struct of_device_id sun8i_a50_standby_match[] = {
++	{ .compatible = "allwinner,sun8i-a50-standby" },
++	{}
++};
++
++static struct platform_driver sun8i_a50_standby_driver = {
++	.probe = sun8i_a50_standby_probe,
++	.driver = {
++		.name = "sun8i-a50-standby",
++		.of_match_table = sun8i_a50_standby_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(sun8i_a50_standby_driver);

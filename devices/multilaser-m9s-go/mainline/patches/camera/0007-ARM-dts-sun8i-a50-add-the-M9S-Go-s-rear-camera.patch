@@ -1,0 +1,198 @@
+From 72f3ba6bfc80391bef2471f2060ec7b021e4c0c3 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:44:30 -0300
+Subject: [PATCH 7/8] ARM: dts: sun8i-a50: add the M9S-Go's rear camera
+
+A GC030A on I2C2 and one MIPI CSI-2 lane, with its supplies on the
+AXP223's dldo4, eldo2 and eldo3 and 24 MHz from the CSI master clock. The
+wiring is that of the stock device tree. The stock configuration also
+names a front sensor, but has it disabled.
+
+The receiver's module clock comes from pll-periph0, whose rate nothing
+changes. The vendor tree takes pll-video1.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 78 +++++++++++++++++++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 69 ++++++++++++++++
+ 2 files changed, 147 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index eb47d2961..a0a624922 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -166,6 +166,84 @@ &usb_otg {
+ 	status = "okay";
+ };
+ 
++/*
++ * The rear camera, a GalaxyCore GC030A (VGA) on I2C2 and the MIPI CSI-2
++ * receiver: "sensor1" of the stock sys_config, power-down on PE5 and reset on
++ * PE6. The vendor driver never raises the reset line and the sensor answers
++ * anyway, so the line may not be connected.
++ */
++&axp223 {
++	regulators {
++		/* iovdd-csi and vcc-pe in the stock tree: also port E's supply */
++		reg_dldo4: dldo4 {
++			regulator-name = "vcc-csi-io";
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++		};
++
++		/* avdd-csi in the stock tree */
++		reg_eldo2: eldo2 {
++			regulator-name = "avdd-csi";
++			regulator-min-microvolt = <2800000>;
++			regulator-max-microvolt = <2800000>;
++		};
++
++		/* dvdd-csi in the stock tree, at the voltage the stock kernel sets */
++		reg_eldo3: eldo3 {
++			regulator-name = "dvdd-csi";
++			regulator-min-microvolt = <1200000>;
++			regulator-max-microvolt = <1200000>;
++		};
++	};
++};
++
++&csi {
++	status = "okay";
++};
++
++&i2c2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c2_pins>;
++	status = "okay";
++
++	camera@21 {
++		compatible = "galaxycore,gc030a";
++		reg = <0x21>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&csi_mclk_pin>;
++		clocks = <&ccu CLK_CSI_MCLK>;
++		assigned-clocks = <&ccu CLK_CSI_MCLK>;
++		assigned-clock-parents = <&dcxo24M>;
++		assigned-clock-rates = <24000000>;
++		iovdd-supply = <&reg_dldo4>;
++		avdd-supply = <&reg_eldo2>;
++		dvdd-supply = <&reg_eldo3>;
++		powerdown-gpios = <&pio 4 5 GPIO_ACTIVE_HIGH>; /* PE5 */
++		reset-gpios = <&pio 4 6 GPIO_ACTIVE_LOW>; /* PE6 */
++		orientation = <1>; /* faces away from the user */
++
++		port {
++			gc030a_out: endpoint {
++				data-lanes = <1>;
++				remote-endpoint = <&mipi_csi2_in>;
++			};
++		};
++	};
++};
++
++&mipi_csi2 {
++	status = "okay";
++};
++
++&mipi_csi2_in {
++	data-lanes = <1>;
++	remote-endpoint = <&gc030a_out>;
++};
++
++&pio {
++	vcc-pe-supply = <&reg_dldo4>;
++};
++
+ &usbphy {
+ 	status = "okay";
+ };
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index b716f07c3..6b1d527d9 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -215,6 +215,17 @@ pio: pinctrl@300b000 {
+ 			interrupt-controller;
+ 			#interrupt-cells = <3>;
+ 
++			csi_mclk_pin: csi-mclk-pin {
++				pins = "PE0";
++				function = "csi_mck0";
++			};
++
++			i2c2_pins: i2c2-pins {
++				pins = "PE1", "PE2";
++				function = "i2c2";
++				bias-pull-up;
++			};
++
+ 			mmc0_pins: mmc0-pins {
+ 				pins = "PF0", "PF1", "PF2", "PF3", "PF4", "PF5";
+ 				function = "mmc0";
+@@ -528,6 +539,64 @@ r_rsb_pins: r-rsb-pins {
+ 			};
+ 		};
+ 
++		/* One CSI parser and DMA channel, fed by the MIPI receiver */
++		csi: camera@6600000 {
++			compatible = "allwinner,sun8i-a50-csi";
++			reg = <0x06600000 0x1000>,
++			      <0x06601000 0x1000>,
++			      <0x06609000 0x200>;
++			reg-names = "top", "parser", "dma";
++			interrupts = <GIC_SPI 69 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&ccu CLK_BUS_CSI>,
++				 <&ccu CLK_CSI_TOP>,
++				 <&ccu CLK_MBUS_CSI>;
++			clock-names = "bus", "mod", "ram";
++			resets = <&ccu RST_BUS_CSI>;
++			status = "disabled";
++
++			port {
++				csi_in: endpoint {
++					remote-endpoint = <&mipi_csi2_out>;
++				};
++			};
++		};
++
++		mipi_csi2: csi@660c000 {
++			compatible = "allwinner,sun8i-a50-mipi-csi2";
++			reg = <0x0660c000 0x1000>;
++			interrupts = <GIC_SPI 22 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&ccu CLK_BUS_CSI>,
++				 <&ccu CLK_CSI_TOP>,
++				 <&ccu CLK_CSI_MIPI>,
++				 <&ccu CLK_CSI_MISC>;
++			clock-names = "bus", "mod", "mipi", "misc";
++			/* a fixed PLL: the driver locks the module clock's rate */
++			assigned-clocks = <&ccu CLK_CSI_TOP>;
++			assigned-clock-parents = <&ccu CLK_PLL_PERIPH0>;
++			resets = <&ccu RST_BUS_CSI>;
++			status = "disabled";
++
++			ports {
++				#address-cells = <1>;
++				#size-cells = <0>;
++
++				port@0 {
++					reg = <0>;
++
++					mipi_csi2_in: endpoint {
++					};
++				};
++
++				port@1 {
++					reg = <1>;
++
++					mipi_csi2_out: endpoint {
++						remote-endpoint = <&csi_in>;
++					};
++				};
++			};
++		};
++
+ 		/*
+ 		 * The bus of the PMIC. The vendor kernel never drives it from the
+ 		 * ARM side (the arisc does), but the controller is the A23 one:
+-- 
+2.56.1
+

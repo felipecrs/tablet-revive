@@ -1,0 +1,45 @@
+From c7dd0ece3ad43e84daeb3fffe17eef70c28deeb4 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:37:27 -0300
+Subject: [PATCH 3/4] media: cedrus: add the Allwinner A50
+
+The A50 decodes H.264, H.265 Main (8 bit), MPEG-2 and VP8 according to
+its datasheet, up to 1080p60. Its device tree needs no DMA offset.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/staging/media/sunxi/cedrus/cedrus.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/drivers/staging/media/sunxi/cedrus/cedrus.c b/drivers/staging/media/sunxi/cedrus/cedrus.c
+index d060dcd3c..c38e044ec 100644
+--- a/drivers/staging/media/sunxi/cedrus/cedrus.c
++++ b/drivers/staging/media/sunxi/cedrus/cedrus.c
+@@ -594,6 +594,16 @@ static const struct cedrus_variant sun8i_a33_cedrus_variant = {
+ 	.mod_rate	= 320000000,
+ };
+ 
++static const struct cedrus_variant sun8i_a50_cedrus_variant = {
++	.capabilities	= CEDRUS_CAPABILITY_UNTILED |
++			  CEDRUS_CAPABILITY_MPEG2_DEC |
++			  CEDRUS_CAPABILITY_H264_DEC |
++			  CEDRUS_CAPABILITY_H265_DEC |
++			  CEDRUS_CAPABILITY_VP8_DEC,
++	/* the vendor device tree sets pll-ve to 460 MHz */
++	.mod_rate	= 456000000,
++};
++
+ static const struct cedrus_variant sun8i_h3_cedrus_variant = {
+ 	.capabilities	= CEDRUS_CAPABILITY_UNTILED |
+ 			  CEDRUS_CAPABILITY_MPEG2_DEC |
+@@ -670,6 +680,10 @@ static const struct of_device_id cedrus_dt_match[] = {
+ 		.compatible = "allwinner,sun8i-a33-video-engine",
+ 		.data = &sun8i_a33_cedrus_variant,
+ 	},
++	{
++		.compatible = "allwinner,sun8i-a50-video-engine",
++		.data = &sun8i_a50_cedrus_variant,
++	},
+ 	{
+ 		.compatible = "allwinner,sun8i-h3-video-engine",
+ 		.data = &sun8i_h3_cedrus_variant,
