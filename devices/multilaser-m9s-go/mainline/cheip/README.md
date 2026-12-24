@@ -62,6 +62,29 @@ Limits:
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
 - Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
 
+## Browser
+
+Cheip Web closed by itself a few seconds after opening (2026-12-24: cheip-shell 0.6.40, webkit2gtk-6.0 2.54.4-r1, started with `boot --ram`). WebKit runs its helpers under bubblewrap, and the kernel had no user or IPC namespaces, so the first helper failed and WebKit aborted the whole browser:
+
+```
+bwrap: Creating new namespace failed, likely because the kernel does not support user namespaces.
+** (cheip-web:2333): ERROR **: Failed to fully launch dbus-proxy: Child process exited with code 1
+```
+
+`kernel/config-additions` now sets `USER_NS`, `SYSVIPC` and `IPC_NS`. postmarketOS asks for them in every kernel (pmaports `kconfigcheck.toml`, `category:default`). Upgrading doesn't help: neither the release notes of Cheip 0.6.41 to 0.6.46 nor those of WebKitGTK 2.54.5 mention the sandbox.
+
+The cost: any local program can now make its own user namespace and hold `CAP_NET_ADMIN` inside it, which opens kernel code that only root reached before (a common way to root on Linux). No security module is configured to limit it.
+
+These options change the kernel's module versions, so a card written without them boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
+
+Checked on 2026-12-24, with the browser started from a root shell:
+
+- On the tablet with the old kernel, it failed as above. With only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` added, it was still running after 76 s. That turns WebKit's sandbox off, so it was only a test.
+- In QEMU, with a kernel for its `virt` machine built from the same tree and config, it ran for 6 minutes with the sandbox on, its test page counting up the whole time. With `/proc/sys/user/max_user_namespaces` then set to 0, it aborted the same way.
+- Not checked: the new kernel on the tablet, which was asleep by then, and opening the browser with a tap. On a running system, `ls /proc/self/ns` must list `user` and `ipc`.
+
+The browser also draws on the CPU: GTK gets no GL context (`No EGL configuration available`), so WebKit turns hardware acceleration off. Not looked into.
+
 ## Issues not filed yet
 
 For [alpine/aports](https://gitlab.alpinelinux.org/alpine/aports/-/issues) (none found on 2026-12-23): "testing/wl-clipboard-x11: 5-r4 cannot be installed". On armv7 edge, `apk add py3-pyclip` fails with `wl-clipboard-x11-5-r4: conflicts: wl-clipboard-x11-5-r4[cmd:xclip]`: the package provides `cmd:xclip` and `cmd:xsel` twice, from its `provides=` line (added in [!34090](https://gitlab.alpinelinux.org/alpine/aports/-/merge_requests/34090)) and from abuild's own `cmd:xclip=5-r4`. Removing the line is the likely fix (not tried). `apk add py3-pyclip xclip` works, and `pmos.sh` does that until it's fixed.

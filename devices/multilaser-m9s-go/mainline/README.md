@@ -436,7 +436,8 @@ What should wake it, read from the sources and not seen to work:
 
 ### Before trying again
 
-- Have someone at the tablet. Without the driver, `mem` and `freeze` in `/sys/power/state` still suspend to idle (`CONFIG_SUSPEND=y`), with the watchdog stopped and no wake ever tried. Nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24).
+- Have someone at the tablet.
+- Without the driver there is no suspend to RAM: the monitor has no PSCI `SYSTEM_SUSPEND`. `mem` and `freeze` in `/sys/power/state` still suspend to idle, with the watchdog stopped and no wake ever tried, and nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24). Don't turn `CONFIG_SUSPEND` off to close that: on 32-bit ARM it silently takes kexec, and so `tablet-revive dev`, with it.
 - Turn `CONFIG_SUN8I_A50_STANDBY` on in `a50.config`.
 - Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
 - `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
@@ -518,9 +519,13 @@ Leave the GPU on, which the image already does. Swiping goes from 3.6 to 19 fram
 
 The accelerometer is an SC7A20 on I2C1 at `0x19` (PH2, PH3), which mainline's `st_accel` knows. The stock system polls it, so the node has no interrupt. Its mount matrix maps the chip to the panel's native landscape orientation.
 
-After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Checked by hand on 2026-12-24: both volume keys register. Held flat, upright and on its right edge, the chip read about 1 g on −Z, +Y and +X, which gives the matrix in the tree; the one first derived from vendor code was wrong. With the fix, `in_accel_mount_matrix` reads it back and the tablet lying flat reads z = +936 raw (about +1 g) after it (2026-12-24).
+After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUMEUP` and `KEY_VOLUMEDOWN`, the GPADC read 1.79 V with no key down, and the accelerometer read 10.04 m/s² on one axis. Checked by hand on 2026-12-24: both volume keys register. Held flat, upright and on its right edge, the chip read about 1 g on −Z, +Y and +X, which gives the matrix in the tree; the one first derived from vendor code was wrong. With the fix, the driver's `mount_matrix` file reads it back and the tablet lying flat reads z = +936 raw (about +1 g) after it (2026-12-24).
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
+
+Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
+
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. Not yet checked on the tablet.
 
 ## Bluetooth
 
@@ -636,7 +641,7 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
-| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | screen rotation in Cheip (`iio-sensor-proxy`), cached video frames for Cheip's player |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | Cheip's auto-rotate on the tablet itself (checked in QEMU), cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
 | 11 | Rear camera GC030A on MIPI CSI-2 | the sensor probes and is powered, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
 
