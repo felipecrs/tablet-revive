@@ -1,4 +1,4 @@
-From fbae10415b44ec4af5a7996a420a139552654230 Mon Sep 17 00:00:00 2001
+From 2a8a0a9c23684a2b9adddedce5f6a59b60cf8d05 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 04:05:44 -0300
 Subject: [PATCH 5/8] media: sun8i-a83t-mipi-csi2: add the Allwinner A50
@@ -8,16 +8,22 @@ vendor driver adds three writes: D-PHY control bit 0, test code 0x75
 through the D-PHY's test port, and configuration bit 25. With the A83T
 sequence alone the M9S-Go's camera delivered no frame.
 
+The vendor driver picks the control bits by sensor slot, whatever the
+lane count: 0x3 for the first and 0x1 for the second. Only the second is
+wired on a known board, so only bit 0 is set.
+
+The module clock runs at the vendor's 300 MHz on the A50.
+
 Not yet tested on the tablet.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  .../sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c    | 27 +++++++++++++++++++
- .../sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h    |  8 ++++++
- .../sun8i_a83t_mipi_csi2.c                    |  4 +++
+ .../sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h    | 11 ++++++++
+ .../sun8i_a83t_mipi_csi2.c                    |  7 ++++-
  .../sun8i_a83t_mipi_csi2.h                    |  1 +
  .../sun8i_a83t_mipi_csi2_reg.h                |  2 ++
- 5 files changed, 42 insertions(+)
+ 5 files changed, 47 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.c
 index 24bbcc850..71bf56a4d 100644
@@ -65,19 +71,22 @@ index 24bbcc850..71bf56a4d 100644
  };
  
 diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
-index 9ab709060..ce8cc6cb6 100644
+index 9ab709060..a29d0c58b 100644
 --- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
 +++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_dphy.h
-@@ -15,6 +15,8 @@
+@@ -15,6 +15,11 @@
  #define SUN8I_A83T_DPHY_CTRL_RESET_N		BIT(31)
  #define SUN8I_A83T_DPHY_CTRL_SHUTDOWN_N		BIT(15)
  #define SUN8I_A83T_DPHY_CTRL_DEBUG		BIT(8)
-+/* A50: set by the vendor driver for a sensor with one data lane */
++/*
++ * A50: the vendor driver sets 0x1 for the second sensor slot and 0x3 for the
++ * first, whatever the lane count. Only the second is wired on a known board.
++ */
 +#define SUN8I_A50_DPHY_CTRL_LANE		BIT(0)
  #define SUN8I_A83T_DPHY_STATUS_REG		0x14
  #define SUN8I_A83T_DPHY_STATUS_CLK_STOP		BIT(10)
  #define SUN8I_A83T_DPHY_STATUS_CLK_ULPS		BIT(9)
-@@ -28,6 +30,12 @@
+@@ -28,6 +33,12 @@
  #define SUN8I_A83T_DPHY_STATUS_D1_ULPS		BIT(1)
  #define SUN8I_A83T_DPHY_STATUS_D0_ULPS		BIT(0)
  
@@ -91,7 +100,7 @@ index 9ab709060..ce8cc6cb6 100644
  #define SUN8I_A83T_DPHY_ANA0_REXT_EN		BIT(31)
  #define SUN8I_A83T_DPHY_ANA0_REXT		BIT(30)
 diff --git a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
-index a5e3815a8..e7f01fd6a 100644
+index a5e3815a8..15cc24f49 100644
 --- a/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
 +++ b/drivers/media/platform/sunxi/sun8i-a83t-mipi-csi2/sun8i_a83t_mipi_csi2.c
 @@ -166,6 +166,7 @@ sun8i_a83t_mipi_csi2_configure(struct sun8i_a83t_mipi_csi2_device *csi2_dev,
@@ -102,7 +111,17 @@ index a5e3815a8..e7f01fd6a 100644
  		     SUN8I_A83T_MIPI_CSI2_CFG_UNPKT_EN |
  		     SUN8I_A83T_MIPI_CSI2_CFG_SYNC_DLY_CYCLE(8) |
  		     SUN8I_A83T_MIPI_CSI2_CFG_N_CHANNEL(1) |
-@@ -788,6 +789,8 @@ static int sun8i_a83t_mipi_csi2_probe(struct platform_device *platform_dev)
+@@ -720,7 +721,8 @@ sun8i_a83t_mipi_csi2_resources_setup(struct sun8i_a83t_mipi_csi2_device *csi2_de
+ 		return PTR_ERR(csi2_dev->clock_mod);
+ 	}
+ 
+-	ret = clk_set_rate_exclusive(csi2_dev->clock_mod, 297000000);
++	ret = clk_set_rate_exclusive(csi2_dev->clock_mod,
++				     csi2_dev->is_a50 ? 300000000 : 297000000);
+ 	if (ret) {
+ 		dev_err(dev, "failed to set mod clock rate\n");
+ 		return ret;
+@@ -788,6 +790,8 @@ static int sun8i_a83t_mipi_csi2_probe(struct platform_device *platform_dev)
  		return -ENOMEM;
  
  	csi2_dev->dev = dev;
@@ -111,7 +130,7 @@ index a5e3815a8..e7f01fd6a 100644
  	platform_set_drvdata(platform_dev, csi2_dev);
  
  	ret = sun8i_a83t_mipi_csi2_resources_setup(csi2_dev, platform_dev);
-@@ -816,6 +819,7 @@ static void sun8i_a83t_mipi_csi2_remove(struct platform_device *platform_dev)
+@@ -816,6 +820,7 @@ static void sun8i_a83t_mipi_csi2_remove(struct platform_device *platform_dev)
  }
  
  static const struct of_device_id sun8i_a83t_mipi_csi2_of_match[] = {

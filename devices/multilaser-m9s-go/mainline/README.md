@@ -470,6 +470,8 @@ Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boo
 
 Not tested: the three added receiver writes, so no frame yet. The tablet was down when they were ready.
 
+The receiver locks the CSI module clock's rate, which locks its parent too, and that was a display or video PLL. The parent is now `pll-periph0`, at the 300 MHz the stock device tree asks for (the vendor takes `pll-video1`). This is built but not run.
+
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
 To test, build the capture program in WSL or Linux, from this folder, then boot and run it:

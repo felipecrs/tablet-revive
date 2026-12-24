@@ -1,4 +1,4 @@
-From 538567ff93080cbff4defd7dcf8f4a8b2bca866a Mon Sep 17 00:00:00 2001
+From f130482b18fabe561945776c784a5a7f676d4ff2 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:42:48 -0300
 Subject: [PATCH 6/8] media: sunxi: add the Allwinner A50 camera capture driver
@@ -14,8 +14,8 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  drivers/media/platform/sunxi/Makefile         |   1 +
  .../platform/sunxi/sun8i-a50-csi/Kconfig      |  15 +
  .../platform/sunxi/sun8i-a50-csi/Makefile     |   2 +
- .../sunxi/sun8i-a50-csi/sun8i_a50_csi.c       | 737 ++++++++++++++++++
- 5 files changed, 756 insertions(+)
+ .../sunxi/sun8i-a50-csi/sun8i_a50_csi.c       | 747 ++++++++++++++++++
+ 5 files changed, 766 insertions(+)
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/Kconfig
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/Makefile
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
@@ -75,10 +75,10 @@ index 000000000..ecdc35ab6
 +obj-$(CONFIG_VIDEO_SUN8I_A50_CSI) += sun8i_a50_csi.o
 diff --git a/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c b/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
 new file mode 100644
-index 000000000..cbecef1a0
+index 000000000..aecc23818
 --- /dev/null
 +++ b/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
-@@ -0,0 +1,737 @@
+@@ -0,0 +1,747 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Camera capture on the Allwinner A50 (sun8iw15p1): one CSI parser channel and
@@ -667,6 +667,15 @@ index 000000000..cbecef1a0
 +					       MEDIA_LNK_FL_IMMUTABLE);
 +}
 +
++static void a50_csi_notify_unbind(struct v4l2_async_notifier *notifier,
++				  struct v4l2_subdev *subdev,
++				  struct v4l2_async_connection *connection)
++{
++	struct a50_csi *csi = container_of(notifier, struct a50_csi, notifier);
++
++	csi->source = NULL;
++}
++
 +static int a50_csi_notify_complete(struct v4l2_async_notifier *notifier)
 +{
 +	struct a50_csi *csi = container_of(notifier, struct a50_csi, notifier);
@@ -681,6 +690,7 @@ index 000000000..cbecef1a0
 +
 +static const struct v4l2_async_notifier_operations a50_csi_notify_ops = {
 +	.bound		= a50_csi_notify_bound,
++	.unbind		= a50_csi_notify_unbind,
 +	.complete	= a50_csi_notify_complete,
 +};
 +
