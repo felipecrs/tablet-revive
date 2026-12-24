@@ -35,7 +35,7 @@ pub(crate) fn arm(mailbox: u32, seconds: u64) -> String {
     )
 }
 
-fn check(shell: &mut Shell, script: &str) -> Result<String> {
+pub(crate) fn check(shell: &mut Shell, script: &str) -> Result<String> {
     let (out, status) = shell.run(script, Duration::from_secs(60))?;
     ensure!(status == 0, "{script}: exit {status}\n{out}");
     Ok(out)
