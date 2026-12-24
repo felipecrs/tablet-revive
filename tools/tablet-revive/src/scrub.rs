@@ -253,7 +253,8 @@ impl Bench<'_> {
             image(&self.stub, &self.zimage, &self.dtb, nonce, &writes)?,
         )?;
         ramboot::to_fastboot(device, self.s.serial)?;
-        self.restored = false;
+        // until the shell confirms it; without saved values, nothing has been written yet
+        self.restored = self.originals.is_empty();
         ramboot::boot(&file, device.soc()?.kernel_load)?;
         let Some(mut shell) = test_shell(device)? else {
             println!("  no test kernel: waiting for Android");
@@ -261,8 +262,17 @@ impl Bench<'_> {
             return Ok((Outcome::NoBoot, Vec::new()));
         };
         // long enough for the check, short enough that a stuck one ends by itself
-        shell.run(&kexec::arm(mailbox, 900), Duration::from_secs(30))?;
-        let held = snapshot(&mut shell, mailbox, nonce, self.regs.len())?;
+        let armed = shell.run(&kexec::arm(mailbox, 900), Duration::from_secs(30));
+        let held = match armed.and_then(|_| snapshot(&mut shell, mailbox, nonce, self.regs.len())) {
+            Ok(held) => held,
+            // the first round scrubs nothing, so there it is this tool or the stub that is wrong
+            Err(e) if self.rounds == 1 => return Err(e),
+            Err(e) => {
+                println!("  the test kernel died: {e:#}");
+                device::android(&device.usb, self.s.serial)?;
+                return Ok((Outcome::NoBoot, Vec::new()));
+            }
+        };
         let outcome = match &self.check {
             None => Outcome::Works,
             Some(script) => match check(&mut shell, &self.push, script) {
@@ -308,6 +318,7 @@ impl Bench<'_> {
             outcome != Outcome::NoBoot,
             "the test kernel does not come up even with nothing scrubbed"
         );
+        println!("  {outcome}");
         let differ: Vec<usize> = (0..self.regs.len())
             .filter(|&i| self.regs[i].differs(held[i]))
             .collect();
