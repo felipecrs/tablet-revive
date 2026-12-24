@@ -17,7 +17,7 @@ tablet-revive flash-boot boot.img --rollback stock-boot.img --dry-run   # add --
 tablet-revive shell --wait 120 'uname -r' # test kernel's shell: USB network, else serial
 tablet-revive push x.ko /dev/x.ko         # copy over the USB network, SHA-1 checked
 tablet-revive kexec zImage board.dtb      # start another kernel on the running one
-tablet-revive boot                        # build and run from RAM with fastboot boot; --card starts the SD card's system
+tablet-revive boot                        # build and run from RAM with fastboot boot; --card starts the SD card's system, --ram runs Cheip OS from RAM
 tablet-revive dev                         # rebuild in Docker and kexec
 tablet-revive scrub --check works.sh      # which register left by the bootloader or Android does a feature need
 tablet-revive android                     # back to Android, and wait until it has booted
@@ -93,7 +93,7 @@ Commands that use `adb` take `--serial`, else `ANDROID_SERIAL`, else the only de
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 
-`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot --ram` needs no card: it builds the postmarketOS image as `card --cheip` does (privileged Docker and the vendor's firmware), copies it into compressed RAM and switches to it. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
 
 `scrub` finds what a driver takes over from the bootloader or Android without saying so. It boots the test kernel from RAM with the registers of `scrub/registers.txt` at their reset values, written by the start stub before Linux starts, runs `--check` (a script for the test kernel, exit 0 means the feature works), and halves the set until only what the check needs is left. The first boot changes nothing and lists what Linux inherits; without `--check` it stops there. `--push FILE=/path` copies files before the check, `--dtb` boots another device tree, `--skip NAME` leaves a register alone. It ends in Android, with the registers that survive a reset (`keep`) as it found them. See the [M9S-Go's notes](../../devices/multilaser-m9s-go/mainline/README.md#inherited-state).
 
