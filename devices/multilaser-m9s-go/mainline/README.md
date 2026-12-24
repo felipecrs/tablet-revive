@@ -115,6 +115,8 @@ The image in `--rollback` has to be what Android needs: on this tablet that is t
 
 With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back (`cheip/files/a50.start`, once the USB network is up). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back. `flash-boot --mainline` does so by itself if the new image does not come up.
 
+The system cannot suspend to RAM: nothing has woken the tablet from it, so `a50.start` puts `/dev/null` over `/sys/power/state`. No Cheip program in `root.squashfs` names `/sys/power` and there is no elogind (checked 2026-12-24); the mask was tried in a container, not yet on the tablet.
+
 With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script, not tried), so a reset in the first minute lands in fastboot.
 
 Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`.
