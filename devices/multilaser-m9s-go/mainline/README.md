@@ -90,11 +90,11 @@ tablet-revive boot devices/multilaser-m9s-go/mainline --card
 
 ## Internal storage
 
-State on 2026-12-24. Run on the tablet, from RAM: the driver identified the chip, raised its clock to 150 MHz and started reading; the translation layer then sent an erase and a program, the gate refused both, and the library hung waiting for them. The stubs that answer it instead are built but have not run. Not run at all: comparing what Linux reads with what Android reads, the fall back to fastboot, the start from internal storage, and `flash-boot --test-kernel`. Not handled: the library asks for 1.8 V pins, which the glue ignores (pages still read).
+State on 2026-12-24. Run on the tablet, from RAM: the driver identified the chip, raised its clock to 150 MHz and started reading; the translation layer then sent an erase and a program, the gate refused both, and the library hung waiting for them. The stubs that answer it instead are built but have not run. Not run at all: comparing what Linux reads with what Android reads, the fall back to fastboot, the start from internal storage, and `flash-boot --mainline`. Not handled: the library asks for 1.8 V pins, which the glue ignores (pages still read).
 
 The NAND is a raw chip behind Allwinner's flash translation layer (FTL), which exists only as a closed library inside the stock kernel. Mainline reads it with that library: at build time `storage/delink.py` turns the copy in this tablet's own stock boot image back into a linkable object, and `patches/storage/` holds the GPL code around it, modelled on Allwinner's OS layer. Put the stock image at `$HOME/tablet-private/multilaser-m9s-go/boot.img` (or set `STOCK_BOOT`); without it the kernel builds without the driver. The extracted code is the vendor's and stays in the build tree.
 
-The disk cannot write the flash. Every command reaches the chip through one register, the library's pointer to it is replaced with a gate, and `delink.py` fails the build if the library reaches that register any other way. The gate passes what reads, identifies, resets or sets features, refuses other first and second commands, and refuses data going towards the chip except the four bytes of "set features". The FTL also wants to erase and write a little as it starts, so the library's function tables point those operations at stubs that report success and log the address. Linux sees the disk as read-only.
+The disk cannot write the flash. Every command reaches the chip through one register, the library's pointer to it is replaced with a gate, and `delink.py` fails the build on any other write through the controller's base address that it can follow. The gate passes what reads, identifies, resets or sets features, refuses other first and second commands, and refuses data going towards the chip except the four bytes of "set features". The FTL also wants to erase and write a little as it starts, so the library's function tables point those operations at stubs that report success and log the address. Linux sees the disk as read-only.
 
 ### Cheip from internal storage
 
@@ -102,17 +102,22 @@ The root is `root.squashfs`, a file on Android's `cache` partition, with a writa
 
 ```
 bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/a50/out/cheip/root.squashfs
-adb root && adb push <that file> /cache/root.squashfs                # from Android
+adb -s <serial> root && adb -s <serial> push <that file> /cache/root.squashfs   # from Android
 cd devices/multilaser-m9s-go
 tablet-revive boot --nand                  # try it from RAM
-tablet-revive boot --nand --fallback       # what goes into `boot`
+tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM
+tablet-revive android                      # flash from Android, so that the battery is checked
 tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
-tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --test-kernel --yes
+tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
 ```
 
 The image in `--rollback` has to be what Android needs: on this tablet that is the patched boot image in `boot`, not the stock one. Without this tool, `fastboot flash boot <image>` does the same from fastboot; from the running system, `tablet-revive shell 'devmem 0x07000118 32 0x5f && devmem 0x7fffff04 32 2 && devmem 0x7fffff00 32 0x44414544'` gets it there.
 
-With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back (`cheip/files/a50.start`, once the USB network is up). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back. `flash-boot --test-kernel` does so by itself if the new image does not come up.
+With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back (`cheip/files/a50.start`, once the USB network is up). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back. `flash-boot --mainline` does so by itself if the new image does not come up.
+
+With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script, not tried), so a reset in the first minute lands in fastboot.
+
+Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`.
 
 ### Writing
 

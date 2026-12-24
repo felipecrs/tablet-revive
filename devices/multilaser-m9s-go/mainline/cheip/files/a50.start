@@ -5,8 +5,9 @@
 # only once the USB network is up: a system nobody can reach goes back to Android by itself.
 (
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
-	if grep -q 'lowerdir=/rom' /proc/mounts; then
-		# started from internal storage: up, so no deadline, and a reset starts it again
+	if [ "$(($(devmem 0x07000118 32)))" -eq 95 ]; then
+		# started by a stub that asks for fastboot (0x5f) on the next reset, for a kernel in
+		# `boot`: up, so take that back and drop the deadline
 		devmem 0x7fffff00 32 0 && devmem 0x7fffff08 32 0 && devmem 0x07000118 32 0
 	else
 		devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544

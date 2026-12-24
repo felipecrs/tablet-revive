@@ -299,10 +299,10 @@ enum Cmd {
         /// Refuse to flash below this battery percentage
         #[arg(long, default_value_t = 50)]
         min_battery: u8,
-        /// The image is a test kernel (`boot --nand --fallback`, then `pack-boot`): wait for its
-        /// shell instead of Android, and put the rollback image back if it ends in fastboot
+        /// The image holds a mainline kernel built with `boot --fallback`: wait for its system to
+        /// come up instead of Android, and put the rollback image back if it ends in fastboot
         #[arg(long)]
-        test_kernel: bool,
+        mainline: bool,
         /// Check everything and print the plan, change nothing
         #[arg(long)]
         dry_run: bool,
@@ -825,7 +825,7 @@ fn run(cli: Cli) -> Result<()> {
             partition,
             serial,
             min_battery,
-            test_kernel,
+            mainline,
             dry_run,
             yes,
         } => device::flash_boot(&device::FlashBoot {
@@ -835,7 +835,7 @@ fn run(cli: Cli) -> Result<()> {
             rollback: &rollback,
             partition: &partition,
             min_battery,
-            test_kernel,
+            mainline,
             dry_run,
             yes,
         }),

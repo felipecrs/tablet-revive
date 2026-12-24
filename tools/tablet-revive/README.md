@@ -17,7 +17,7 @@ tablet-revive flash-boot boot.img --rollback stock-boot.img --dry-run   # add --
 tablet-revive shell --wait 120 'uname -r' # test kernel's shell: USB network, else serial
 tablet-revive push x.ko /dev/x.ko         # copy over the USB network, SHA-1 checked
 tablet-revive kexec zImage board.dtb      # start another kernel on the running one
-tablet-revive boot                        # build and run from RAM with fastboot boot; --card starts the SD card's system
+tablet-revive boot                        # build and run from RAM with fastboot boot; --card or --nand starts a whole system
 tablet-revive dev                         # rebuild in Docker and kexec
 tablet-revive android                     # back to Android, and wait until it has booted
 tablet-revive ask 'Press power' --until key   # show it on the tablet's screen, wait for it
@@ -77,7 +77,9 @@ Commands that use `adb` take `--serial`, else `ANDROID_SERIAL`, else the only de
 
 `ask` is for a step that needs hands: it writes the instruction on the tablet's screen with the test kernel's console, and ends at the first touch (`--until touch`, the default) or hardware button (`--until key`), or exits with status 2 after `--timeout` seconds. It is for the test environment: a graphical system on the card, such as Cheip OS, is likely to cover the message (not looked at).
 
-`flash-boot` needs `adb` and `fastboot` on `PATH`. It checks both images, adb state and battery (at least 50% by default), then reboots to fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes, continues, and waits for Android and `sys.boot_completed`. It prints the rollback command at every failure and refuses to flash without `--yes`.
+`flash-boot` needs `adb` and `fastboot` on `PATH`. It checks both images and, from Android, the battery (at least 50% by default; from fastboot or the mainline kernel there is none to read, so it needs `--min-battery 0`). It then gets the tablet into fastboot, waits for the USB id and for `fastboot getvar product` to answer, flashes, continues, and waits for Android and `sys.boot_completed`. It prints the rollback command at every failure and refuses to flash without `--yes`.
+
+`flash-boot --mainline` is for an image with a kernel built by `boot --fallback`, and refuses any other: it waits until the mainline system has cleared the bootloader's fastboot flag, and puts the rollback image back if the tablet ends in fastboot instead. Not yet run on a tablet (2026-12-24).
 
 `backup` and `restore` need root (`su 0`, as on a userdebug image). `backup` stops the app for a few seconds, archives its data on the tablet, pulls it and checks it is complete; the default package is Fully Kiosk Browser. `restore` installs the apk if it is missing, makes the app device owner again (`dpm set-device-owner`, which needs one user and no accounts), replaces the app's data with the backup's and relabels it for SELinux. `--wifi` also saves and restores the Wi-Fi settings, which hold the password.
 
@@ -91,7 +93,7 @@ Commands that use `adb` take `--serial`, else `ANDROID_SERIAL`, else the only de
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 
-`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot --nand` hands over to the root on internal storage, `--fallback` builds the variant for the `boot` partition, and `--kernel` runs a prebuilt kernel as it is. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
 
 A command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` report each step, all on stderr.
 
