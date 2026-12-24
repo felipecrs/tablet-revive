@@ -394,7 +394,8 @@ What should wake it, read from the sources and not seen to work:
 
 ### Before trying again
 
-- Have someone at the tablet.
+- Have someone at the tablet. Without the driver, `mem` and `freeze` in `/sys/power/state` still suspend to idle (`CONFIG_SUSPEND=y`), with the watchdog stopped and no wake ever tried. Nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24).
+- Turn `CONFIG_SUN8I_A50_STANDBY` on in `a50.config`.
 - Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
 - `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
 - The second watchdog, `R_WDOG` (`0x07020400`), is unknown to Linux and stays armed. It has not been shown to reset anything.
@@ -541,7 +542,7 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 ## Camera (2026-12-24)
 
-`patches/camera/`, `camera/`. The sensor is found and powered and the drivers register, but no frame arrives yet.
+`patches/camera/`, `camera/`. The sensor is found and powered, but no frame arrives yet.
 
 The board's device tree leaves the receiver and the capture block (`&mipi_csi2`, `&csi`) disabled: the receiver locks its module clock and that clock's parent PLL when it probes (`clk_set_rate_exclusive`), and the parent could be the video engine's or the display's (read in the source on 2026-12-24, not observed). Before enabling them, keep `csi-top` off `pll-ve` and off the display's PLL.
 
@@ -595,6 +596,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | screen rotation in Cheip (`iio-sensor-proxy`), cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | drivers probe and power the sensor, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
+| 11 | Rear camera GC030A on MIPI CSI-2 | the sensor probes and is powered, no frame yet, receiver left disabled (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
 
 Newer Android is a separate path; see the device README.
