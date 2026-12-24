@@ -25,7 +25,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
-| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | raw 640×480 frames at 30 fps on the tablet (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -590,7 +590,7 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 ## Camera (2026-12-24)
 
-`patches/camera/`, `camera/`. The sensor is found and powered, but no frame arrives yet.
+`patches/camera/`, `camera/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps. Nothing turns that into a picture yet: the ISP is unused.
 
 The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
 
@@ -605,17 +605,19 @@ Both use the master clock on PE0 (24 MHz), the bus on PE1/PE2 and the same suppl
 
 `sun6i-csi` does not drive the A50's capture block, which Allwinner calls CSIC, so `sun8i-a50-csi` is a new driver: one parser and one DMA channel write raw Bayer straight to memory, and the ISP and scalers stay unused. The MIPI CSI-2 receiver is the A83T's, and on the A50 the vendor driver adds three writes to it.
 
-Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`:
+Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`. That restarts the SoC through the bootloader without cutting power. The three camera rails were at 700 mV, their lowest setting, when the kernel started.
 
 - The rear sensor answers its chip ID, and the sensor, the receiver and the video node register.
+- 30 of 30 frames arrive at 30.08 fps, both with the sensor's test pattern and live.
+- The live frames were nearly black: mean 9 to 14 of 1023 at the longest exposure, 0 at exposure 6. No picture was saved or looked at.
 - The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
-- While streaming, the master clock runs at 24 MHz, the CSI module clock at 297 MHz and the MBUS gate at 400 MHz.
+- While streaming, the master clock runs at 24 MHz, the CSI module clock at 300 MHz and the MBUS gate at 400 MHz.
 - With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
-- With the A83T's receiver setup alone, streaming starts but the capture interrupt never fires, with the sensor's test pattern or without.
+- The A83T's receiver setup alone is not enough: with it, streaming started and the capture interrupt never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
-Not tested: the three added receiver writes, so no frame yet. The tablet was down when they were ready.
+Not tested: the gain control, unbinding and rebinding the receiver, and capture while the display or the video engine is busy.
 
-The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`). Built, not run.
+The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`).
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
@@ -644,6 +646,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | Cheip's auto-rotate on the tablet itself (checked in QEMU), cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | the sensor probes and is powered, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
+| 11 | Rear camera GC030A on MIPI CSI-2 | raw frames at 30 fps (2026-12-24), see [Camera](#camera-2026-12-24) | turn the raw Bayer into a picture for Cheip |
 
 Newer Android is a separate path; see the device README.
