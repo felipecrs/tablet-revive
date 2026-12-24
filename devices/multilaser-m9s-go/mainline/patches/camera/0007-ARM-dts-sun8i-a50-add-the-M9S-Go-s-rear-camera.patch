@@ -57,7 +57,7 @@ index eb47d2961..a0a624922 100644
 +};
 +
 +&csi {
-+	status = "disabled";
++	status = "okay";
 +};
 +
 +&i2c2 {
@@ -91,7 +91,7 @@ index eb47d2961..a0a624922 100644
 +};
 +
 +&mipi_csi2 {
-+	status = "disabled";
++	status = "okay";
 +};
 +
 +&mipi_csi2_in {
