@@ -79,7 +79,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet checked on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet checked on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine. Without a working card, `boot --ram` runs the same system from RAM.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
