@@ -528,9 +528,9 @@ At the driver's default of 1 Hz, one reading of the three axes takes 6 s, becaus
 
 Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, and a release that reads it has to mirror its side orientations to match: check rotation again after upgrading Cheip.
 
-Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz.
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for upright and both sides and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz.
 
-On the tablet at 100 Hz (2026-12-24), the person holding it reported that the screen turns for upright and both sides. Upside down it stays as it is: the shell treats that as upright on purpose (`orientation()` in its `ctl_rotate.rs`), though the sensor reports it (y -996, against +1016 upright). A Cheip shell built from its main branch and patched to turn a tablet upside down followed all four ways, and a tap upside down opened the icon touched (2026-12-24, held by hand). The released shell the image installs does not have the patch.
+On the tablet at 100 Hz (2026-12-24), the person holding it reported that the screen turns for upright and both sides. Upside down it does not flip: the shell treats that as upright on purpose (`orientation()` in its `ctl_rotate.rs`), though the sensor reports it (y -996, against +1016 upright). A Cheip shell built from its main branch and patched to turn a tablet upside down followed all four ways, and a tap upside down opened the icon touched (2026-12-24, held by hand). The released shell the image installs does not have the patch.
 
 ## Bluetooth
 

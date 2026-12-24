@@ -85,7 +85,7 @@ The cost: any local program can now make its own user namespace and hold `CAP_NE
 
 These options change the kernel's module versions, so a card written without them boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
 
-Checked on 2026-12-24, with the browser started from a root shell:
+Checked on 2026-12-24 (in the first two, with the browser started from a root shell):
 
 - On the tablet with the old kernel, it failed as above. With only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` added, it was still running after 76 s. That turns WebKit's sandbox off, so it was only a test.
 - In QEMU, with a kernel for its `virt` machine built from the same tree and config, it ran for 6 minutes with the sandbox on, its test page counting up the whole time. With `/proc/sys/user/max_user_namespaces` then set to 0, it aborted the same way.
