@@ -11,8 +11,9 @@ writes the whole ENABLE words, at probe and again on suspend and
 shutdown, which would take those away from the firmware.
 
 For the A50, only set the NMI bit, with a read-modify-write: in MASK,
-because the firmware has no handler for the NMI, and in ENABLE, which
-gates the GIC line. Wakeup sources other than the NMI are refused.
+which keeps the firmware's own handler for the NMI from running, and in
+ENABLE, which gates the GIC line. Wakeup sources other than the NMI are
+refused.
 
 On a Multilaser M9S-Go, a PMIC timer interrupt reaches GIC SPI 84 with
 both bits set, and clearing ENABLE bit 0 takes it away.
@@ -89,7 +90,7 @@ index 23251831c..b139a39a4 100644
  	int i;
  
 +	if (shared_with_scp) {
-+		/* The SCP has no handler for the NMI: mask it there, route it to the GIC. */
++		/* Hide the NMI from the SCP's handler for it, and route it to the GIC. */
 +		sun6i_r_intc_set_nmi_bit(SUN6I_IRQ_MASK(0));
 +		sun6i_r_intc_set_nmi_bit(SUN6I_IRQ_ENABLE(0));
 +		return;

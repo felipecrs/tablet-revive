@@ -14,7 +14,7 @@ wired on a known board, so only bit 0 is set.
 
 The module clock runs at the vendor's 300 MHz on the A50.
 
-Not yet tested on the tablet.
+With the three writes, the M9S-Go's camera delivers 640x480 at 30 fps.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
