@@ -464,11 +464,13 @@ Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GS
 | H.264, decode only | 79 fps, 34 % | 34 fps, 322 % (`ffmpeg`, 4 threads) |
 | HEVC, decode only | 120 fps, 42 % | 17 fps, 257 % (`ffmpeg`, 4 threads) |
 | H.264 to the screen, at 30 fps (`playbin`, `kmssink`) | 28 fps, 12 % | 27 fps, 233 % |
-| H.264 through the pipeline of Cheip's player, at 30 fps | **2.4 fps**, 100 % | 18 fps, 258 % |
+| H.264 through `videoconvert ! videoscale` to RGBA 1024 wide, as Cheip's player does (it scales to at most 720), at 30 fps | **2.4 fps**, 100 % | 18 fps, 258 % |
 
 ### Apps
 
-- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower: it converts every frame to RGBA on the CPU, and the engine's frames are in uncached memory (the likely cause, not yet proven). GStreamer does not ask for cached ones. The Cheip image therefore keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)).
+- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower, so the Cheip image keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)).
+- Why: its video sink is `videoconvert ! videoscale` to RGBA, at most 720 wide (`shell/src/media.rs` in cheip-os), so one core converts every pixel of the full frame before scaling. GStreamer's `v4l2codecs` hands over the decoder's own buffer without copying it, and that buffer is uncached DMA memory. That this is what costs the time is likely, not yet proven.
+- Ways out, none measured on the tablet yet (`decode-test.sh cheip`): cached buffers from `cedrus` (userspace has to ask for them and GStreamer does not, so the kernel would have to force them), or a change in Cheip, to scale before converting or to pass the frames to the GPU with `glupload` and give Slint the GL texture.
 - A player that hands the frames to the display, as `kmssink` does, gets the whole gain.
 - mpv and FFmpeg cannot use it yet: V4L2 request decoding is still unmerged ([FFmpeg 20847](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847), [mpv 14690](https://github.com/mpv-player/mpv/pull/14690)).
 - Cheip's browser (WebKitGTK) passes the video devices into its sandbox (read in `BubblewrapLauncher.cpp`); decoding there was not tried, and it probably inherits the player's setting.
@@ -480,10 +482,10 @@ Not checked: the Cheip image itself with the engine or with the setting above (t
 ```
 bash devices/multilaser-m9s-go/mainline/video/build.sh   # in Linux or WSL: $HOME/a50/out/video.tar.gz
 tablet-revive boot devices/multilaser-m9s-go/mainline
-tablet-revive shell 'mkdir /video && mount -t tmpfs -o size=700m tmpfs /video'
+tablet-revive shell 'mkdir /video && mount -t tmpfs -o size=800m tmpfs /video'
 tablet-revive push <path to video.tar.gz> /video/video.tar.gz
 tablet-revive shell --timeout 600 'cd /video && gzip -dc video.tar.gz | tar -xf - && rm video.tar.gz && mkdir -p dev sys proc tmp && mount -o bind /dev dev && mount -o bind /sys sys && mount -t proc proc proc && mount -t tmpfs tmpfs tmp'
-tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check'   # or speed, or play
+tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check'   # or speed, play, cheip
 ```
 
 ## What is missing for Cheip OS, in order

@@ -45,6 +45,7 @@ done
 mkdir -p long
 cd long
 clip h264_1920x1080.h264 300 -c:v libx264 -preset medium -profile:v high -b:v 8M
+clip h264_1280x720.h264 300 -c:v libx264 -preset medium -profile:v high -b:v 4M
 clip hevc_1920x1080.h265 300 -c:v libx265 -preset medium -b:v 6M -x265-params log-level=error
 # in a container, as apps meet it
 ffmpeg -hide_banner -loglevel error -y -r 30 -i h264_1920x1080.h264 -c copy app.mp4

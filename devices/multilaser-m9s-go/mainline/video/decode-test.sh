@@ -2,6 +2,8 @@
 # Runs on the tablet inside the test userland (see build.sh):
 #   decode-test.sh check [file...]   decode through the video engine and compare with software
 #   decode-test.sh speed             frames per second and CPU use, engine against software
+#   decode-test.sh play              GStreamer's playbin, to the screen and as Cheip OS does it
+#   decode-test.sh cheip             what Cheip OS does to each frame, and what could replace it
 set -u
 # the tablet's test shell has no /usr in its PATH, and chroot keeps it
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -87,18 +89,42 @@ speed() {
 }
 
 # What apps get: GStreamer's playbin picks the decoder itself. "screen" hands the engine's buffers to
-# the display engine; "cheip" converts to RGBA at the panel's width in software, as Cheip OS's
-# player does (cheip-os shell/src/media.rs). Both at the clip's own 30 frames/s.
+# the display engine; "cheip" converts to RGBA, at most 720 wide, in software, as Cheip OS's
+# player does (cheip-os shell/src/media.rs and ctl_files.rs). Both at the clip's own 30 frames/s.
 play() {
 	uri=file://$PWD/long/app.mp4
 	for sink in "screen:kmssink driver-name=sun4i-drm" \
-		"cheip:videoconvert ! videoscale ! video/x-raw,format=RGBA,width=1024,pixel-aspect-ratio=1/1 ! fakesink sync=true"; do
+		"cheip:videoconvert ! videoscale ! video/x-raw,format=RGBA,width=720,pixel-aspect-ratio=1/1 ! fakesink sync=true"; do
 		name=${sink%%:*}
 		run "playbin $name" 300 gst-launch-1.0 -v playbin uri="$uri" "video-sink=${sink#*:}" audio-sink=fakesink
 		grep -oiE 'v4l2sl[a-z0-9]*dec|openh264dec|avdec_[a-z0-9]+' /tmp/out | sort -u | head -3
 		run "playbin $name, software" 300 env GST_PLUGIN_FEATURE_RANK=v4l2slh264dec:NONE \
 			gst-launch-1.0 -v playbin uri="$uri" "video-sink=${sink#*:}" audio-sink=fakesink
 		grep -oiE 'v4l2sl[a-z0-9]*dec|openh264dec|avdec_[a-z0-9]+' /tmp/out | sort -u | head -3
+	done
+}
+
+# The first 150 frames as fast as they go. Cheip converts the whole picture and then scales it
+# (videoconvert ! videoscale). The other paths scale first, or use the GPU: with the frames coming
+# back to the CPU, as a small change to Cheip would need, or staying there.
+cheip() {
+	# GStreamer's GL needs to be told there is no window system, and which card is the screen
+	for card in /sys/class/drm/card?; do
+		case $(readlink -f "$card/device/driver") in */sun4i-drm) export GST_GL_GBM_DRM_DEVICE="/dev/dri/${card##*/}" ;; esac
+	done
+	export GST_GL_PLATFORM=egl GST_GL_API=gles2 GST_GL_WINDOW=gbm
+	rgba='video/x-raw,format=RGBA,width=720,pixel-aspect-ratio=1/1'
+	gpu='glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width=720,pixel-aspect-ratio=1/1'
+	for file in long/h264_1280x720.h264 long/h264_1920x1080.h264; do
+		for path in "software:avdec_h264 ! videoconvert ! videoscale ! $rgba" \
+			"engine:v4l2slh264dec ! videoconvert ! videoscale ! $rgba" \
+			"engine, scale first:v4l2slh264dec ! videoscale ! video/x-raw,width=720,pixel-aspect-ratio=1/1 ! videoconvert ! $rgba" \
+			"engine, GPU and back:v4l2slh264dec ! $gpu ! gldownload ! $rgba" \
+			"engine, GPU only:v4l2slh264dec ! $gpu"; do
+			# shellcheck disable=SC2086
+			run "$file ${path%%:*}" 150 gst-launch-1.0 -v filesrc location="$file" ! h264parse ! identity eos-after=151 ! ${path#*:} ! fakesink sync=false
+			case $path in *glupload*) echo "  frames reach the GPU as DMABuf: $(grep -c 'glupload.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)" ;; esac
+		done
 	done
 }
 

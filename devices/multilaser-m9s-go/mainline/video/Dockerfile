@@ -5,10 +5,10 @@ FROM alpine:3.25.1 AS build
 RUN apk add --arch armv7 --root /rootfs --initdb --no-scripts --keys-dir /usr/share/apk/keys/armv7 \
 		-X https://dl-cdn.alpinelinux.org/alpine/v3.25/main \
 		-X https://dl-cdn.alpinelinux.org/alpine/v3.25/community \
-		alpine-baselayout busybox ffmpeg gstreamer-tools gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav v4l-utils \
+		alpine-baselayout busybox ffmpeg gstreamer-tools gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav v4l-utils mesa-dri-gallium mesa-egl mesa-gbm \
 	&& busybox --list-full | while read -r p; do [ -e "/rootfs/$p" ] || ln -s /bin/busybox "/rootfs/$p"; done
-# it all sits in the tablet's RAM: drop what the test never loads (GPU drivers, voices)
-RUN rm -rf /rootfs/usr/lib/libLLVM* /rootfs/usr/lib/libgallium* /rootfs/usr/lib/libflite* /rootfs/var/cache/apk
+# it all sits in the tablet's RAM: drop what the test never loads (voices)
+RUN rm -rf /rootfs/usr/lib/libflite* /rootfs/var/cache/apk
 RUN apk add --no-cache ffmpeg
 COPY streams.sh /
 RUN sh /streams.sh /rootfs/streams
