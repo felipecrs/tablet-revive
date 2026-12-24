@@ -491,6 +491,8 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 `patches/camera/`, `camera/`. The sensor is found and powered and the drivers register, but no frame arrives yet.
 
+The board's device tree leaves the receiver and the capture block (`&mipi_csi2`, `&csi`) disabled: the receiver locks its module clock and that clock's parent PLL when it probes (`clk_set_rate_exclusive`), and the parent could be the video engine's or the display's (read in the source on 2026-12-24, not observed). Before enabling them, keep `csi-top` off `pll-ve` and off the display's PLL.
+
 The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
 
 | | Rear (`sensor1`) | Front (`sensor0`) |
@@ -516,7 +518,7 @@ Not tested: the three added receiver writes, so no frame yet. The tablet was dow
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
-To test, build the capture program in WSL or Linux, from this folder, then boot and run it:
+To test, set `status = "okay"` on those two nodes, build the capture program in WSL or Linux, from this folder, then boot and run it:
 
 ```
 bash docker.sh arm-linux-gnueabihf-gcc -O2 -Wall -static camera/capture.c -o $HOME/a50/out/capture
