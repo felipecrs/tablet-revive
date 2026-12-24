@@ -1,0 +1,73 @@
+From 7bec6a74a382154d73b03e47d0eb11b564425e1c Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 14:49:49 -0300
+Subject: [PATCH] irqchip/sun6i-r: take the A50's NMI back when it is lost
+
+On a Multilaser M9S-Go the PMIC's interrupt stopped arriving: the power
+key gave no input event, ENABLE read 0x4 (the SCP's timer only) and
+setting bit 0 delivered the latched press.
+
+Which write clears it is not known. The SCP firmware has a handler for
+the NMI, which disables it until a message from the ARM side turns it
+back on, and Linux sends none. MASK keeps the handler from running, so
+either MASK was cleared too, or ENABLE alone was written from outside.
+
+Check both bits once a second, put them back and log what they read,
+which tells the two apart.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/irqchip/irq-sun6i-r.c | 30 ++++++++++++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/drivers/irqchip/irq-sun6i-r.c b/drivers/irqchip/irq-sun6i-r.c
+index ace93c005..a1977812a 100644
+--- a/drivers/irqchip/irq-sun6i-r.c
++++ b/drivers/irqchip/irq-sun6i-r.c
+@@ -48,6 +48,7 @@
+ #include <linux/of_address.h>
+ #include <linux/of_irq.h>
+ #include <linux/syscore_ops.h>
++#include <linux/workqueue.h>
+ 
+ #include <dt-bindings/interrupt-controller/arm-gic.h>
+ 
+@@ -328,6 +329,35 @@ static void sun6i_r_intc_resume(void *data)
+ 		writel_relaxed(0, base + SUN6I_IRQ_ENABLE(i));
+ }
+ 
++/*
++ * On the A50 something can turn the NMI off under Linux, and then the power key, the charger and
++ * the battery stop interrupting for good. Look once a second and take it back.
++ * TODO: remove once the write that does it is found and stopped.
++ */
++static void sun6i_r_intc_check_nmi(struct work_struct *work)
++{
++	u32 enable = readl_relaxed(base + SUN6I_IRQ_ENABLE(0));
++	u32 mask = readl_relaxed(base + SUN6I_IRQ_MASK(0));
++
++	if (!(enable & mask & SUN6I_NMI_BIT)) {
++		pr_warn("irq-sun6i-r: NMI lost (ENABLE %#x, MASK %#x), taking it back\n",
++			enable, mask);
++		sun6i_r_intc_resume(NULL);
++	}
++	schedule_delayed_work(to_delayed_work(work), HZ);
++}
++
++static DECLARE_DELAYED_WORK(sun6i_r_intc_nmi_work, sun6i_r_intc_check_nmi);
++
++/* The irqchip is set up before timers work, so start the checks later. */
++static int __init sun6i_r_intc_watch_nmi(void)
++{
++	if (shared_with_scp)
++		schedule_delayed_work(&sun6i_r_intc_nmi_work, HZ);
++	return 0;
++}
++late_initcall(sun6i_r_intc_watch_nmi);
++
+ static void sun6i_r_intc_shutdown(void *data)
+ {
+ 	/* At shutdown the SCP takes no wake event: leave the NMI masked there. */
+-- 
+2.56.1
+
