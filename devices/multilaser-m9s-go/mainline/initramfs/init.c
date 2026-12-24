@@ -9,6 +9,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <signal.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -403,6 +404,42 @@ static void shell_on_gadget(void)
 	}
 }
 
+// Hand over to the root filesystem mounted on /newroot. Returns only if that fails.
+static void switch_to_newroot(void)
+{
+	mount("/dev", "/newroot/dev", NULL, MS_MOVE, NULL);
+	mount("/proc", "/newroot/proc", NULL, MS_MOVE, NULL);
+	mount("/sys", "/newroot/sys", NULL, MS_MOVE, NULL);
+	execl("/bin/busybox", "switch_root", "/newroot", "/sbin/init", (char *)NULL);
+	say("switch_root: %s", strerror(errno));
+}
+
+// Sleep, and hand over once the PC has loaded a system into RAM (`tablet-revive boot --ram`): it
+// mounts it on /newroot and then makes /switch.
+static void nap(int seconds)
+{
+	struct stat st;
+
+	while (seconds-- > 0) {
+		if (!stat("/switch", &st)) {
+			unlink("/switch");
+			say("switching to the root in RAM");
+			kill(-1, SIGKILL); // the shells and the DHCP server: the system starts its own
+			while (wait(NULL) > 0)
+				;
+			// a usb0 left configured keeps the new system from setting it up
+			if (!fork()) {
+				execl("/bin/busybox", "sh", "-c",
+					"ip addr flush dev usb0; ifconfig usb0 down", (char *)NULL);
+				_exit(1);
+			}
+			wait(NULL);
+			switch_to_newroot();
+		}
+		sleep(1);
+	}
+}
+
 // Hand over to the root filesystem on the SD card, if it has one. Returns if there is none.
 static void card_root(void)
 {
@@ -425,11 +462,7 @@ static void card_root(void)
 		return;
 	}
 	say("switching to the root on the SD card");
-	mount("/dev", "/newroot/dev", NULL, MS_MOVE, NULL);
-	mount("/proc", "/newroot/proc", NULL, MS_MOVE, NULL);
-	mount("/sys", "/newroot/sys", NULL, MS_MOVE, NULL);
-	execl("/bin/busybox", "switch_root", "/newroot", "/sbin/init", (char *)NULL);
-	say("switch_root: %s", strerror(errno));
+	switch_to_newroot();
 }
 
 int main(void)
@@ -455,14 +488,14 @@ int main(void)
 	network_up();
 
 	show_screen();
-	sleep(LOG_SECONDS);
+	nap(LOG_SECONDS);
 	on_screen = 0;
 	page_system();
 	page_devices();
 	page_clocks();
 	page_irq();
 	on_screen = 1;
-	sleep(BOOT_SECONDS - LOG_SECONDS);
+	nap(BOOT_SECONDS - LOG_SECONDS);
 	say("rebooting");
 	sync();
 	reboot(RB_AUTOBOOT);

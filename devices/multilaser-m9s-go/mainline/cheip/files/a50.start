@@ -24,6 +24,13 @@ mix 'Right ADC Mixer Mic2 Capture Switch' on
 mix 'AIF1 Data Digital ADC Capture Switch' on,on
 mix 'AIF1 AD0 Stereo Capture Route' 'Reverse Stereo'
 
+# Screen rotation: Cheip reads the accelerometer's files itself and turns after three matching
+# readings. At the driver's default of 1 Hz a reading takes 6 s, so the tablet had to be held still
+# for about 20 s (../README.md "Volume keys and accelerometer"). At 100 Hz it takes 0.1 s.
+for a in /sys/bus/iio/devices/iio:device*/in_accel_x_raw; do
+	[ -e "$a" ] && echo 100 >"${a%/*}/sampling_frequency"
+done
+
 # Clock: Cheip sets it from the network when there is one, and the kernel reads the RTC at boot,
 # but nothing writes the RTC back until a clean shutdown. 2026 is Cheip's own "clock is set" test.
 while sleep 60; do [ "$(date +%Y)" -ge 2026 ] && hwclock -w; done &
