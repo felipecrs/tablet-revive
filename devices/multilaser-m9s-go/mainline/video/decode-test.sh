@@ -104,10 +104,11 @@ play() {
 	done
 }
 
-# The first 150 frames as fast as they go. Cheip converts the whole picture and then scales it
+# The first 150 frames (FRAMES) as fast as they go. Cheip converts the whole picture and then scales it
 # (videoconvert ! videoscale). The other paths scale first, or use the GPU: with the frames coming
 # back to the CPU, as a small change to Cheip would need, or staying there.
 cheip() {
+	n=${FRAMES:-150}
 	# GStreamer's GL needs to be told there is no window system, and which card is the screen
 	for card in /sys/class/drm/card?; do
 		case $(readlink -f "$card/device/driver") in */sun4i-drm) export GST_GL_GBM_DRM_DEVICE="/dev/dri/${card##*/}" ;; esac
@@ -122,11 +123,14 @@ cheip() {
 	for file in long/h264_1280x720.h264 long/h264_1920x1080.h264; do
 		for path in "software:avdec_h264 ! videoconvert ! videoscale ! $rgba" \
 			"engine:v4l2slh264dec ! videoconvert ! videoscale ! $rgba" \
+			"engine, linear NV12:v4l2slh264dec ! video/x-raw,format=NV12 ! videoconvert ! videoscale ! $rgba" \
 			"engine, scale first:v4l2slh264dec ! videoscale ! video/x-raw,width=720,pixel-aspect-ratio=1/1 ! videoconvert ! $rgba" \
 			"engine, GPU and back:v4l2slh264dec ! $gpu ! gldownload ! $rgba" \
 			"engine, GPU only:v4l2slh264dec ! $gpu"; do
 			# shellcheck disable=SC2086
-			run "$file ${path%%:*}" 150 gst-launch-1.0 -v filesrc location="$file" ! h264parse ! identity eos-after=151 ! ${path#*:} ! fakesink sync=false
+			run "$file ${path%%:*}" "$n" gst-launch-1.0 -v filesrc location="$file" ! h264parse ! identity eos-after=$((n + 1)) ! ${path#*:} ! fakesink sync=false
+			# the layout the decoder was asked for: NV12_32L32 is the engine's tiled one
+			case $path in *v4l2sl*) echo "  decoder output: $(grep -m1 'v4l2slh264dec[0-9]*.GstPad:src: caps' /tmp/out | grep -oE '(drm-)?format=.string.[^,;]*' | tr '\n' ' ')" ;; esac
 			case $path in *glupload*) echo "  frames reach the GPU as DMABuf: $(grep -c 'glupload.*sink: caps = video/x-raw(memory:DMABuf)' /tmp/out) line(s)" ;; esac
 		done
 	done
