@@ -181,6 +181,9 @@ fn writes(regs: &[Reg], scrubbed: &[usize], originals: &BTreeMap<u32, u32>) -> V
         .collect()
 }
 
+/// Whether `part` breaks the check or the boot. A check can fail by chance (the XR829 sometimes
+/// misses its start), so a failure counts only if a second boot fails too: a single miss on a set
+/// without the culprit would send `ddmin` through all of its subsets.
 fn fails(
     seen: &mut HashMap<Vec<usize>, Outcome>,
     boot: &mut impl FnMut(&[usize]) -> Result<Outcome>,
@@ -189,7 +192,10 @@ fn fails(
     let outcome = match seen.get(part) {
         Some(&outcome) => outcome,
         None => {
-            let outcome = boot(part)?;
+            let mut outcome = boot(part)?;
+            if outcome != Outcome::Works {
+                outcome = boot(part)?;
+            }
             seen.insert(part.to_vec(), outcome);
             outcome
         }
@@ -198,8 +204,7 @@ fn fails(
 }
 
 /// Names what in `set` breaks the check or the boot: each group `ddmin` finds goes to `report` and
-/// is left out, until the rest works or nothing is left. Returns that rest. No set is booted twice,
-/// except a found one: a check can fail by chance (the XR829 sometimes misses its start).
+/// is left out, until the rest works or nothing is left. Returns that rest.
 fn culprits(
     mut set: Vec<usize>,
     mut boot: impl FnMut(&[usize]) -> Result<Outcome>,
@@ -208,13 +213,8 @@ fn culprits(
     let mut seen = HashMap::new();
     while !set.is_empty() && fails(&mut seen, &mut boot, &set)? {
         let found = ddmin(set.clone(), |part| fails(&mut seen, &mut boot, part))?;
-        seen.remove(&found);
-        if fails(&mut seen, &mut boot, &found)? {
-            report(&found, seen[&found]);
-            set.retain(|i| !found.contains(i));
-        } else {
-            println!("it worked this time, so that failure was chance: searching again");
-        }
+        report(&found, seen[&found]);
+        set.retain(|i| !found.contains(i));
     }
     Ok(set)
 }
@@ -259,6 +259,13 @@ fn test_shell(device: &Profile) -> Result<Option<Shell>> {
     Ok(None)
 }
 
+/// Starts the test kernel in `image` from wherever the tablet is; `None` when it does not come up.
+fn start(device: &Profile, serial: Option<&str>, image: &Path) -> Result<Option<Shell>> {
+    ramboot::to_fastboot(device, serial)?;
+    ramboot::boot(image, device.soc()?.kernel_load)?;
+    test_shell(device)
+}
+
 /// Reads the stub's snapshot, at the start of the RAM the test kernel leaves alone (8 KiB, with the
 /// deadline's mailbox at its end).
 fn snapshot(shell: &mut Shell, mailbox: u32, nonce: u32, count: usize) -> Result<Vec<u32>> {
@@ -294,11 +301,18 @@ impl Bench<'_> {
             &file,
             image(&self.stub, &self.zimage, &self.dtb, nonce, &writes)?,
         )?;
-        ramboot::to_fastboot(device, self.s.serial)?;
         // until the shell confirms it; without saved values, nothing has been written yet
         self.restored = self.originals.is_empty();
-        ramboot::boot(&file, device.soc()?.kernel_load)?;
-        let Some(mut shell) = test_shell(device)? else {
+        let shell = match start(device, self.s.serial, &file) {
+            Ok(shell) => shell,
+            // once more, so that one USB hiccup does not cost the whole search
+            Err(e) => {
+                println!("  {e:#}: trying that boot again");
+                self.recover()?;
+                start(device, self.s.serial, &file)?
+            }
+        };
+        let Some(mut shell) = shell else {
             println!("  no test kernel: waiting for Android");
             self.recover()?;
             return Ok((Outcome::NoBoot, Vec::new()));
@@ -638,11 +652,12 @@ mod tests {
 
     #[test]
     fn a_chance_failure_is_not_reported_and_what_stops_the_boot_is_set_aside() {
-        let (mut flaked, mut found) = (false, Vec::new());
+        let (mut flaked, mut boots, mut found) = (false, 0, Vec::new());
         // 7 stops the kernel, 3 breaks the feature, and one boot without either fails by chance
         let rest = culprits(
             (0..10).collect(),
             |set| {
+                boots += 1;
                 Ok(if set.contains(&7) {
                     Outcome::NoBoot
                 } else if set.contains(&3) || !std::mem::replace(&mut flaked, true) {
@@ -655,6 +670,8 @@ mod tests {
         )
         .unwrap();
         assert!(flaked);
+        // failing sets boot twice; walking every subset after the miss would take far more
+        assert!(boots <= 30, "{boots} boots");
         found.sort_by_key(|(set, _)| set.clone());
         assert_eq!(
             found,
