@@ -191,6 +191,16 @@ enum Cmd {
         /// Start the system on the SD card instead of staying in RAM
         #[arg(long)]
         card: bool,
+        /// Start the root on internal storage instead (a squashfs on Android's cache partition)
+        #[arg(long, conflicts_with = "card")]
+        nand: bool,
+        /// Build what goes into the `boot` partition: until its system is up, a reset ends in
+        /// fastboot. Pack out/kernel-stub.bin with `pack-boot` to flash it
+        #[arg(long, requires = "nand")]
+        fallback: bool,
+        /// Run this kernel (start stub and zImage-dtb) as it is, without building or waiting for it
+        #[arg(long, conflicts_with_all = ["card", "nand", "dir"])]
+        kernel: Option<PathBuf>,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
     Dev {
@@ -289,6 +299,10 @@ enum Cmd {
         /// Refuse to flash below this battery percentage
         #[arg(long, default_value_t = 50)]
         min_battery: u8,
+        /// The image is a test kernel (`boot --nand --fallback`, then `pack-boot`): wait for its
+        /// shell instead of Android, and put the rollback image back if it ends in fastboot
+        #[arg(long)]
+        test_kernel: bool,
         /// Check everything and print the plan, change nothing
         #[arg(long)]
         dry_run: bool,
@@ -404,20 +418,51 @@ fn card_root(card: bool) -> &'static str {
     if card { "CARD_ROOT=1" } else { "CARD_ROOT=0" }
 }
 
-fn boot(device: &Profile, dir: &Path, serial: Option<String>, card: bool) -> Result<()> {
+/// The root the test init hands over to; neither: it stays in RAM.
+#[derive(Clone, Copy)]
+struct Root {
+    card: bool,
+    nand: bool,
+}
+
+/// Runs an already built kernel from RAM, for one that may not come up (the fallback's proof).
+fn boot_kernel(device: &Profile, kernel: &Path, serial: Option<String>) -> Result<()> {
+    let soc = *device.soc()?;
+    ramboot::to_fastboot(device, serial.as_deref())?;
+    ramboot::boot(kernel, soc.kernel_load)?;
+    println!("started; follow the tablet with `tablet-revive watch`");
+    Ok(())
+}
+
+fn boot(
+    device: &Profile,
+    dir: &Path,
+    serial: Option<String>,
+    root: Root,
+    fallback: bool,
+) -> Result<()> {
     device.mainline()?;
     let soc = *device.soc()?;
+    let nand_root = if root.nand {
+        "NAND_ROOT=1"
+    } else {
+        "NAND_ROOT=0"
+    };
     timing::step("build", || {
         build(
             device,
             dir,
-            &["BOOT_SECONDS=100000", card_root(card)],
+            &["BOOT_SECONDS=100000", card_root(root.card), nand_root],
             "build.sh",
         )
     })?;
-    timing::step("start stub", || {
-        build(device, dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
-    })?;
+    // a flashed kernel has 3 minutes to get its system up, then a reset (to fastboot)
+    let stub: &[&str] = if fallback {
+        &["WATCH_SECONDS=180", "FASTBOOT_ON_RESET=1"]
+    } else {
+        &["WATCH_SECONDS=2700"]
+    };
+    timing::step("start stub", || build(device, dir, stub, "stub/build.sh"))?;
     let kernel = built(device, "kernel-stub.bin")?;
     timing::step("to the bootloader", || {
         ramboot::to_fastboot(device, serial.as_deref())
@@ -723,9 +768,21 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Download { url, out, sha256 } => {
             download::run(&url, out.as_deref(), sha256.as_deref())
         }
-        Cmd::Boot { dir, serial, card } => {
+        Cmd::Boot {
+            serial,
+            kernel: Some(kernel),
+            ..
+        } => boot_kernel(&profile(None)?, &kernel, serial),
+        Cmd::Boot {
+            dir,
+            serial,
+            card,
+            nand,
+            fallback,
+            kernel: None,
+        } => {
             let (p, dir) = mainline_dir(dir)?;
-            boot(&p, &dir, serial, card)
+            boot(&p, &dir, serial, Root { card, nand }, fallback)
         }
         Cmd::Dev { dir, card } => {
             let (p, dir) = mainline_dir(dir)?;
@@ -768,15 +825,17 @@ fn run(cli: Cli) -> Result<()> {
             partition,
             serial,
             min_battery,
+            test_kernel,
             dry_run,
             yes,
         } => device::flash_boot(&device::FlashBoot {
             device: &profile(None)?,
-            serial: Some(&device::usb_serial(serial.as_deref())?),
+            serial: serial.as_deref(),
             image: &image,
             rollback: &rollback,
             partition: &partition,
             min_battery,
+            test_kernel,
             dry_run,
             yes,
         }),
