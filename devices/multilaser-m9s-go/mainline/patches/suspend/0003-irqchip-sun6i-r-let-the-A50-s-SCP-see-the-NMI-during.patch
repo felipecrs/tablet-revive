@@ -3,8 +3,8 @@ From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 04:15:05 -0300
 Subject: [PATCH] irqchip/sun6i-r: let the A50's SCP see the NMI during suspend
 
-During normal operation the NMI is masked towards the SCP, which has no
-handler for it. While the system is suspended, the SCP waits for the
+During normal operation the NMI is masked towards the SCP, whose handler
+for it would disable it. While the system is suspended, the SCP waits for the
 PMIC's interrupt on that line to wake it. Shutdown leaves it masked.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
