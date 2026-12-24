@@ -32,15 +32,21 @@ for a in /sys/bus/iio/devices/iio:device*/in_accel_x_raw; do
 done
 
 # Battery protection: Cheip has no setting for a charge limit, so the level is a number in a file, in
-# the format of Cheip's own port for the Redmi Note 7: 80 to 100, no file or 100 is off (../README.md
+# the file of Cheip's own port for the Redmi Note 7: 50 to 100, no file or 100 is off (../README.md
 # "Battery protection"). Only a change is written, so a limit set straight in sysfs stays.
 (
-	last=
+	file=/home/user/.local/share/cheip/charge-limit
+	last=100
 	while :; do
-		limit=$(head -c 8 /home/user/.local/share/cheip/charge-limit 2>/dev/null | tr -dc 0-9)
-		if [ "${limit:=100}" != "$last" ]; then
-			echo "$limit" >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold && last=$limit
-		fi
+		limit=100
+		# run as root on a path the user owns: a plain file only, never a link or a pipe
+		[ -f "$file" ] && [ ! -L "$file" ] && read -r limit _ <"$file"
+		case $limit in
+		[5-9][0-9] | 100)
+			[ "$limit" = "$last" ] ||
+				{ echo "$limit" >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold && last=$limit; }
+			;;
+		esac
 		sleep 10
 	done
 ) &

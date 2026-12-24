@@ -246,7 +246,12 @@ On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`che
 
 **Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
 
-The limit does not hold while powered off, in the boot loader, suspended (the tablet doesn't suspend yet) or in stock Android. Shutdown, reboot and unbind turn the charger back on.
+The limit lives in the running kernel only:
+
+- Every boot starts at 100, so something has to set it again (on the Cheip card, `a50.start`).
+- Nothing holds it while powered off, in the boot loader or in stock Android.
+- While suspended nothing watches the gauge and the charger stays as it was, off if the limit was holding. The tablet doesn't suspend yet.
+- Shutdown, reboot and unbind turn the charger back on. A reset that skips them (a panic, the watchdog) leaves it as it was until this kernel boots again.
 
 ## Sound (2026-12-23)
 
