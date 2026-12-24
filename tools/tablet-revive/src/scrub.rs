@@ -319,6 +319,22 @@ impl Bench<'_> {
             "the test kernel does not come up even with nothing scrubbed"
         );
         println!("  {outcome}");
+        if self.originals.is_empty() {
+            self.originals = (self.regs.iter().zip(&held))
+                .filter(|(r, _)| r.keep)
+                .map(|(r, &v)| (r.addr, v))
+                .collect();
+            let text: String = self
+                .originals
+                .iter()
+                .map(|(a, v)| format!("{a:#x} {v:#x}\n"))
+                .collect();
+            std::fs::write(originals_file(), text).context("saving the kept registers")?;
+        }
+        // a run that was killed may have left them at reset: what counts is what they held before
+        let held: Vec<u32> = (self.regs.iter().zip(held))
+            .map(|(r, v)| self.originals.get(&r.addr).copied().unwrap_or(v))
+            .collect();
         let differ: Vec<usize> = (0..self.regs.len())
             .filter(|&i| self.regs[i].differs(held[i]))
             .collect();
@@ -339,18 +355,6 @@ impl Bench<'_> {
             );
         }
         println!();
-        if self.originals.is_empty() {
-            self.originals = (self.regs.iter().zip(&held))
-                .filter(|(r, _)| r.keep)
-                .map(|(r, &v)| (r.addr, v))
-                .collect();
-            let text: String = self
-                .originals
-                .iter()
-                .map(|(a, v)| format!("{a:#x} {v:#x}\n"))
-                .collect();
-            std::fs::write(originals_file(), text).context("saving the kept registers")?;
-        }
         Ok((outcome, held, differ))
     }
 
@@ -419,7 +423,9 @@ impl Bench<'_> {
                 set = rest;
                 continue;
             }
-            if !rest.is_empty() && self.fails(&mut seen, &rest)? {
+            if rest.is_empty() {
+                println!("they are all that differs");
+            } else if self.fails(&mut seen, &rest)? {
                 println!("the rest at reset still breaks it: skip these and run again");
             } else {
                 println!("everything else at reset works");
