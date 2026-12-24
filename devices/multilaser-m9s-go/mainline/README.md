@@ -366,6 +366,8 @@ One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, w
 
 A call that returns without powering the core down counts as refused, so every entry of cores 1 to 3 powered down and came back through the resume address. Core 0 is refused each time, because the secure monitor only does `WFI` for it. The kernel log shows no lockup or stall.
 
+The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock; with it off nothing does, and the clock stays as the boot chain left it (`clk_ignore_unused`). The idle state has not been measured that way, nor with cores going offline and back. To check: `devmem 0x0300172c` (`0x00010001` is clock on and reset released).
+
 The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
 
 ### What suspends the SoC
