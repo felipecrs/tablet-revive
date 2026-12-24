@@ -237,7 +237,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 | File | What it takes |
 | --- | --- |
 | `charge_control_end_threshold` | 50 to 100: charging stops here, 100 is off. Below 50 reads back as 50 |
-| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set |
+| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set under it |
 | `charge_behaviour` | `auto`, or `inhibit-charge` to keep the charger off |
 
 ```
