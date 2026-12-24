@@ -396,8 +396,8 @@ What should wake it, read from the sources and not seen to work:
 
 ### Before trying again
 
-- Have someone at the tablet. Without the driver, `mem` and `freeze` in `/sys/power/state` still suspend to idle (`CONFIG_SUSPEND=y`), with the watchdog stopped and no wake ever tried. Nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24).
-- Turn `CONFIG_SUN8I_A50_STANDBY` on in `a50.config`.
+- Have someone at the tablet.
+- `CONFIG_SUSPEND` is off in `cheip/kernel/config-additions`, so `/sys/power/state` offers no suspend, to idle included, and `CONFIG_DPM_WATCHDOG` is dropped with it. Turn it back on there, and `CONFIG_SUN8I_A50_STANDBY` in `a50.config`.
 - Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
 - `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
 - The second watchdog, `R_WDOG` (`0x07020400`), is unknown to Linux and stays armed. It has not been shown to reset anything.
@@ -482,7 +482,7 @@ After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUM
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
 
-Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes. On this tablet they give the same orientations, because the matrix only flips X and Z.
+Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
 
 Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. Not yet checked on the tablet.
 

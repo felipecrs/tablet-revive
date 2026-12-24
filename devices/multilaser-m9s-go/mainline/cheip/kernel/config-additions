@@ -15,7 +15,7 @@ CONFIG_ZRAM_BACKEND_LZ4=y
 CONFIG_ZRAM_BACKEND_ZSTD=y
 
 # the browser's sandbox: WebKit runs bubblewrap, which needs user and IPC namespaces (IPC_NS needs
-# SYSVIPC). Without them WebKit aborts the whole browser as soon as a page loads. postmarketOS asks
+# SYSVIPC or POSIX_MQUEUE). Without them WebKit aborts the whole browser as soon as a page loads. postmarketOS asks
 # for both in every kernel (pmaports kconfigcheck.toml, category:default)
 CONFIG_USER_NS=y
 CONFIG_SYSVIPC=y
@@ -66,3 +66,6 @@ CONFIG_IP6_NF_IPTABLES=y
 CONFIG_IP6_NF_FILTER=y
 CONFIG_IP6_NF_TARGET_REJECT=y
 CONFIG_IP6_NF_NAT=y
+# no suspend of any kind: a suspend to RAM has not woken this tablet, and Linux stops the watchdog
+# for suspend to idle too. Remove once a wake works (../../README.md "CPU idle and suspend to RAM")
+# CONFIG_SUSPEND is not set

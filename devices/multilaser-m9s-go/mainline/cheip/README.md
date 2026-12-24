@@ -73,6 +73,10 @@ bwrap: Creating new namespace failed, likely because the kernel does not support
 
 `kernel/config-additions` now sets `USER_NS`, `SYSVIPC` and `IPC_NS`. postmarketOS asks for them in every kernel (pmaports `kconfigcheck.toml`, `category:default`). Upgrading doesn't help: neither the release notes of Cheip 0.6.41 to 0.6.46 nor those of WebKitGTK 2.54.5 mention the sandbox.
 
+The cost: any local program can now make its own user namespace and hold `CAP_NET_ADMIN` inside it, which opens kernel code that only root reached before (a common way to root on Linux). No security module is configured to limit it.
+
+These options change the kernel's module versions, so a card written before 2026-12-24 boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
+
 Checked on 2026-12-24, with the browser started from a root shell:
 
 - On the tablet with the old kernel, it failed as above. With only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` added, it was still running after 76 s. That turns WebKit's sandbox off, so it was only a test.
