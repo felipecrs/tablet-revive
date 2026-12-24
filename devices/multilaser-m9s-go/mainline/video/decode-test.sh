@@ -113,6 +113,10 @@ cheip() {
 		case $(readlink -f "$card/device/driver") in */sun4i-drm) export GST_GL_GBM_DRM_DEVICE="/dev/dri/${card##*/}" ;; esac
 	done
 	export GST_GL_PLATFORM=egl GST_GL_API=gles2 GST_GL_WINDOW=gbm
+	# the GPU numbers mean nothing unless the renderer is the Mali and not a software one
+	probe() { GST_DEBUG_NO_COLOR=1 GST_DEBUG=glcontext:4 gst-launch-1.0 -q videotestsrc num-buffers=1 ! glupload ! fakesink >/tmp/gl 2>&1; }
+	probe || { export GST_GL_WINDOW=surfaceless; probe; }
+	echo "GL window $GST_GL_WINDOW: $(grep -E 'GL_RENDERER|^ERROR' /tmp/gl | sed 's/.*GL_RENDERER/GL_RENDERER/' | head -3)"
 	rgba='video/x-raw,format=RGBA,width=720,pixel-aspect-ratio=1/1'
 	gpu='glupload ! glcolorconvert ! glcolorscale ! video/x-raw(memory:GLMemory),format=RGBA,width=720,pixel-aspect-ratio=1/1'
 	for file in long/h264_1280x720.h264 long/h264_1920x1080.h264; do
