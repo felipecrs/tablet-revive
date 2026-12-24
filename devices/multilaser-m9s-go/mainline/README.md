@@ -21,7 +21,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
-| CPU idle states, and a suspend-to-RAM driver that is off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle states work on the tablet; suspend has not woken it (2026-12-24) |
+| A CPU idle state and a suspend-to-RAM driver, both off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle state off, the tablet died with it on; suspend has not woken it (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
 | Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
@@ -351,11 +351,13 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 
 ## CPU idle and suspend to RAM (2026-12-24)
 
-`patches/suspend/`. CPU idle works. Suspend to RAM does not yet: the one real suspend tried has not woken, so `a50.config` leaves its driver off.
+`patches/suspend/`. Neither part is in use: the CPU idle state is off because the tablet has died with it on, and `a50.config` leaves the suspend driver off because the one real suspend tried has not woken.
 
 ### CPU idle
 
-One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
+The state is off (`status = "disabled"` in the device tree). On 2026-12-24 two boots of Cheip from RAM with it on died without a panic log, after about 5 and 7.5 minutes, with the screen on and four cores online (kernel log streamed to the PC). A third, with the state disabled through sysfs once it was up, was still running at 9.5 minutes. One boot is not proof, and what goes wrong inside the state is not known.
+
+One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Measured before it was turned off, read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
 
 | Core | Entries | Refused | Time in the state |
 | --- | --- | --- | --- |
@@ -366,7 +368,7 @@ One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, w
 
 A call that returns without powering the core down counts as refused, so every entry of cores 1 to 3 powered down and came back through the resume address. Core 0 is refused each time, because the secure monitor only does `WFI` for it. The kernel log shows no lockup or stall.
 
-The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock; with it off nothing does, and the clock stays as the boot chain left it (`clk_ignore_unused`). The idle state has not been measured that way, nor with cores going offline and back. To check: `devmem 0x0300172c` (`0x00010001` is clock on and reset released).
+The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock. With the driver off, `devmem 0x0300172c` on Cheip still read `0x00010001` (clock on, reset released) on 2026-12-24, so the lock is clocked there too.
 
 The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
 

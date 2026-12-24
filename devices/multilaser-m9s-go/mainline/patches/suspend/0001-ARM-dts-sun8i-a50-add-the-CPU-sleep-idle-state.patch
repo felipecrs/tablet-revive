@@ -1,4 +1,4 @@
-From 32b560f85d8426b0b881b39005a0a69aa2f40baf Mon Sep 17 00:00:00 2001
+From e7ed436bc1bf42bd2547770b7a4278913e1054e1 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 04:15:05 -0300
 Subject: [PATCH] ARM: dts: sun8i-a50: add the CPU sleep idle state
@@ -9,16 +9,19 @@ the PSCI idle driver wants the state on every core.
 
 The latencies are the ones in the vendor's device tree.
 
+It stays disabled: with it on, the tablet has died a few minutes into
+a boot without a log. The cause is not known.
+
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 17 +++++++++++++++++
- 1 file changed, 17 insertions(+)
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-index f38acfc34..d8f291c94 100644
+index 94f912e01..daab023aa 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
-@@ -27,9 +27,23 @@ cpus {
+@@ -27,9 +27,25 @@ cpus {
  		#address-cells = <1>;
  		#size-cells = <0>;
  
@@ -27,6 +30,8 @@ index f38acfc34..d8f291c94 100644
 +
 +			CPU_SLEEP: cpu-sleep {
 +				compatible = "arm,idle-state";
++				/* off: systems with it on have died without a log */
++				status = "disabled";
 +				local-timer-stop;
 +				arm,psci-suspend-param = <0x0010000>;
 +				entry-latency-us = <140>;
@@ -42,7 +47,7 @@ index f38acfc34..d8f291c94 100644
  			reg = <0>;
  			enable-method = "psci";
  			clocks = <&ccu CLK_CPUX>;
-@@ -38,6 +52,7 @@ cpu0: cpu@0 {
+@@ -38,6 +54,7 @@ cpu0: cpu@0 {
  		cpu1: cpu@1 {
  			compatible = "arm,cortex-a7";
  			device_type = "cpu";
@@ -50,7 +55,7 @@ index f38acfc34..d8f291c94 100644
  			reg = <1>;
  			enable-method = "psci";
  			clocks = <&ccu CLK_CPUX>;
-@@ -46,6 +61,7 @@ cpu1: cpu@1 {
+@@ -46,6 +63,7 @@ cpu1: cpu@1 {
  		cpu2: cpu@2 {
  			compatible = "arm,cortex-a7";
  			device_type = "cpu";
@@ -58,7 +63,7 @@ index f38acfc34..d8f291c94 100644
  			reg = <2>;
  			enable-method = "psci";
  			clocks = <&ccu CLK_CPUX>;
-@@ -54,6 +70,7 @@ cpu2: cpu@2 {
+@@ -54,6 +72,7 @@ cpu2: cpu@2 {
  		cpu3: cpu@3 {
  			compatible = "arm,cortex-a7";
  			device_type = "cpu";
