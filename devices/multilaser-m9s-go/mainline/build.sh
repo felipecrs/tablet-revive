@@ -46,15 +46,30 @@ for patch in "${series[@]}"; do
 	fi
 done
 
+# Files the kernel build reads are replaced only when their content changes: a new timestamp alone
+# makes it build and link again.
+keep() { cmp -s "$1" "$2" 2>/dev/null && rm "$1" || mv "$1" "$2"; }
+
+# The NAND driver (patches/storage/) is built around the vendor's library, which has no source: it
+# is taken from this tablet's own stock boot image, in the private backup (see README), and stays in
+# the build tree. Without that image the kernel builds without the driver.
+boot=${STOCK_BOOT:-$HOME/tablet-private/multilaser-m9s-go/boot.img}
+core=$linux/drivers/block/a50_nand/nc-core.S
+if [ -f "$boot" ]; then
+	python3 -I "$here/storage/delink.py" "$boot" "$core.new"
+	keep "$core.new" "$core"
+else
+	echo "no stock boot image at $boot (set STOCK_BOOT): this kernel cannot read the NAND" >&2
+	rm -f "$core"
+fi
+
 mkdir -p "$out/initramfs"
 [ -f "$out/busybox-armhf" ] || bash "$here/initramfs/busybox.sh" "$out/busybox-armhf"
 [ -f "$out/kexec-armhf" ] || bash "$here/initramfs/kexec.sh" "$out/kexec-armhf"
 # BOOT_SECONDS: how long the test init runs before it reboots the tablet (default 40); the stub's
 # WATCH_SECONDS must be longer. A large value leaves the kernel up for a session on the USB serial port.
-# Files the kernel build reads are replaced only when their content changes: a new timestamp alone
-# makes it pack the initramfs and link the kernel again.
-keep() { cmp -s "$1" "$2" 2>/dev/null && rm "$1" || mv "$1" "$2"; }
-"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-0}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
+"${CROSS_COMPILE}gcc" -O2 -Wall -static -DBOOT_SECONDS="${BOOT_SECONDS:-40}" -DCARD_ROOT="${CARD_ROOT:-0}" \
+	-DNAND_ROOT="${NAND_ROOT:-0}" -o "$out/initramfs/init.new" "$here/initramfs/init.c"
 keep "$out/initramfs/init.new" "$out/initramfs/init"
 cat >"$out/initramfs/list.new" <<EOF
 dir /dev 0755 0 0
@@ -95,14 +110,18 @@ kmake() { make CC="$cc" "$@"; }
 stamp=$out/config.stamp
 # what Cheip OS (cheip/) needs on top of the port's own options
 extra=$here/cheip/kernel/config-additions
-if [ ! -f .config ] || [ ! -f "$stamp" ] || [ arch/arm/configs/a50.config -nt "$stamp" ] ||
+# the stamp's content: whether the NAND library was there
+nand=
+[ -f "$core" ] && nand=nand
+if [ ! -f .config ] || [ ! -f "$stamp" ] || [ "$(cat "$stamp")" != "$nand" ] ||
+	[ arch/arm/configs/a50.config -nt "$stamp" ] ||
 	[ "$extra" -nt "$stamp" ] ||
 	[ arch/arm/configs/sunxi_defconfig -nt "$stamp" ] || [ "$here/build.sh" -nt "$stamp" ]; then
 	kmake -s sunxi_defconfig
 	scripts/kconfig/merge_config.sh -m -O . .config arch/arm/configs/a50.config "$extra" >/dev/null
 	scripts/config --set-str INITRAMFS_SOURCE "$out/initramfs/list"
 	kmake -s olddefconfig
-	touch "$stamp"
+	echo "$nand" >"$stamp"
 fi
 # modules: so a driver being worked on can be built with =m or out of tree, pushed and insmod-ed
 kmake -j"$(nproc)" zImage modules allwinner/sun8i-a50-multilaser-m9s-go.dtb
