@@ -1,0 +1,608 @@
+From 8d6b1ed2948a2713f400920662a2ee6d5f0f180f Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:42:47 -0300
+Subject: [PATCH 4/8] media: i2c: add the GalaxyCore GC030A sensor driver
+
+A 640x480 raw sensor on one MIPI CSI-2 lane, the rear camera of the
+Multilaser M9S-Go. There is no public datasheet: the register table, the
+power sequence and the timing are those of Allwinner's vendor driver, the
+gain stages and the test pattern those of MediaTek's.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/media/i2c/Kconfig  |  10 +
+ drivers/media/i2c/Makefile |   1 +
+ drivers/media/i2c/gc030a.c | 548 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 559 insertions(+)
+ create mode 100644 drivers/media/i2c/gc030a.c
+
+diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
+index 11c302525..e72e113c2 100644
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -70,6 +70,16 @@ config VIDEO_GC0308
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called gc0308.
+ 
++config VIDEO_GC030A
++	tristate "GalaxyCore GC030A sensor support"
++	select V4L2_CCI_I2C
++	help
++	  This is a Video4Linux2 sensor-level driver for the GalaxyCore
++	  GC030A 0.3MP sensor.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called gc030a.
++
+ config VIDEO_GC0310
+ 	tristate "GalaxyCore GC0310 sensor support"
+ 	select V4L2_CCI_I2C
+diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
+index 59e31af45..c0fb80dc5 100644
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -38,6 +38,7 @@ obj-$(CONFIG_VIDEO_DW9768) += dw9768.o
+ obj-$(CONFIG_VIDEO_DW9807_VCM) += dw9807-vcm.o
+ obj-$(CONFIG_VIDEO_ET8EK8) += et8ek8/
+ obj-$(CONFIG_VIDEO_GC0308) += gc0308.o
++obj-$(CONFIG_VIDEO_GC030A) += gc030a.o
+ obj-$(CONFIG_VIDEO_GC0310) += gc0310.o
+ obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
+ obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
+diff --git a/drivers/media/i2c/gc030a.c b/drivers/media/i2c/gc030a.c
+new file mode 100644
+index 000000000..65768f18c
+--- /dev/null
++++ b/drivers/media/i2c/gc030a.c
+@@ -0,0 +1,548 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * GalaxyCore GC030A VGA raw sensor with a single MIPI CSI-2 data lane.
++ *
++ * The register table, the power sequence, the chip ID and the 640x480 at
++ * 30 fps timing are those of Allwinner's vendor driver (gc030a_mipi); the
++ * test pattern and gain stages are those of MediaTek's GC030A driver.
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++
++#include <media/v4l2-cci.h>
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++
++#define GC030A_WIDTH			640
++#define GC030A_HEIGHT			480
++#define GC030A_MCLK_FREQ		24000000
++/* 1579 pixels x 506 lines x 30 fps */
++#define GC030A_PIXEL_RATE		24000000
++#define GC030A_HBLANK			(1579 - GC030A_WIDTH)
++#define GC030A_VBLANK			(506 - GC030A_HEIGHT)
++#define GC030A_EXPOSURE_MIN		6
++#define GC030A_EXPOSURE_MAX		500
++#define GC030A_EXPOSURE_DEFAULT		456
++#define GC030A_DGAIN_UNIT		64	/* 1.0 in Q6 */
++
++#define GC030A_REG_CHIP_ID		CCI_REG16(0xf0)
++#define GC030A_CHIP_ID			0x030a
++#define GC030A_REG_PAGE			CCI_REG8(0xfe)
++/* page 0 */
++#define GC030A_REG_EXPOSURE		CCI_REG16(0x03)
++#define GC030A_REG_OUTPUT		CCI_REG8(0x25)
++#define GC030A_REG_TEST_PATTERN		CCI_REG8(0x8b)
++#define GC030A_REG_DGAIN_INT		CCI_REG8(0xb1)
++#define GC030A_REG_DGAIN_FRAC		CCI_REG8(0xb2)
++#define GC030A_REG_AGAIN		CCI_REG8(0xb6)
++/* page 3 */
++#define GC030A_REG_STREAM		CCI_REG8(0x10)
++
++static const char * const gc030a_supply_names[] = {
++	"iovdd", "dvdd", "avdd",	/* in power-on order */
++};
++
++struct gc030a {
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct regmap *regmap;
++	struct clk *clk;
++	struct gpio_desc *powerdown;
++	struct gpio_desc *reset;
++	struct regulator_bulk_data supplies[ARRAY_SIZE(gc030a_supply_names)];
++	struct v4l2_ctrl_handler ctrls;
++};
++
++static inline struct gc030a *to_gc030a(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct gc030a, sd);
++}
++
++static const struct reg_sequence gc030a_init_regs[] = {
++	{ 0xfe, 0x80 }, { 0xfe, 0x80 }, { 0xfe, 0x80 }, { 0xf7, 0x01 },
++	{ 0xf8, 0x05 }, { 0xf9, 0x0f }, { 0xfa, 0x00 }, { 0xfc, 0x0f },
++	{ 0xfe, 0x00 }, { 0x03, 0x01 }, { 0x04, 0xc8 }, { 0x05, 0x03 },
++	{ 0x06, 0x7b }, { 0x07, 0x00 }, { 0x08, 0x06 }, { 0x0a, 0x00 },
++	{ 0x0c, 0x08 }, { 0x0d, 0x01 }, { 0x0e, 0xe8 }, { 0x0f, 0x02 },
++	{ 0x10, 0x88 }, { 0x12, 0x28 }, { 0x17, 0x54 }, { 0x18, 0x12 },
++	{ 0x19, 0x07 }, { 0x1a, 0x1b }, { 0x1d, 0x48 }, { 0x1e, 0x50 },
++	{ 0x1f, 0x80 }, { 0x23, 0x01 }, { 0x24, 0xc8 }, { 0x27, 0xaf },
++	{ 0x28, 0x24 }, { 0x29, 0x1a }, { 0x2f, 0x14 }, { 0x30, 0x00 },
++	{ 0x31, 0x04 }, { 0x32, 0x08 }, { 0x33, 0x0c }, { 0x34, 0x0d },
++	{ 0x35, 0x0e }, { 0x36, 0x0f }, { 0x72, 0x98 }, { 0x73, 0x9a },
++	{ 0x74, 0x47 }, { 0x76, 0x82 }, { 0x7a, 0xcb }, { 0xc2, 0x0c },
++	{ 0xce, 0x03 }, { 0xcf, 0x48 }, { 0xd0, 0x10 }, { 0xdc, 0x75 },
++	{ 0xeb, 0x78 }, { 0x90, 0x01 }, { 0x92, 0x01 }, { 0x94, 0x01 },
++	{ 0x95, 0x01 }, { 0x96, 0xe0 }, { 0x97, 0x02 }, { 0x98, 0x80 },
++	{ 0xb0, 0x46 }, { 0xb1, 0x01 }, { 0xb2, 0x00 }, { 0xb3, 0x40 },
++	{ 0xb4, 0x40 }, { 0xb5, 0x40 }, { 0xb6, 0x00 }, { 0x40, 0x26 },
++	{ 0x4e, 0x00 }, { 0x4f, 0x3c }, { 0xe0, 0x9f }, { 0xe1, 0x90 },
++	{ 0xe4, 0x0f }, { 0xe5, 0xff },
++	/* MIPI: one lane, RAW10 */
++	{ 0xfe, 0x03 }, { 0x10, 0x00 }, { 0x01, 0x03 }, { 0x02, 0x33 },
++	{ 0x03, 0x96 }, { 0x04, 0x01 }, { 0x05, 0x00 }, { 0x06, 0x80 },
++	{ 0x11, 0x2b }, { 0x12, 0x20 }, { 0x13, 0x03 }, { 0x15, 0x00 },
++	{ 0x21, 0x10 }, { 0x22, 0x00 }, { 0x23, 0x30 }, { 0x24, 0x02 },
++	{ 0x25, 0x12 }, { 0x26, 0x02 }, { 0x29, 0x01 }, { 0x2a, 0x0a },
++	{ 0x2b, 0x03 },
++	{ 0xfe, 0x00 }, { 0xf9, 0x0e }, { 0xfc, 0x0e }, { 0xfe, 0x00 },
++	{ 0x25, 0xa2 }, { 0x3f, 0x1a },
++};
++
++static const char * const gc030a_test_patterns[] = {
++	"Disabled",
++	"Test Pattern",
++};
++
++static int gc030a_s_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct gc030a *sensor = container_of(ctrl->handler, struct gc030a,
++					     ctrls);
++	int ret = 0;
++
++	/* Only apply changes to the controls if the device is powered up */
++	if (!pm_runtime_get_if_in_use(sensor->sd.dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		cci_write(sensor->regmap, GC030A_REG_EXPOSURE, ctrl->val, &ret);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		cci_write(sensor->regmap, GC030A_REG_AGAIN, ctrl->val, &ret);
++		break;
++	case V4L2_CID_DIGITAL_GAIN:
++		cci_write(sensor->regmap, GC030A_REG_DGAIN_INT,
++			  ctrl->val / GC030A_DGAIN_UNIT, &ret);
++		cci_write(sensor->regmap, GC030A_REG_DGAIN_FRAC,
++			  (ctrl->val % GC030A_DGAIN_UNIT) << 2, &ret);
++		break;
++	case V4L2_CID_TEST_PATTERN:
++		cci_write(sensor->regmap, GC030A_REG_TEST_PATTERN,
++			  ctrl->val ? 0x30 : 0x20, &ret);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++
++	pm_runtime_put(sensor->sd.dev);
++
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops gc030a_ctrl_ops = {
++	.s_ctrl = gc030a_s_ctrl,
++};
++
++static int gc030a_enable_streams(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 u32 pad, u64 streams_mask)
++{
++	struct gc030a *sensor = to_gc030a(sd);
++	int ret;
++
++	ret = pm_runtime_resume_and_get(sd->dev);
++	if (ret)
++		return ret;
++
++	ret = regmap_multi_reg_write(sensor->regmap, gc030a_init_regs,
++				     ARRAY_SIZE(gc030a_init_regs));
++	if (ret)
++		goto error;
++
++	msleep(100);
++
++	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls);
++	cci_write(sensor->regmap, GC030A_REG_OUTPUT, 0xe2, &ret);
++	cci_write(sensor->regmap, GC030A_REG_PAGE, 3, &ret);
++	cci_write(sensor->regmap, GC030A_REG_STREAM, 0x90, &ret);
++	cci_write(sensor->regmap, GC030A_REG_PAGE, 0, &ret);
++	if (ret)
++		goto error;
++
++	return 0;
++
++error:
++	pm_runtime_put(sd->dev);
++
++	return ret;
++}
++
++static int gc030a_disable_streams(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  u32 pad, u64 streams_mask)
++{
++	struct gc030a *sensor = to_gc030a(sd);
++	int ret = 0;
++
++	cci_write(sensor->regmap, GC030A_REG_PAGE, 3, &ret);
++	cci_write(sensor->regmap, GC030A_REG_STREAM, 0x00, &ret);
++	cci_write(sensor->regmap, GC030A_REG_PAGE, 0, &ret);
++
++	pm_runtime_put(sd->dev);
++
++	return ret;
++}
++
++/* A single mode */
++static int gc030a_enum_mbus_code(struct v4l2_subdev *sd,
++				 struct v4l2_subdev_state *state,
++				 struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++
++	code->code = MEDIA_BUS_FMT_SBGGR10_1X10;
++
++	return 0;
++}
++
++static int gc030a_enum_frame_size(struct v4l2_subdev *sd,
++				  struct v4l2_subdev_state *state,
++				  struct v4l2_subdev_frame_size_enum *fse)
++{
++	if (fse->index || fse->code != MEDIA_BUS_FMT_SBGGR10_1X10)
++		return -EINVAL;
++
++	fse->min_width = GC030A_WIDTH;
++	fse->max_width = GC030A_WIDTH;
++	fse->min_height = GC030A_HEIGHT;
++	fse->max_height = GC030A_HEIGHT;
++
++	return 0;
++}
++
++static int gc030a_init_state(struct v4l2_subdev *sd,
++			     struct v4l2_subdev_state *state)
++{
++	struct v4l2_mbus_framefmt *fmt = v4l2_subdev_state_get_format(state, 0);
++
++	fmt->width = GC030A_WIDTH;
++	fmt->height = GC030A_HEIGHT;
++	fmt->code = MEDIA_BUS_FMT_SBGGR10_1X10;
++	fmt->field = V4L2_FIELD_NONE;
++	fmt->colorspace = V4L2_COLORSPACE_RAW;
++
++	return 0;
++}
++
++/* one fixed mode: a request for any other returns it */
++static int gc030a_set_fmt(struct v4l2_subdev *sd,
++			  const struct v4l2_subdev_client_info *ci,
++			  struct v4l2_subdev_state *state,
++			  struct v4l2_subdev_format *format)
++{
++	return v4l2_subdev_get_fmt(sd, state, format);
++}
++
++static const struct v4l2_subdev_video_ops gc030a_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops gc030a_pad_ops = {
++	.enum_mbus_code = gc030a_enum_mbus_code,
++	.enum_frame_size = gc030a_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = gc030a_set_fmt,
++	.enable_streams = gc030a_enable_streams,
++	.disable_streams = gc030a_disable_streams,
++};
++
++static const struct v4l2_subdev_ops gc030a_subdev_ops = {
++	.video = &gc030a_video_ops,
++	.pad = &gc030a_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops gc030a_internal_ops = {
++	.init_state = gc030a_init_state,
++};
++
++static int gc030a_power_off(struct device *dev)
++{
++	struct gc030a *sensor = to_gc030a(dev_get_drvdata(dev));
++	int i;
++
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	clk_disable_unprepare(sensor->clk);
++	for (i = ARRAY_SIZE(sensor->supplies) - 1; i >= 0; i--)
++		regulator_disable(sensor->supplies[i].consumer);
++	/* do not drive an unpowered chip */
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++
++	return 0;
++}
++
++static int gc030a_power_on(struct device *dev)
++{
++	struct gc030a *sensor = to_gc030a(dev_get_drvdata(dev));
++	unsigned int i;
++	int ret;
++
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	gpiod_set_value_cansleep(sensor->reset, 1);
++	fsleep(100);
++
++	for (i = 0; i < ARRAY_SIZE(sensor->supplies); i++) {
++		ret = regulator_enable(sensor->supplies[i].consumer);
++		if (ret)
++			goto error;
++		fsleep(100);
++	}
++
++	ret = clk_prepare_enable(sensor->clk);
++	if (ret)
++		goto error;
++	fsleep(100);
++
++	/* as the vendor does: release the power-down, pulse it, release it */
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++	gpiod_set_value_cansleep(sensor->powerdown, 1);
++	fsleep(100);
++	gpiod_set_value_cansleep(sensor->powerdown, 0);
++	gpiod_set_value_cansleep(sensor->reset, 0);
++	fsleep(300);
++
++	return 0;
++
++error:
++	while (i--)
++		regulator_disable(sensor->supplies[i].consumer);
++
++	return ret;
++}
++
++static int gc030a_detect(struct gc030a *sensor)
++{
++	u64 id;
++	int ret;
++
++	ret = cci_read(sensor->regmap, GC030A_REG_CHIP_ID, &id, NULL);
++	if (ret)
++		return dev_err_probe(sensor->sd.dev, ret,
++				     "failed to read the chip ID\n");
++
++	if (id != GC030A_CHIP_ID)
++		return dev_err_probe(sensor->sd.dev, -ENODEV,
++				     "unexpected chip ID %#llx\n", id);
++
++	return 0;
++}
++
++/* A read-only control for what the single mode fixes */
++static void gc030a_new_constant(struct v4l2_ctrl_handler *hdl, u32 id, s64 val)
++{
++	struct v4l2_ctrl *ctrl;
++
++	ctrl = v4l2_ctrl_new_std(hdl, NULL, id, val, val, 1, val);
++	if (ctrl)
++		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++}
++
++static int gc030a_init_controls(struct gc030a *sensor)
++{
++	struct v4l2_ctrl_handler *hdl = &sensor->ctrls;
++	struct v4l2_fwnode_device_properties props;
++	int ret;
++
++	v4l2_ctrl_handler_init(hdl, 9);
++
++	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_EXPOSURE,
++			  GC030A_EXPOSURE_MIN, GC030A_EXPOSURE_MAX, 1,
++			  GC030A_EXPOSURE_DEFAULT);
++	/* the sensor's gain stages, roughly 1, 1.4, 2, 2.8 and 3.8 times */
++	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
++			  0, 4, 1, 0);
++	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
++			  GC030A_DGAIN_UNIT, 16 * GC030A_DGAIN_UNIT - 1, 1,
++			  GC030A_DGAIN_UNIT);
++	v4l2_ctrl_new_std_menu_items(hdl, &gc030a_ctrl_ops,
++				     V4L2_CID_TEST_PATTERN,
++				     ARRAY_SIZE(gc030a_test_patterns) - 1,
++				     0, 0, gc030a_test_patterns);
++	gc030a_new_constant(hdl, V4L2_CID_PIXEL_RATE, GC030A_PIXEL_RATE);
++	gc030a_new_constant(hdl, V4L2_CID_HBLANK, GC030A_HBLANK);
++	gc030a_new_constant(hdl, V4L2_CID_VBLANK, GC030A_VBLANK);
++
++	ret = v4l2_fwnode_device_parse(sensor->sd.dev, &props);
++	if (ret)
++		return ret;
++
++	v4l2_ctrl_new_fwnode_properties(hdl, &gc030a_ctrl_ops, &props);
++	sensor->sd.ctrl_handler = hdl;
++
++	return hdl->error;
++}
++
++static int gc030a_check_hwcfg(struct device *dev)
++{
++	struct v4l2_fwnode_endpoint bus_cfg = {
++		.bus_type = V4L2_MBUS_CSI2_DPHY,
++	};
++	struct fwnode_handle *endpoint;
++	int ret;
++
++	endpoint = fwnode_graph_get_endpoint_by_id(dev_fwnode(dev), 0, 0, 0);
++	if (!endpoint)
++		return dev_err_probe(dev, -EPROBE_DEFER, "no endpoint\n");
++
++	ret = v4l2_fwnode_endpoint_parse(endpoint, &bus_cfg);
++	fwnode_handle_put(endpoint);
++	if (ret)
++		return ret;
++
++	if (bus_cfg.bus.mipi_csi2.num_data_lanes != 1)
++		return dev_err_probe(dev, -EINVAL, "only one data lane\n");
++
++	return 0;
++}
++
++static int gc030a_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct gc030a *sensor;
++	unsigned int i;
++	int ret;
++
++	ret = gc030a_check_hwcfg(dev);
++	if (ret)
++		return ret;
++
++	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
++	if (!sensor)
++		return -ENOMEM;
++
++	sensor->clk = devm_v4l2_sensor_clk_get(dev, NULL);
++	if (IS_ERR(sensor->clk))
++		return dev_err_probe(dev, PTR_ERR(sensor->clk),
++				     "failed to get the clock\n");
++
++	if (clk_get_rate(sensor->clk) != GC030A_MCLK_FREQ)
++		return dev_err_probe(dev, -EINVAL,
++				     "unsupported clock rate %lu\n",
++				     clk_get_rate(sensor->clk));
++
++	for (i = 0; i < ARRAY_SIZE(sensor->supplies); i++)
++		sensor->supplies[i].supply = gc030a_supply_names[i];
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(sensor->supplies),
++				      sensor->supplies);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get the supplies\n");
++
++	sensor->powerdown = devm_gpiod_get(dev, "powerdown", GPIOD_OUT_LOW);
++	if (IS_ERR(sensor->powerdown))
++		return dev_err_probe(dev, PTR_ERR(sensor->powerdown),
++				     "failed to get the power-down GPIO\n");
++
++	sensor->reset = devm_gpiod_get_optional(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(sensor->reset))
++		return dev_err_probe(dev, PTR_ERR(sensor->reset),
++				     "failed to get the reset GPIO\n");
++
++	sensor->regmap = devm_cci_regmap_init_i2c(client, 8);
++	if (IS_ERR(sensor->regmap))
++		return PTR_ERR(sensor->regmap);
++
++	v4l2_i2c_subdev_init(&sensor->sd, client, &gc030a_subdev_ops);
++	sensor->sd.internal_ops = &gc030a_internal_ops;
++	sensor->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	sensor->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	sensor->pad.flags = MEDIA_PAD_FL_SOURCE;
++
++	ret = gc030a_power_on(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to power on\n");
++
++	pm_runtime_set_active(dev);
++	pm_runtime_get_noresume(dev);
++	pm_runtime_enable(dev);
++
++	ret = gc030a_detect(sensor);
++	if (ret)
++		goto error_power;
++
++	ret = gc030a_init_controls(sensor);
++	if (ret)
++		goto error_ctrls;
++
++	ret = media_entity_pads_init(&sensor->sd.entity, 1, &sensor->pad);
++	if (ret)
++		goto error_ctrls;
++
++	sensor->sd.state_lock = sensor->ctrls.lock;
++	ret = v4l2_subdev_init_finalize(&sensor->sd);
++	if (ret)
++		goto error_entity;
++
++	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
++	if (ret)
++		goto error_subdev;
++
++	pm_runtime_set_autosuspend_delay(dev, 1000);
++	pm_runtime_use_autosuspend(dev);
++	pm_runtime_put_autosuspend(dev);
++
++	return 0;
++
++error_subdev:
++	v4l2_subdev_cleanup(&sensor->sd);
++error_entity:
++	media_entity_cleanup(&sensor->sd.entity);
++error_ctrls:
++	v4l2_ctrl_handler_free(&sensor->ctrls);
++error_power:
++	pm_runtime_disable(dev);
++	pm_runtime_put_noidle(dev);
++	pm_runtime_set_suspended(dev);
++	gc030a_power_off(dev);
++
++	return ret;
++}
++
++static void gc030a_remove(struct i2c_client *client)
++{
++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
++	struct gc030a *sensor = to_gc030a(sd);
++
++	v4l2_async_unregister_subdev(sd);
++	v4l2_subdev_cleanup(sd);
++	media_entity_cleanup(&sd->entity);
++	v4l2_ctrl_handler_free(&sensor->ctrls);
++	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev)) {
++		gc030a_power_off(&client->dev);
++		pm_runtime_set_suspended(&client->dev);
++	}
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(gc030a_pm_ops,
++				 gc030a_power_off, gc030a_power_on, NULL);
++
++static const struct of_device_id gc030a_of_match[] = {
++	{ .compatible = "galaxycore,gc030a" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, gc030a_of_match);
++
++static struct i2c_driver gc030a_driver = {
++	.driver = {
++		.name = "gc030a",
++		.pm = pm_ptr(&gc030a_pm_ops),
++		.of_match_table = gc030a_of_match,
++	},
++	.probe = gc030a_probe,
++	.remove = gc030a_remove,
++};
++module_i2c_driver(gc030a_driver);
++
++MODULE_DESCRIPTION("GalaxyCore GC030A sensor driver");
++MODULE_LICENSE("GPL");
+-- 
+2.56.1
+

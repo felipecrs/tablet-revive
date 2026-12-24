@@ -1,0 +1,110 @@
+From a18bb925deef559c6f5277e0ca8f4bc2aab43f39 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 02:49:52 -0300
+Subject: [PATCH 2/8] clk: sunxi-ng: a50: add the camera clocks
+
+The CSI block needs its bus gate and reset, its module clock, the two
+gates of the MIPI CSI-2 receiver, its MBUS gate and the sensors' master
+clock. Registers and parents are the ones of the vendor clk-sun8iw15
+driver.
+
+The module clock keeps the parent it was given. The receiver locks its
+rate, which locks the parent too, and some of the parents clock the
+display or the video engine.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/clk/sunxi-ng/ccu-sun8i-a50.c | 43 ++++++++++++++++++++++++++++
+ drivers/clk/sunxi-ng/ccu-sun8i-a50.h |  2 +-
+ 2 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+index 7463ed6ef..96c526fc4 100644
+--- a/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50.c
+@@ -431,6 +431,36 @@ static SUNXI_CCU_GATE(bus_gpadc_clk, "bus-gpadc", "apb1", 0x9ec, BIT(0), 0);
+ 
+ static SUNXI_CCU_GATE(bus_ths_clk, "bus-ths", "apb1", 0x9fc, BIT(0), 0);
+ 
++/*
++ * Camera: the CSI block's module clock ("csi_top" in the vendor tree), the
++ * sensors' master clock ("csi_master0") and the gates of the MIPI receiver.
++ */
++static const char * const csi_top_parents[] = { "pll-video0", "pll-ve",
++						"pll-periph0", "pll-video1" };
++static const u8 csi_top_table[] = { 0, 2, 3, 4 };
++static SUNXI_CCU_M_WITH_MUX_TABLE_GATE(csi_top_clk, "csi-top", csi_top_parents,
++				       csi_top_table, 0xc04,
++				       0, 4,		/* M */
++				       24, 3,		/* mux */
++				       BIT(31),		/* gate */
++				       CLK_SET_RATE_NO_REPARENT);
++
++static const char * const csi_mclk_parents[] = { "dcxo24M", "pll-video0",
++						 "pll-periph0", "pll-periph1",
++						 "pll-video1" };
++static const u8 csi_mclk_table[] = { 0, 1, 2, 3, 5 };
++static SUNXI_CCU_M_WITH_MUX_TABLE_GATE(csi_mclk_clk, "csi-mclk",
++				       csi_mclk_parents, csi_mclk_table, 0xc08,
++				       0, 5,		/* M */
++				       24, 3,		/* mux */
++				       BIT(31),		/* gate */
++				       0);
++
++static SUNXI_CCU_GATE(csi_misc_clk, "csi-misc", "dcxo24M", 0xc00, BIT(0), 0);
++static SUNXI_CCU_GATE(csi_mipi_clk, "csi-mipi", "dcxo24M", 0xc00, BIT(8), 0);
++static SUNXI_CCU_GATE(mbus_csi_clk, "mbus-csi", "mbus", 0x804, BIT(8), 0);
++static SUNXI_CCU_GATE(bus_csi_clk, "bus-csi", "psi-ahb1-ahb2", 0xc2c, BIT(0), 0);
++
+ static const char * const audio_parents[] = { "pll-audio", "pll-audio-2x",
+ 					      "pll-audio-4x" };
+ static struct ccu_div i2s0_clk = {
+@@ -662,6 +692,12 @@ static struct ccu_common *sun8i_a50_ccu_clks[] = {
+ 	&bus_spi1_clk.common,
+ 	&bus_gpadc_clk.common,
+ 	&bus_ths_clk.common,
++	&csi_top_clk.common,
++	&csi_mclk_clk.common,
++	&csi_misc_clk.common,
++	&csi_mipi_clk.common,
++	&mbus_csi_clk.common,
++	&bus_csi_clk.common,
+ 	&i2s0_clk.common,
+ 	&i2s1_clk.common,
+ 	&bus_i2s0_clk.common,
+@@ -790,6 +826,12 @@ static struct clk_hw_onecell_data sun8i_a50_hw_clks = {
+ 		[CLK_MBUS_CE]		= &mbus_ce_clk.common.hw,
+ 		[CLK_MBUS_NAND]		= &mbus_nand_clk.common.hw,
+ 		[CLK_MBUS_G2D]		= &mbus_g2d_clk.common.hw,
++		[CLK_BUS_CSI]		= &bus_csi_clk.common.hw,
++		[CLK_CSI_TOP]		= &csi_top_clk.common.hw,
++		[CLK_CSI_MCLK]		= &csi_mclk_clk.common.hw,
++		[CLK_CSI_MISC]		= &csi_misc_clk.common.hw,
++		[CLK_CSI_MIPI]		= &csi_mipi_clk.common.hw,
++		[CLK_MBUS_CSI]		= &mbus_csi_clk.common.hw,
+ 	},
+ 	.num = CLK_NUMBER,
+ };
+@@ -844,6 +886,7 @@ static const struct ccu_reset_map sun8i_a50_ccu_resets[] = {
+ 	[RST_BUS_DISPLAY_TOP]	= { 0xb5c, BIT(16) },
+ 	[RST_BUS_TCON_LCD0]	= { 0xb7c, BIT(16) },
+ 	[RST_BUS_LVDS]		= { 0xbac, BIT(16) },
++	[RST_BUS_CSI]		= { 0xc2c, BIT(16) },
+ };
+ 
+ static const struct sunxi_ccu_desc sun8i_a50_ccu_desc = {
+diff --git a/drivers/clk/sunxi-ng/ccu-sun8i-a50.h b/drivers/clk/sunxi-ng/ccu-sun8i-a50.h
+index b793cfa50..a812d109b 100644
+--- a/drivers/clk/sunxi-ng/ccu-sun8i-a50.h
++++ b/drivers/clk/sunxi-ng/ccu-sun8i-a50.h
+@@ -9,6 +9,6 @@
+ #include <dt-bindings/clock/sun8i-a50-ccu.h>
+ #include <dt-bindings/reset/sun8i-a50-ccu.h>
+ 
+-#define CLK_NUMBER	(CLK_MBUS_G2D + 1)
++#define CLK_NUMBER	(CLK_MBUS_CSI + 1)
+ 
+ #endif /* _CCU_SUN8I_A50_H_ */
+-- 
+2.56.1
+

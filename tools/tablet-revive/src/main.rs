@@ -18,6 +18,7 @@ mod msys;
 mod pattern;
 mod profile;
 mod ramboot;
+mod ramroot;
 mod shell;
 mod timing;
 mod touch;
@@ -199,8 +200,13 @@ enum Cmd {
         #[arg(long, requires = "nand")]
         fallback: bool,
         /// Run this kernel (start stub and zImage-dtb) as it is, without building or waiting for it
-        #[arg(long, conflicts_with_all = ["card", "nand", "dir"])]
+        #[arg(long, conflicts_with_all = ["card", "nand", "ram", "dir"])]
         kernel: Option<PathBuf>,
+        /// Start postmarketOS with Cheip OS from RAM, for a tablet without a card: builds its
+        /// image as `card --cheip` does, copies it into compressed RAM and switches to it.
+        /// Nothing done there survives a reboot
+        #[arg(long, conflicts_with_all = ["card", "nand"])]
+        ram: bool,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
     Dev {
@@ -418,11 +424,12 @@ fn card_root(card: bool) -> &'static str {
     if card { "CARD_ROOT=1" } else { "CARD_ROOT=0" }
 }
 
-/// The root the test init hands over to; neither: it stays in RAM.
+/// The root the system runs from; none of them: the test system.
 #[derive(Clone, Copy)]
 struct Root {
     card: bool,
     nand: bool,
+    ram: bool,
 }
 
 /// Runs an already built kernel from RAM, for one that may not come up (the fallback's proof).
@@ -441,8 +448,13 @@ fn boot(
     root: Root,
     fallback: bool,
 ) -> Result<()> {
-    device.mainline()?;
+    let mainline = device.mainline()?;
     let soc = *device.soc()?;
+    // first: it takes minutes, and it builds the kernel without the next step's settings
+    let system = root
+        .ram
+        .then(|| system_image(device, dir, true))
+        .transpose()?;
     let nand_root = if root.nand {
         "NAND_ROOT=1"
     } else {
@@ -464,6 +476,7 @@ fn boot(
     };
     timing::step("start stub", || build(device, dir, stub, "stub/build.sh"))?;
     let kernel = built(device, "kernel-stub.bin")?;
+    lock::check()?; // the builds took minutes
     timing::step("to the bootloader", || {
         ramboot::to_fastboot(device, serial.as_deref())
     })?;
@@ -475,6 +488,13 @@ fn boot(
     })?;
     let (release, _) = shell.run("uname -r", Duration::from_secs(30))?;
     println!("test kernel {} is up", release.trim());
+    if let Some(path) = system {
+        let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        timing::step("system into RAM", || {
+            ramroot::start(shell, &image, &mainline.root_marker)
+        })?;
+        println!("Cheip OS is up from RAM: nothing done there survives a reboot");
+    }
     Ok(())
 }
 
@@ -482,16 +502,34 @@ fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     if !yes {
         bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
     }
+    let mainline = device.mainline()?;
+    let path = system_image(device, dir, cheip)?;
+    let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+    lock::check()?; // the build took minutes
+    let mut shell = shell::Shell::net(Duration::from_secs(10))?;
+    let test = format!("test -f {}", mainline.root_marker);
+    let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
+    if on_card == 0 {
+        bail!("the tablet runs from the card or from RAM: run plain `boot` first");
+    }
+    timing::step("write the card and check it", || {
+        shell.write_image(&image, &mainline.sd_card)
+    })?;
+    println!("{} MB on the card", image.len() / 1_000_000);
+    Ok(())
+}
+
+/// Builds the disk image of a system (Alpine, or postmarketOS with Cheip OS) and returns its path.
+fn system_image(device: &Profile, dir: &Path, cheip: bool) -> Result<PathBuf> {
     // the build script and the image it leaves in the output folder
     let (script, image) = if cheip {
         ("cheip/build.sh", "cheip/disk.img")
     } else {
         ("rootfs/build.sh", "card/disk.img")
     };
-    let mainline = device.mainline()?;
-    let (var, work) = mainline.work();
+    let (var, work) = device.mainline()?.work();
     let script = dir.join(script);
-    timing::step("card image", || {
+    timing::step("system image", || {
         let status = container::linux("env")
             .arg(format!("{var}={work}"))
             .args(["bash", &container::guest_path(&script)?])
@@ -501,19 +539,7 @@ fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
         }
         Ok(())
     })?;
-    let path = built(device, image)?;
-    let image = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-    let mut shell = shell::Shell::net(Duration::from_secs(10))?;
-    let test = format!("test -f {}", mainline.root_marker);
-    let (_, on_card) = shell.run(&test, Duration::from_secs(20))?;
-    if on_card == 0 {
-        bail!("the tablet runs from the card itself: start it without --card first");
-    }
-    timing::step("write the card and check it", || {
-        shell.write_image(&image, &mainline.sd_card)
-    })?;
-    println!("{} MB on the card", image.len() / 1_000_000);
-    Ok(())
+    built(device, image)
 }
 
 /// Runs a script of the mainline folder in the build container; returns its exit status.
@@ -544,6 +570,7 @@ fn dev(device: &Profile, dir: &Path, card: bool) -> Result<()> {
             "build.sh",
         )
     })?;
+    lock::check()?; // the build took minutes
     kexec::run(&kexec::Kexec {
         zimage: &built(device, "zImage")?,
         dtb: &built(device, &mainline.dtb)?,
@@ -779,10 +806,11 @@ fn run(cli: Cli) -> Result<()> {
             card,
             nand,
             fallback,
+            ram,
             kernel: None,
         } => {
             let (p, dir) = mainline_dir(dir)?;
-            boot(&p, &dir, serial, Root { card, nand }, fallback)
+            boot(&p, &dir, serial, Root { card, nand, ram }, fallback)
         }
         Cmd::Dev { dir, card } => {
             let (p, dir) = mainline_dir(dir)?;

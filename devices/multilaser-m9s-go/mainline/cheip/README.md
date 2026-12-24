@@ -1,6 +1,6 @@
 # Cheip OS on the M9S-Go
 
-The device folder for [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (postmarketOS with a Rust shell), in the shape of its [`devices/samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte). The system runs from the microSD card; the tablet's own Android is untouched.
+The device folder for [Cheip OS](https://github.com/cheipstudio-cmyk/cheip-os) (postmarketOS with a Rust shell), in the shape of its [`devices/samsung-jflte`](https://github.com/cheipstudio-cmyk/cheip-os/tree/main/devices/samsung-jflte). The system runs from the microSD card, or without one from RAM; the tablet's own Android is untouched.
 
 ## Build and run
 
@@ -14,13 +14,15 @@ ssh user@172.16.42.1                                                    # no pas
 
 `boot` again after every power off: the tablet's `boot` partition still starts Android. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
+Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command ended with `/` on zram, about 12 minutes of which the image build is 6. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
+
 `build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh` and `xr829-bt` with `../xr829-bt/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
 ## What is here
 
 | Path | What |
 | --- | --- |
-| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial, SSH and Bluetooth services (the latter first loads the Wi-Fi driver with its MAC address, retrying a chip that missed its start), and at boot the reset delay, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
+| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, software video decoding (see [Video engine](../README.md#video-engine-2026-12-24)), the serial, SSH and Bluetooth services (the latter first loads the Wi-Fi driver with its MAC address, retrying a chip that missed its start), and at boot the reset delay, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |

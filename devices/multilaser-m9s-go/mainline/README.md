@@ -21,7 +21,10 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
+| CPU idle states, and a suspend-to-RAM driver that is off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle states work on the tablet; suspend has not woken it (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
+| Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
 | Internal storage (NAND), read-only, and Cheip started from it (see [Internal storage](#internal-storage)) | `patches/storage/`, `storage/`, `cheip/squashfs.sh` | builds; reading only partly run on the tablet, starting from it not yet (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -80,7 +83,7 @@ tablet-revive dev --card          # rebuild, kexec and start the card's system
 
 ## Cheip OS on the card (2026-12-23)
 
-`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet checked on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine.
+`card --cheip` writes postmarketOS with the Cheip OS shell instead of Alpine. The shell comes up on the screen, rendering with the [GPU](#gpu-2026-12-23), and `ssh user@172.16.42.1` logs in. Touch, sound, Wi-Fi, the battery, the power key, the clock and postmarketOS's firewall are set up at every boot, and a service starts [Bluetooth](#bluetooth) (not yet checked on the tablet). The device folder, the image build and what was checked are in [`cheip/`](cheip/README.md). `card` without `--cheip` still writes Alpine. Without a working card, `boot --ram` runs the same system from RAM.
 
 ```
 tablet-revive boot devices/multilaser-m9s-go/mainline
@@ -384,7 +387,61 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 - `axp20x_usb_power` cannot set this PMIC's input limit: it uses the AXP20x table, whose last entry (no limit) matches any value. The limit was set for the test by writing register `0x30` from a small module. The vendor u-boot's values are 0 = 900 mA, 1 = 500 mA, else none.
 - There is no `userspace` governor; to fix a frequency, set `scaling_min_freq` and `scaling_max_freq` to it.
 
-Not done: suspend to RAM, and no CPU idle states (the cores only wait for interrupts).
+## CPU idle and suspend to RAM (2026-12-24)
+
+`patches/suspend/`. CPU idle works. Suspend to RAM does not yet: the one real suspend tried has not woken, so `a50.config` leaves its driver off.
+
+### CPU idle
+
+One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
+
+| Core | Entries | Refused | Time in the state |
+| --- | --- | --- | --- |
+| 0 | 0 | 4542 | 0 s |
+| 1 | 1398 | 0 | 156 s |
+| 2 | 1472 | 0 | 146 s |
+| 3 | 2166 | 0 | 82 s |
+
+A call that returns without powering the core down counts as refused, so every entry of cores 1 to 3 powered down and came back through the resume address. Core 0 is refused each time, because the secure monitor only does `WFI` for it. The kernel log shows no lockup or stall.
+
+The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock; with it off nothing does, and the clock stays as the boot chain left it (`clk_ignore_unused`). The idle state has not been measured that way, nor with cores going offline and back. To check: `devmem 0x0300172c` (`0x00010001` is clock on and reset released).
+
+The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
+
+### What suspends the SoC
+
+The secure monitor (OP-TEE) answers PSCI 0.2, which has no `SYSTEM_SUSPEND`. Read from the monitor's binary with Ghidra:
+
+- `CPU_SUSPEND` needs StateID 0, or it returns "invalid parameters".
+- On cores 1 to 3 a power-down state arms the core's power-down and waits in `WFI`.
+- On core 0, level 0 or 1 is only a `WFI`. Level 2 (`0x02010000`, the vendor tree's `sys-sleep`) sends the arisc coprocessor a message and hands it the SoC. On a wake event its firmware returns through the monitor to the address Linux gave.
+
+The firmware reads what to do from 2 KiB of DRAM at `0x40020000` (the vendor's `super_standby_t`, then `extended_standby_t` at `+0x400`): wake events, a timeout, which power domains stay on and whether the DRAM self-refreshes.
+
+`patches/suspend/` has both halves. A `platform_suspend_ops` driver, `sun8i-a50-standby`, fills the block and calls `CPU_SUSPEND`, and `irq-sun6i-r` lets the firmware see the PMIC's interrupt while suspended. By default the driver keeps every power domain on, the CPU's included.
+
+### The suspend that did not wake
+
+A real suspend ran by mistake. The test script meant to stop before the firmware with `/sys/power/pm_test`, which a kernel without `CONFIG_PM_DEBUG` does not have, and went on to `echo mem >/sys/power/state`. No RTC alarm or timeout was set. The tablet left USB and has not woken. How far the suspend got is unknown.
+
+The SoC watchdog did not reset it because Linux turns it off: the suspend callback of `sunxi_wdt` stops a watchdog that is running, also one the boot stub started. Nothing resets a hang after that point, and `s2idle` goes through the same callback.
+
+What should wake it, read from the sources and not seen to work:
+
+- The power key. `axp20x-pek` keeps the AXP223's key edge interrupts as wake sources, `irq-sun6i-r` unmasks the PMIC's line towards the firmware, and the driver asks for key press and release, as the vendor kernel does (`CPUS_MEM_WAKEUP`).
+- Plugging USB in, over the same line (`VBUS_PLUGIN`). Unplugging does not.
+- The RTC alarm, which the driver also asks for.
+
+### Before trying again
+
+- Have someone at the tablet. Without the driver, `mem` and `freeze` in `/sys/power/state` still suspend to idle (`CONFIG_SUSPEND=y`), with the watchdog stopped and no wake ever tried. Nothing in the Cheip image writes them: it has no logind daemon (checked in the built image, 2026-12-24).
+- Turn `CONFIG_SUN8I_A50_STANDBY` on in `a50.config`.
+- Stop short of the firmware first: `echo core >/sys/power/pm_test`, and read the file back before `echo mem`. `a50.config` now sets `CONFIG_PM_DEBUG`, and `CONFIG_DPM_WATCHDOG`, which panics when a driver hangs for 30 s in suspend or resume and keeps the log.
+- `echo N >/sys/module/printk/parameters/console_suspend`, so that ramoops gets the messages of the suspend.
+- The second watchdog, `R_WDOG` (`0x07020400`), is unknown to Linux and stays armed. It has not been shown to reset anything.
+- The test loop's deadline counts while the tablet sleeps, so a wake after `WATCH_SECONDS` panics at once.
+
+Not tested: any wake, `s2idle`, `pm_test`, `R_WDOG` and the DPM watchdog. The firmware writes progress codes (`0xf3f3xxxx`) to the RTC register `0x0700010c`.
 
 ## GPU (2026-12-23)
 
@@ -480,6 +537,91 @@ Blocking the chip's rfkill (`rfkill block bluetooth`, or airplane mode) drives i
 
 Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with flow control on, `hci0` came up and heard 9 Bluetooth LE advertisers in 5 s. Blocking and unblocking the rfkill, then starting `xr829-bt` again, scanned again (twice). Started while the rfkill was blocked, it waited, then brought `hci0` up 5 s after the unblock and scanned. Not tested: the service on the card, pairing, audio, and Bluetooth while Wi-Fi is in use.
 
+## Video engine (2026-12-24)
+
+`patches/video/` brings up the video engine with mainline's `cedrus`, which decodes H.264, HEVC, MPEG-2 and VP8 through the V4L2 stateless API. It adds the A50 to `cedrus`, the engine's node, and the two pieces of SRAM it takes from the system controller. `sunxi_defconfig` already builds `cedrus` in, so the config does not change.
+
+- The engine is at `0x01c0e000`, interrupt SPI 25. Its clock is 456 MHz from `pll-ve` (the vendor's device tree asks for 460), the MBUS gate 400 MHz and the bus 200 MHz. All of them, and the PLL, are off when nothing decodes.
+- The system controller (`0x03000000`) has to hand it two SRAM areas: 2 MiB at `0x01a00000` (bit 0 of register 0, as on the H616) and SRAM C at `0x00038000` (bit 24 of register 4, as on the A64). The vendor driver also clears bits 1 to 30 of register 0; decoding did not need that.
+- The vendor kernel puts the engine behind the IOMMU. The IOMMU resets to bypass, so the engine works with physical addresses and no IOMMU driver.
+- The 64 MiB of CMA set for the [GPU](#gpu-2026-12-23) was enough at 1080p.
+
+Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GStreamer 1.28.9, FFmpeg 9.1):
+
+- 60-frame clips from libx264, libx265, libvpx and FFmpeg's MPEG-2 encoder. H.264 baseline 640x480, main 720p, high 1080p, 720p with 4 slices and B-frames, interlaced 576p, HEVC main 720p and 1080p, and VP8 720p: every frame identical to software decoding (MD5 of each). MPEG-2 720p: PSNR 71 dB against FFmpeg's decode (MPEG-2 does not require a bit-exact inverse DCT).
+- With the driver unbound and both SRAM areas handed back to the CPU, binding it again takes them again and it decodes. Decoding with one of them handed back reset the tablet (which one was not recorded).
+
+10 s of 1080p30 (H.264 at 8 Mbit/s, HEVC at 6 Mbit/s), one run each, start-up included, so about 28 fps is full speed for a 30 fps playback. CPU is in percent of one of the four cores.
+
+| | Video engine | Software |
+| --- | --- | --- |
+| H.264, decode only | 79 fps, 34 % | 34 fps, 322 % (`ffmpeg`, 4 threads) |
+| HEVC, decode only | 120 fps, 42 % | 17 fps, 257 % (`ffmpeg`, 4 threads) |
+| H.264 to the screen, at 30 fps (`playbin`, `kmssink`) | 28 fps, 12 % | 27 fps, 233 % |
+| H.264 through the pipeline of Cheip's player, at 30 fps | **2.4 fps**, 100 % | 18 fps, 258 % |
+
+### Apps
+
+- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower: it converts every frame to RGBA on the CPU, and the engine's frames are in uncached memory (the likely cause, not yet proven). GStreamer does not ask for cached ones. The Cheip image therefore keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)).
+- A player that hands the frames to the display, as `kmssink` does, gets the whole gain.
+- mpv and FFmpeg cannot use it yet: V4L2 request decoding is still unmerged ([FFmpeg 20847](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847), [mpv 14690](https://github.com/mpv-player/mpv/pull/14690)).
+- Cheip's browser (WebKitGTK) passes the video devices into its sandbox (read in `BubblewrapLauncher.cpp`); decoding there was not tried, and it probably inherits the player's setting.
+
+Not checked: the Cheip image itself with the engine or with the setting above (the pipeline was run in the test userland), a start from power-off, suspend, 1080p60, and 10-bit streams. `cedrus` has no VP9 or MJPEG, which the chip's datasheet lists.
+
+### Run the test again
+
+```
+bash devices/multilaser-m9s-go/mainline/video/build.sh   # in Linux or WSL: $HOME/a50/out/video.tar.gz
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive shell 'mkdir /video && mount -t tmpfs -o size=700m tmpfs /video'
+tablet-revive push <path to video.tar.gz> /video/video.tar.gz
+tablet-revive shell --timeout 600 'cd /video && gzip -dc video.tar.gz | tar -xf - && rm video.tar.gz && mkdir -p dev sys proc tmp && mount -o bind /dev dev && mount -o bind /sys sys && mount -t proc proc proc && mount -t tmpfs tmpfs tmp'
+tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check'   # or speed, or play
+```
+
+## Camera (2026-12-24)
+
+`patches/camera/`, `camera/`. The sensor is found and powered, but no frame arrives yet.
+
+The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
+
+| | Rear (`sensor1`) | Front (`sensor0`) |
+| --- | --- | --- |
+| Used by stock | yes | no (`sensor0_used = 0`) |
+| Sensor | GalaxyCore GC030A, VGA, one MIPI lane | the same name |
+| Address on I2C2 | `0x21` (`sys_config.fex` writes `0x42`) | `0x21` |
+| Power-down, reset | PE5, PE6 | PE3, PE4 |
+
+Both use the master clock on PE0 (24 MHz), the bus on PE1/PE2 and the same supplies: I/O 1.8 V from `dldo4` (also port E's supply), analog 2.8 V from `eldo2`, core 1.2 V from `eldo3`. The stock kernel's log finds one GC030A.
+
+`sun6i-csi` does not drive the A50's capture block, which Allwinner calls CSIC, so `sun8i-a50-csi` is a new driver: one parser and one DMA channel write raw Bayer straight to memory, and the ISP and scalers stay unused. The MIPI CSI-2 receiver is the A83T's, and on the A50 the vendor driver adds three writes to it.
+
+Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`:
+
+- The rear sensor answers its chip ID, and the sensor, the receiver and the video node register.
+- The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
+- While streaming, the master clock runs at 24 MHz, the CSI module clock at 297 MHz and the MBUS gate at 400 MHz.
+- With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
+- With the A83T's receiver setup alone, streaming starts but the capture interrupt never fires, with the sensor's test pattern or without.
+
+Not tested: the three added receiver writes, so no frame yet. The tablet was down when they were ready.
+
+The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`). Built, not run.
+
+`tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
+
+To test, build the capture program in WSL or Linux, from this folder, then boot and run it:
+
+```
+bash docker.sh arm-linux-gnueabihf-gcc -O2 -Wall -static camera/capture.c -o $HOME/a50/out/capture
+tablet-revive boot devices/multilaser-m9s-go/mainline
+tablet-revive push <path to capture> /dev/capture
+tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/camera/test.sh
+```
+
+`capture -p` turns on the sensor's test pattern (its register is from MediaTek's GC030A driver, unverified on this part). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
+
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
@@ -492,7 +634,8 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
-| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; no video decode | screen rotation in Cheip (`iio-sensor-proxy`), video decode |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | screen rotation in Cheip (`iio-sensor-proxy`), cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
+| 11 | Rear camera GC030A on MIPI CSI-2 | the sensor probes and is powered, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
 
 Newer Android is a separate path; see the device README.

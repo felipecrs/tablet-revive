@@ -1,0 +1,58 @@
+From c3adceefeca39c0527e4babaaaadc836227bcdd0 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:15:05 -0300
+Subject: [PATCH] irqchip/sun6i-r: let the A50's SCP see the NMI during suspend
+
+During normal operation the NMI is masked towards the SCP, which has no
+handler for it. While the system is suspended, the SCP waits for the
+PMIC's interrupt on that line to wake it. Shutdown leaves it masked.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/irqchip/irq-sun6i-r.c | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/irqchip/irq-sun6i-r.c b/drivers/irqchip/irq-sun6i-r.c
+index b139a39a4..ace93c005 100644
+--- a/drivers/irqchip/irq-sun6i-r.c
++++ b/drivers/irqchip/irq-sun6i-r.c
+@@ -95,6 +95,11 @@ static void sun6i_r_intc_set_nmi_bit(u32 reg)
+ 	writel_relaxed(readl_relaxed(base + reg) | SUN6I_NMI_BIT, base + reg);
+ }
+ 
++static void sun6i_r_intc_clear_nmi_bit(u32 reg)
++{
++	writel_relaxed(readl_relaxed(base + reg) & ~SUN6I_NMI_BIT, base + reg);
++}
++
+ static void sun6i_r_intc_nmi_ack(struct irq_data *data)
+ {
+ 	if (irqd_get_trigger_type(data) & IRQ_TYPE_EDGE_BOTH)
+@@ -286,9 +291,14 @@ static int sun6i_r_intc_suspend(void *data)
+ 	u32 buf[BITS_TO_U32(MAX(SUN6I_NR_TOP_LEVEL_IRQS, SUN6I_NR_MUX_BITS))];
+ 	int i;
+ 
+-	/* The NMI is already enabled, and the other bits are the SCP's. */
+-	if (shared_with_scp)
++	/*
++	 * The NMI is already enabled, and the other bits are the SCP's. Unmask
++	 * it there: the SCP wakes the system on the PMIC's interrupt.
++	 */
++	if (shared_with_scp) {
++		sun6i_r_intc_clear_nmi_bit(SUN6I_IRQ_MASK(0));
+ 		return 0;
++	}
+ 
+ 	/* Wake IRQs are enabled during system sleep and shutdown. */
+ 	bitmap_to_arr32(buf, wake_irq_enabled, SUN6I_NR_TOP_LEVEL_IRQS);
+@@ -320,7 +330,9 @@ static void sun6i_r_intc_resume(void *data)
+ 
+ static void sun6i_r_intc_shutdown(void *data)
+ {
+-	sun6i_r_intc_suspend(data);
++	/* At shutdown the SCP takes no wake event: leave the NMI masked there. */
++	if (!shared_with_scp)
++		sun6i_r_intc_suspend(data);
+ }
+ 
+ static const struct syscore_ops sun6i_r_intc_syscore_ops = {
