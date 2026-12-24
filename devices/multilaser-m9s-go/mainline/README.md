@@ -63,7 +63,7 @@ Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s;
 
 ## Inherited state
 
-The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
+The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. Not run on the tablet yet (2026-12-24). No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
 
 ```
 # what Linux inherits: one boot, nothing written

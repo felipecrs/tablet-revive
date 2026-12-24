@@ -168,6 +168,57 @@ pub struct Scrub<'a> {
     pub skip: &'a [String],
 }
 
+/// What the stub writes in one round: reset values into `scrubbed` (indices into `regs`), the saved
+/// values back into the other kept registers, and nothing (mask 0, only read) elsewhere.
+fn writes(regs: &[Reg], scrubbed: &[usize], originals: &BTreeMap<u32, u32>) -> Vec<[u32; 3]> {
+    regs.iter()
+        .enumerate()
+        .map(|(i, r)| match originals.get(&r.addr) {
+            _ if scrubbed.contains(&i) => [r.addr, r.mask, r.reset],
+            Some(&old) => [r.addr, r.mask, old],
+            None => [r.addr, 0, 0],
+        })
+        .collect()
+}
+
+fn fails(
+    seen: &mut HashMap<Vec<usize>, Outcome>,
+    boot: &mut impl FnMut(&[usize]) -> Result<Outcome>,
+    part: &[usize],
+) -> Result<bool> {
+    let outcome = match seen.get(part) {
+        Some(&outcome) => outcome,
+        None => {
+            let outcome = boot(part)?;
+            seen.insert(part.to_vec(), outcome);
+            outcome
+        }
+    };
+    Ok(outcome != Outcome::Works)
+}
+
+/// Names what in `set` breaks the check or the boot: each group `ddmin` finds goes to `report` and
+/// is left out, until the rest works or nothing is left. Returns that rest. No set is booted twice,
+/// except a found one: a check can fail by chance (the XR829 sometimes misses its start).
+fn culprits(
+    mut set: Vec<usize>,
+    mut boot: impl FnMut(&[usize]) -> Result<Outcome>,
+    mut report: impl FnMut(&[usize], Outcome),
+) -> Result<Vec<usize>> {
+    let mut seen = HashMap::new();
+    while !set.is_empty() && fails(&mut seen, &mut boot, &set)? {
+        let found = ddmin(set.clone(), |part| fails(&mut seen, &mut boot, part))?;
+        seen.remove(&found);
+        if fails(&mut seen, &mut boot, &found)? {
+            report(&found, seen[&found]);
+            set.retain(|i| !found.contains(i));
+        } else {
+            println!("it worked this time, so that failure was chance: searching again");
+        }
+    }
+    Ok(set)
+}
+
 struct Bench<'a> {
     s: &'a Scrub<'a>,
     regs: Vec<Reg>,
@@ -234,16 +285,7 @@ impl Bench<'_> {
         let device = self.s.device;
         let mailbox = device.mainline()?.mailbox;
         self.rounds += 1;
-        let writes: Vec<[u32; 3]> = self
-            .regs
-            .iter()
-            .enumerate()
-            .map(|(i, r)| match self.originals.get(&r.addr) {
-                _ if scrubbed.contains(&i) => [r.addr, r.mask, r.reset],
-                Some(&old) => [r.addr, r.mask, old],
-                None => [r.addr, 0, 0],
-            })
-            .collect();
+        let writes = writes(&self.regs, scrubbed, &self.originals);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.subsec_nanos() ^ self.rounds);
@@ -258,7 +300,7 @@ impl Bench<'_> {
         ramboot::boot(&file, device.soc()?.kernel_load)?;
         let Some(mut shell) = test_shell(device)? else {
             println!("  no test kernel: waiting for Android");
-            device::android(&device.usb, self.s.serial)?;
+            self.recover()?;
             return Ok((Outcome::NoBoot, Vec::new()));
         };
         // long enough for the check, short enough that a stuck one ends by itself
@@ -269,10 +311,11 @@ impl Bench<'_> {
             Err(e) if self.rounds == 1 => return Err(e),
             Err(e) => {
                 println!("  the test kernel died: {e:#}");
-                device::android(&device.usb, self.s.serial)?;
+                self.recover()?;
                 return Ok((Outcome::NoBoot, Vec::new()));
             }
         };
+        let mut lost = false;
         let outcome = match &self.check {
             None => Outcome::Works,
             Some(script) => match check(&mut shell, &self.push, script) {
@@ -286,6 +329,7 @@ impl Bench<'_> {
                 }
                 Err(e) => {
                     println!("  check: {e:#}");
+                    lost = true;
                     Outcome::Broken
                 }
             },
@@ -300,7 +344,25 @@ impl Bench<'_> {
             || shell
                 .run(&back.join(" && "), Duration::from_secs(30))
                 .is_ok_and(|(_, status)| status == 0);
+        // the check took the tablet or the link down: the next round needs it back
+        if lost || !self.restored {
+            self.recover()?;
+        }
         Ok((outcome, held))
+    }
+
+    /// Gets the tablet back to Android after a round that lost it. A hung test kernel is reset by
+    /// its deadline, 900 s at most after its shell came up.
+    fn recover(&self) -> Result<()> {
+        let start = Instant::now();
+        loop {
+            match device::android(&self.s.device.usb, self.s.serial) {
+                Ok(()) => return Ok(()),
+                Err(e) if start.elapsed() > Duration::from_secs(16 * 60) => return Err(e),
+                Err(e) => println!("  {e:#}: waiting for the test kernel's deadline"),
+            }
+            sleep(Duration::from_secs(30));
+        }
     }
 
     fn names(&self, set: &[usize]) -> String {
@@ -358,80 +420,82 @@ impl Bench<'_> {
         Ok((outcome, held, differ))
     }
 
-    /// Whether the feature breaks or the kernel does not boot with `part` at reset.
-    fn fails(&mut self, seen: &mut HashMap<Vec<usize>, Outcome>, part: &[usize]) -> Result<bool> {
-        let outcome = match seen.get(part) {
-            Some(&outcome) => outcome,
-            None => {
-                println!(
-                    "round {}: scrubbing {}: {}",
-                    self.rounds + 1,
-                    part.len(),
-                    self.names(part)
-                );
-                let (outcome, _) = self.round(part)?;
-                println!("  {outcome}");
-                seen.insert(part.to_vec(), outcome);
-                outcome
-            }
-        };
-        Ok(outcome != Outcome::Works)
+    /// One boot of the search.
+    fn trial(&mut self, part: &[usize]) -> Result<Outcome> {
+        println!(
+            "round {}: scrubbing {}: {}",
+            self.rounds + 1,
+            part.len(),
+            self.names(part)
+        );
+        let (outcome, _) = self.round(part)?;
+        println!("  {outcome}");
+        Ok(outcome)
     }
 
     fn search(&mut self) -> Result<()> {
-        let (baseline, held, differ) = self.audit()?;
+        let (mut baseline, held, differ) = self.audit()?;
         if self.check.is_none() {
             return Ok(());
+        }
+        // a check can fail by chance: once more before giving up
+        if baseline != Outcome::Works {
+            baseline = self.trial(&[])?;
         }
         ensure!(
             baseline == Outcome::Works,
             "the check fails with nothing scrubbed: nothing to search for"
         );
-        let mut set: Vec<usize> = differ
+        let set: Vec<usize> = differ
             .into_iter()
             .filter(|&i| !self.s.skip.contains(&self.regs[i].name))
             .collect();
         ensure!(!set.is_empty(), "nothing is left to scrub");
-        // what each set did: a boot costs a minute, so none is tried twice
-        let mut seen: HashMap<Vec<usize>, Outcome> = HashMap::new();
-        loop {
-            if !self.fails(&mut seen, &set)? {
-                println!("\nwith all of them at reset it works: nothing inherited matters here");
-                return Ok(());
-            }
-            let found = ddmin(set.clone(), |part| self.fails(&mut seen, part))?;
-            let rest: Vec<usize> = set.iter().filter(|i| !found.contains(i)).copied().collect();
-            let what = seen[&found];
-            println!(
-                "\n{} at reset: {what}",
-                if found.len() == 1 {
+        let lines: Vec<String> = (self.regs.iter().zip(&held))
+            .map(|(r, held)| {
+                format!(
+                    "  {} {:#010x}: held {held:#010x}, reset {:#010x}",
+                    r.name, r.addr, r.reset
+                )
+            })
+            .collect();
+        let (mut reported, mut to_boot) = (false, Vec::new());
+        let rest = culprits(
+            set,
+            |part| self.trial(part),
+            |found, what| {
+                reported = true;
+                let which = if found.len() == 1 {
                     "this register"
                 } else {
                     "these together"
+                };
+                println!("\n{which} at reset: {what}");
+                for &i in found {
+                    println!("{}", lines[i]);
                 }
+                // a boot that needs them hides what the feature needs: the rest is searched alone
+                if what == Outcome::NoBoot {
+                    to_boot.extend_from_slice(found);
+                }
+                println!();
+            },
+        )?;
+        println!(
+            "{}",
+            match (reported, rest.is_empty()) {
+                (false, _) => "with all of them at reset it works: nothing inherited matters here",
+                (true, false) => "everything else at reset works",
+                (true, true) => "nothing else differs from reset",
+            }
+        );
+        if !to_boot.is_empty() {
+            println!(
+                "not tried with the feature, as the kernel needs them to boot: {}",
+                self.names(&to_boot)
             );
-            for &i in &found {
-                let r = &self.regs[i];
-                println!(
-                    "  {} {:#010x}: held {:#010x}, reset {:#010x}",
-                    r.name, r.addr, held[i], r.reset
-                );
-            }
-            // a boot that needs them hides what the feature needs: leave them and look again
-            if what == Outcome::NoBoot && !rest.is_empty() {
-                println!("the kernel needs them to boot; searching the rest\n");
-                set = rest;
-                continue;
-            }
-            if rest.is_empty() {
-                println!("they are all that differs");
-            } else if self.fails(&mut seen, &rest)? {
-                println!("the rest at reset still breaks it: skip these and run again");
-            } else {
-                println!("everything else at reset works");
-            }
-            return Ok(());
         }
+        Ok(())
     }
 }
 
@@ -472,6 +536,8 @@ pub fn run(s: &Scrub) -> Result<()> {
         .map(|(file, remote)| Ok((read(file)?, remote.clone())))
         .collect::<Result<_>>()?;
     let mut bench = Bench {
+        // saved values from an earlier run are not written back yet
+        restored: originals.is_empty(),
         s,
         regs,
         stub: read(s.stub)?,
@@ -480,7 +546,6 @@ pub fn run(s: &Scrub) -> Result<()> {
         check,
         push,
         originals,
-        restored: true,
         rounds: 0,
     };
     let start = Instant::now();
@@ -558,6 +623,44 @@ mod tests {
             assert!(!(0x0300_1800..0x0300_1810).contains(&r.addr), "{}", r.name);
             assert!(r.addr != 0x0300_1a70, "{}", r.name);
         }
+    }
+
+    #[test]
+    fn kept_registers_get_their_old_value_back_unless_scrubbed() {
+        let regs = parse("A 0x10 0x0\nK 0x14 0x0 0x1 keep\n").unwrap();
+        let originals = BTreeMap::from([(0x14, 1)]);
+        assert_eq!(writes(&regs, &[], &originals), [[0x10, 0, 0], [0x14, 1, 1]]);
+        assert_eq!(
+            writes(&regs, &[0, 1], &originals),
+            [[0x10, u32::MAX, 0], [0x14, 1, 0]]
+        );
+    }
+
+    #[test]
+    fn a_chance_failure_is_not_reported_and_what_stops_the_boot_is_set_aside() {
+        let (mut flaked, mut found) = (false, Vec::new());
+        // 7 stops the kernel, 3 breaks the feature, and one boot without either fails by chance
+        let rest = culprits(
+            (0..10).collect(),
+            |set| {
+                Ok(if set.contains(&7) {
+                    Outcome::NoBoot
+                } else if set.contains(&3) || !std::mem::replace(&mut flaked, true) {
+                    Outcome::Broken
+                } else {
+                    Outcome::Works
+                })
+            },
+            |set, what| found.push((set.to_vec(), what)),
+        )
+        .unwrap();
+        assert!(flaked);
+        found.sort_by_key(|(set, _)| set.clone());
+        assert_eq!(
+            found,
+            [(vec![3], Outcome::Broken), (vec![7], Outcome::NoBoot)]
+        );
+        assert_eq!(rest, [0, 1, 2, 4, 5, 6, 8, 9]);
     }
 
     #[test]
