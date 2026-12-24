@@ -1,4 +1,4 @@
-From d61f31442d7fe369403bf4f83d5c90c1e5c6b275 Mon Sep 17 00:00:00 2001
+From 8c6cbbeecb0edd4c1b5375001d46d02789bafe4b Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Wed, 23 Dec 2026 20:06:03 -0300
 Subject: [PATCH 10/10] ARM: configs: a50: enable devfreq cooling
@@ -7,19 +7,20 @@ It lets the thermal framework lower the GPU clock.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- arch/arm/configs/a50.config | 2 ++
- 1 file changed, 2 insertions(+)
+ arch/arm/configs/a50.config | 3 +++
+ 1 file changed, 3 insertions(+)
 
 diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
-index c5fde5f27..3b5a081a4 100644
+index c5fde5f27..99addb75d 100644
 --- a/arch/arm/configs/a50.config
 +++ b/arch/arm/configs/a50.config
-@@ -27,6 +27,8 @@ CONFIG_CMA_SIZE_MBYTES=64
- # Keep the log across a crash: the vendor DT reserves a ramoops region the bootloader leaves alone.
- CONFIG_PSTORE=y
- CONFIG_PSTORE_CONSOLE=y
-+# lets a hot GPU slow down
-+CONFIG_DEVFREQ_THERMAL=y
- CONFIG_PSTORE_PMSG=y
- CONFIG_PSTORE_RAM=y
+@@ -5,6 +5,9 @@ CONFIG_PINCTRL_SUN8I_A50=y
+ CONFIG_PINCTRL_SUN8I_A50_R=y
+ CONFIG_SUN8I_A50_R_CCU=y
  
++# Lets a hot GPU slow down.
++CONFIG_DEVFREQ_THERMAL=y
++
+ # The stock bootloader hands over its own (vendor) device tree: use the one appended to the image.
+ CONFIG_ARM_APPENDED_DTB=y
+ # CONFIG_ARM_ATAG_DTB_COMPAT is not set

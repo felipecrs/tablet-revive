@@ -20,7 +20,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 | Path | What |
 | --- | --- |
-| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial, SSH and Bluetooth services (the latter first retries a Wi-Fi chip that missed its start), and at boot the reset delay, the Wi-Fi driver with its MAC address, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
+| `device.json`, `APKBUILD`, `files/` | Cheip's device package: screen scale, the serial, SSH and Bluetooth services (the latter first loads the Wi-Fi driver with its MAC address, retrying a chip that missed its start), and at boot the reset delay, the sound routing and the clock write-back; a firewall rule and a NetworkManager setting |
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |

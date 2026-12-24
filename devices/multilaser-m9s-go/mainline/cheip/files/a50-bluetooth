@@ -1,11 +1,10 @@
 #!/bin/sh
-# The XR829's Bluetooth: xr829-bt loads the firmware and keeps hci0 alive for as long as it runs.
-# The chip has no address of its own, so derive a locally administered one from the chip ID, as
-# a50.start does for Wi-Fi.
+# The XR829: load its Wi-Fi driver, then its Bluetooth. xr829-bt loads the Bluetooth firmware and
+# keeps hci0 alive for as long as it runs. One script, because the three steps must run in order.
 
 # The chip's Wi-Fi side often misses its start, and the kernel gives up on its port (mmc1).
 # Restarting the port while the Bluetooth reset is held brings it up (mainline README "Wi-Fi").
-# Here, so that it is over before xr829-bt drives the same reset.
+# The driver gives up 2 s after its load, and xr829-bt drives the same reset.
 if ! grep -qs SDIO_ID /sys/bus/sdio/devices/*/uevent; then
 	for r in /sys/class/rfkill/rfkill*; do grep -qx bluetooth "$r/name" && bt=$r/soft; done # not hci0's
 	was=$(cat "$bt")
@@ -19,11 +18,17 @@ if ! grep -qs SDIO_ID /sys/bus/sdio/devices/*/uevent; then
 	echo "$was" >"$bt"
 fi
 
+# The chip has no address of its own and the Wi-Fi driver makes up a new one at every load. Derive
+# locally administered ones from the chip ID (SID), as U-Boot does on Allwinner boards, so they stay
+# the same, also after the card is written again.
 sid=$(for r in 0 4 8 c; do devmem 0x0300620$r; done)
+# 02: locally administered; the Wi-Fi driver derives two more from the last bytes
+address() { echo "$1" | sha256sum | sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/'; }
 case $sid in
 *[1-9a-fA-F]*)
-	address=$(echo "bluetooth $sid" | sha256sum | sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
-	set -- -a "$address"
+	modprobe xr829 macaddr="$(address "$sid")"
+	set -- -a "$(address "bluetooth $sid")"
 	;;
+*) modprobe xr829 ;; # an unreadable chip ID: leave the drivers' own addresses
 esac
 exec /usr/lib/a50/xr829-bt "$@" # without -a it makes up an address

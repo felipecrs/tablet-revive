@@ -8,19 +8,6 @@
 	devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
 ) &
 
-# Wi-Fi: the XR829 has no MAC address of its own and its driver makes up a new one at every load.
-# Derive a locally administered one from the chip ID (SID), as U-Boot does on Allwinner boards, so
-# it stays the same, also after the card is written again.
-sid=$(for r in 0 4 8 c; do devmem 0x0300620$r; done)
-case $sid in
-*[1-9a-fA-F]*)
-	# 02: locally administered; the driver derives two more from the last bytes
-	mac=$(echo "$sid" | sha256sum | sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
-	modprobe xr829 macaddr="$mac"
-	;;
-*) modprobe xr829 ;; # an unreadable chip ID: leave the driver's random address
-esac
-
 # Sound: the codec starts muted and with nothing routed (README "Sound"). These are the card's
 # routing switches; the volumes are only defaults that the shell's slider changes.
 mix() { amixer -q -c 0 cset "name=$1" "$2"; }
