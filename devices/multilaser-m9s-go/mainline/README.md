@@ -304,7 +304,7 @@ tinycap /dev/rec.wav -c 2 -r 48000 -b 16 -t 2            # -c 2 while a stereo f
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
 - Mono needs two I2S slots on both sides: the card's `dai-tdm-slot-num = <2>` for the CPU side (without it, mono ran at half rate) and `0012` for the codec (without it, a mono recording kept only its upper 8 bits). With both, a mono recording of a tone read 16593 in all 16 bits (2026-12-23). `0012` also changes mono on the driver's other boards (A33, A64); it was measured only on this tablet.
 - To hear a mono file on the speaker, set `AIF1 DA0 Stereo Playback Route` to `Sum Mono` with `amixer`, which sets both sides; `tinymix` sets only the left one of a two-sided route. A recording and a playback running together need the same number of channels.
-- Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23); plugging in has not been tried.
+- Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23), and detection was checked by hand (2026-12-24).
 - Not done: the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
 
 ## Wi-Fi (2026-12-23)
@@ -528,7 +528,7 @@ At the driver's default of 1 Hz, one reading of the three axes takes 6 s, becaus
 
 Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
 
-Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. Not yet checked on the tablet.
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. On the tablet, auto-rotate turned the screen (seen by hand, 2026-12-24).
 
 ## Bluetooth
 
@@ -615,7 +615,7 @@ Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boo
 - The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
 - While streaming, the master clock runs at 24 MHz, the CSI module clock at 300 MHz and the MBUS gate at 400 MHz.
 - With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
-- The A83T's receiver setup alone is not enough: with it, streaming started and the capture interrupt never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
+- The first try, with the A83T's receiver setup and the old clock source, got no capture interrupt: streaming started and it never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
 Not tested: the gain control, unbinding and rebinding the receiver, and capture while the display or the video engine is busy.
 
