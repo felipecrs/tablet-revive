@@ -494,6 +494,7 @@ fn scrub(device: &Profile, dir: &Path, args: ScrubArgs) -> Result<()> {
     timing::step("start stub", || {
         build(device, dir, &["WATCH_SECONDS=240"], "stub/build.sh")
     })?;
+    lock::check()?; // the builds took minutes
     // a file as given, else one the build made
     let file = |name: &str| -> Result<PathBuf> {
         if Path::new(name).is_file() {
@@ -519,7 +520,11 @@ fn scrub(device: &Profile, dir: &Path, args: ScrubArgs) -> Result<()> {
         registers: &dir.join("scrub/registers.txt"),
         stub: &built(device, "kernel-stub.bin")?,
         zimage: &built(device, "zImage")?,
-        dtb: &file(args.dtb.as_deref().unwrap_or(&mainline.dtb))?,
+        // without --dtb the built one, whatever a file of that name here holds
+        dtb: &match args.dtb.as_deref() {
+            Some(name) => file(name)?,
+            None => built(device, &mainline.dtb)?,
+        },
         check: check.as_deref(),
         push: &push,
         skip: &args.skip,

@@ -13,7 +13,10 @@
 #   arisc use them.
 # - PSI and debug (0x78c, 0x79c), the timer block with the watchdog (0x03009000).
 # - USB OTG (0xa70 and bits 8 and 24 of 0xa8c): the test kernel's shell.
-# - UART0 (bits 0 and 16 of 0x90c): the debug console.
+# - UART0's clock and reset (bits 0 and 16 of 0x90c): the debug console. Its pins are reset, and
+#   Linux sets them up again.
+# - Port C and the NAND clocks: the raw NAND is wired there, and the test kernel has no driver that
+#   would take them over again.
 # - The R_ domain (PRCM, port L): the arisc and its bus to the PMIC.
 # - The pins' voltage mode registers (0x0300b340 on), and every RTC register but the 32 kHz output.
 
@@ -31,9 +34,6 @@ HSTIMER_BGR       0x0300173c 0x00000000
 AVS_CLK           0x03001740 0x00000000
 PWM_BGR           0x030017ac 0x00000000
 IOMMU_BGR         0x030017bc 0x00000000
-NAND0_CLK         0x03001810 0x00000000
-NAND1_CLK         0x03001814 0x00000000
-NAND_BGR          0x0300182c 0x00000000
 SMHC0_CLK         0x03001830 0x00000000
 SMHC1_CLK         0x03001834 0x00000000
 SMHC2_CLK         0x03001838 0x00000000
@@ -68,13 +68,6 @@ PB_CFG0           0x0300b024 0x77777777
 PB_CFG1           0x0300b028 0x00000777
 PB_DRV0           0x0300b038 0x00155555
 PB_PULL0          0x0300b040 0x00000000
-PC_CFG0           0x0300b048 0x77777777
-PC_CFG1           0x0300b04c 0x77777777
-PC_CFG2           0x0300b050 0x00000007
-PC_DRV0           0x0300b05c 0x55555555
-PC_DRV1           0x0300b060 0x00000001
-PC_PULL0          0x0300b064 0x40000440
-PC_PULL1          0x0300b068 0x00000001
 PD_CFG0           0x0300b06c 0x00000077
 PD_CFG1           0x0300b070 0x00000000
 PD_CFG2           0x0300b074 0x00000000

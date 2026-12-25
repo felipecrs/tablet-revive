@@ -636,6 +636,9 @@ mod tests {
         for r in &regs {
             assert!(!(0x0300_1800..0x0300_1810).contains(&r.addr), "{}", r.name);
             assert!(r.addr != 0x0300_1a70, "{}", r.name);
+            // nor the raw NAND's clocks and pins (port C)
+            assert!(!(0x0300_1810..0x0300_1830).contains(&r.addr), "{}", r.name);
+            assert!(!(0x0300_b048..0x0300_b06c).contains(&r.addr), "{}", r.name);
         }
     }
 
