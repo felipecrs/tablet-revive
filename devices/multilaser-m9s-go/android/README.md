@@ -138,7 +138,7 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
   - `netd` logs `Failed to start trafficcontroller` (`Bad address`) and keeps running. Data usage counting is probably broken. Not checked.
 - **Twelfth run** (2026-12-25), the first enforcing one (no `androidboot.selinux=permissive`; only the test init's own domain was permissive): Android did not complete its boot. The policy kept `mke2fs` from opening the loop device, so the blank `data.img` was never formatted. The tablet returned to Android 10 by itself.
 
-The test init now adds SELinux rules for that and for the other denials around the blank disks and the `vndservicemanager` stand-in. It compiles (checked with a cross compiler outside Docker), but no boot image was built with it. Other denials remain: the audio HAL creating a TCP socket, `init` mounting on `oemfs` and `vold` reading `vdc`'s process state. The next enforcing boot will show whether they matter.
+The test init now adds SELinux rules for that and for the other denials around the blank disks and the `vndservicemanager` stand-in. A boot image with it is built and has not booted yet. Other denials remain: the audio HAL creating a TCP socket, `init` mounting on `oemfs` and `vold` reading `vdc`'s process state. The next enforcing boot will show whether they matter.
 
 Not done: installing it in `system` and `boot`. `m9s.boot_system` on the command line makes the same init boot the installed system, and `flash-boot --system` flashes both. Neither has run.
 
