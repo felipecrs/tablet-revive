@@ -132,6 +132,7 @@ The root is `root.squashfs`, a file on Android's `cache` partition, with a writa
 ```
 bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/a50/out/cheip/root.squashfs
 adb -s <serial> root && adb -s <serial> push <that file> /cache/root.squashfs   # from Android
+adb -s <serial> reboot                     # and wait until Android is back, see below
 cd devices/multilaser-m9s-go
 tablet-revive boot --nand                  # try it from RAM
 tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM. Wait 2 minutes: an earlier reset ends in fastboot
@@ -139,6 +140,8 @@ tablet-revive android                      # flash from Android, so that the bat
 tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
 tablet-revive lock <name> --wait -- tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
 ```
+
+The mainline kernel mounts `/cache` without replaying its journal (`ro,noload`), so a file Android has just written or renamed can still look as before. Boot Android once more before booting mainline: on 2026-12-25, a kernel booted right after a new `root.squashfs` took the old one's name still ran the old one, and ran the new one after Android had booted again.
 
 The image in `--rollback` has to be what Android needs: on this tablet that is the patched boot image `boot` held before mainline, not the stock one. Without this tool, `fastboot flash boot <image>` does the same from fastboot; from the running system, `tablet-revive shell 'devmem 0x07000118 32 0x5f && devmem 0x7fffff04 32 2 && devmem 0x7fffff00 32 0x44414544'` gets it there.
 
@@ -149,6 +152,8 @@ Measured from RAM with `fastboot boot` (2026-12-24): fastboot came back by itsel
 Rebuilt with that day's master (which takes the PMIC's interrupt back when something turns it off) and tried from RAM again: Cheip started from `/cache`, an NMI bit cleared by hand was back within 2 s, and `KEY_POWER` written into the power key's input device woke the screen. The screen turns off about 30 s after the last input (measured on the image before). A real press was not tried on either image ([it was on a later one](#started-from-the-partitions-2026-12-25)).
 
 The image rebuilt after the charge limit's review fixes was tried from RAM the same way (2026-12-24). Cheip started from `/cache`. An end threshold of 50 switched the charger off (register `0x33` read `0x53` from the PMIC) and 100 switched it back on (`0xd3`), both in sysfs and through Cheip's file. The PMIC's interrupt was enabled, and `KEY_POWER` woke the screen again.
+
+The image built on 2026-12-25 with the camera, the 80 % default and no ModemManager at boot was tried from RAM with the kernel meant for `boot`. Cheip started from `/cache` on an overlay root, the flag read `0x5f` at 14 s and `0` at 144 s, the threshold read 80 with the battery full and not charging, `rc-status` listed no crashed service, `wlan0` heard 4 networks, `KEY_POWER` turned the screen off and on, libcamera delivered 10 frames and the log had no kernel error.
 
 `fastboot boot` runs a `uImage` through `bootm`, while `boot` is started with `boota` (the bootloader's environment), so a try from RAM does not prove that an image starts from a partition. A kernel without the stub hung at the logo from `boot` on 2026-12-22. `recovery` is started the same way: `flash-boot mainline-nand.img --partition recovery --rollback <the recovery image> --yes` and then `adb reboot recovery` try a new image with Android still in `boot`.
 
