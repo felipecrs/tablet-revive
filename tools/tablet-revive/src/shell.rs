@@ -90,23 +90,34 @@ impl Shell {
         port.write_all(b"\x03\nstty -echo; PS1=; PS2=\n")?;
         sleep(Duration::from_millis(300));
         port.clear(serialport::ClearBuffer::Input)?;
-        Ok(Shell::new(Box::new(port), false))
+        Shell::new(Box::new(port), false)
+            .answering()
+            .with_context(|| format!("nothing on the tablet answers on {name}"))
+    }
+
+    /// The shell, once it ran a command: a serial port can show up before anything reads it (a
+    /// system still starting), and writes to it then fail or go nowhere.
+    fn answering(mut self) -> Result<Shell> {
+        self.run("true", Duration::from_secs(5))?;
+        Ok(self)
     }
 
     /// The network shell if it answers, else the serial one, waiting up to `wait` for either.
     /// Giving `port` means that serial port and no network.
     pub fn connect(port: Option<&str>, wait: Duration) -> Result<Shell> {
-        if let Some(port) = port {
-            return Shell::serial(port);
-        }
         let start = Instant::now();
         loop {
-            if let Some(stream) = tcp() {
+            if port.is_none()
+                && let Some(stream) = tcp()
+            {
                 return Ok(Shell::new(Box::new(stream), true));
             }
-            if let Some(port) = serial_port()? {
-                // the port can show up before anything reads it (a system still starting)
-                match Shell::serial(&port) {
+            let found = match port {
+                Some(name) => Some(name.to_string()),
+                None => serial_port()?,
+            };
+            if let Some(name) = found {
+                match Shell::serial(&name) {
                     Ok(shell) => return Ok(shell),
                     Err(e) if start.elapsed() >= wait => return Err(e),
                     Err(_) => {}
@@ -383,6 +394,30 @@ mod tests {
         let error = shell.write_image(b"image", "/dev/mmcblk0").unwrap_err();
         assert!(error.to_string().contains("not an SD card"), "{error}");
         assert!(!sent.borrow().contains("gunzip"));
+    }
+
+    /// A serial port whose other end nothing reads yet.
+    struct Unread;
+
+    impl Write for Unread {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for Unread {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::TimedOut.into())
+        }
+    }
+
+    #[test]
+    fn a_port_that_nothing_answers_on_is_not_a_shell() {
+        assert!(Shell::new(Box::new(Unread), false).answering().is_err());
     }
 
     #[test]
