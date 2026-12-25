@@ -14,7 +14,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 `boot` again after every power off: the tablet's `boot` partition starts Android, or the system on [internal storage](../README.md#internal-storage), not the card. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
-Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command ended with `/` on zram, about 12 minutes of which the image build is 6. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
+Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command took about 12 minutes, 6 of them building the image, and ended with `/` on zram. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
 
 `build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh`, `xr829-bt` with `../xr829-bt/build.sh` and the shell with `shell/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
@@ -71,7 +71,7 @@ This image stops charging at 80 % by default (chosen on 2026-12-25). Cheip's rel
 
 The setting itself is written: [Protect battery](https://github.com/felipecrs/cheip-os/tree/shell-protect-battery) on Cheip's Battery page offers Off, 80, 85, 90 and 95 where the kernel has `charge_control_end_threshold`. Its root helper saves the level and applies it again at each start. Tried on the tablet from RAM (2026-12-24, full and on USB power): each choice set the threshold, and a shell restart applied the saved one again.
 
-TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting (no upstream pull request yet).
+TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting ([cheip-os#430](https://github.com/cheipstudio-cmyk/cheip-os/pull/430), a draft).
 
 ## Keeping settings across restarts
 

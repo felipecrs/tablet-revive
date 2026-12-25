@@ -162,7 +162,7 @@ No Cheip program writes `/sys/power/state`: the power key turns the screen off, 
 
 With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script), so a reset in the first two minutes lands in fastboot (such a reset was not tried).
 
-Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That is meant to work from Android, fastboot and the running system; of the last, only the tool's way from there into fastboot has been tried (2026-12-24). While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
+Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That is meant to work from Android, fastboot and the running system; from the running system it did (2026-12-25, [below](#started-from-the-partitions-2026-12-25)). While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
 
 ### Started from the partitions (2026-12-25)
 
@@ -172,11 +172,11 @@ The image built at `53c4094` (SHA-1 starting `082fc9b4d650`), with a person at t
 - In `boot`, with `flash-boot --mainline`: "mainline is up at +96s", the flag read 0, no errors at 150 s. The image came up, so the tool's automatic rollback did not run and is still not tried on the tablet.
 - Without a PC: cable unplugged, power held until off, powered on. Cheip came up. That start's `/var/log/cheip-usb.txt` went from "not attached" to "no host after 15 s" and "still not attached after rebind", and the script then set the address anyway, which is what the flag is cleared by. The flag read 0 once the cable was back (uptime 177 s). Not tried: a second restart with no cable in between, which would show that the flag was cleared without a PC.
 
-Going back to Android from a `boot` that holds mainline was not run. This tablet's `boot` was left holding mainline.
+Later that day `flash-boot`, run from mainline with Android's image, took the tablet back: in fastboot after 19 s and Android up after 85 s.
 
-The image with the camera and the 80 % default (`mainline-night.img`, SHA-1 starting `80aa27335186`) was flashed to `boot` on 2026-12-25 at 08:35. Right after, and again over USB at 08:51 (18 minutes into that start), the flag read 0, the root was the overlay, the threshold 80, no service had crashed, the only kernel errors were ramoops lines, `cheip-shell` drew on a KMS plane and `wlan0` heard networks (4 at 08:51). The running root file's SHA-256 matched the one pushed.
+The image with the camera and the 80 % default (`mainline-night.img`, SHA-1 starting `80aa27335186`) was flashed to `boot` on 2026-12-25, between 08:33 and 08:35. Right after, and again over USB 18 minutes into that start, the flag read 0, the root was the overlay, the threshold 80, no service had crashed, the only kernel errors were ramoops lines, `cheip-shell` drew on a KMS plane and `wlan0` heard networks (4 the second time). The running root file's SHA-256 matched the one pushed.
 
-`boot` does not read back whole from the running system: the first 9,371,648 bytes match that image, and 22 of the 23 pieces of 64 KiB from there on read as in the Android boot image `boot` held before. The boot loader evidently reads the new bytes, since that kernel, with its device tree at the end, runs. So this driver can return old data for what was written last. Why was not looked into.
+`boot` does not read back whole from the running system: the first 9,371,648 bytes match that image, and 22 of the 23 pieces of 64 KiB from there on read as in the Android boot image `boot` held just before. The boot loader evidently reads the new bytes, since that kernel, with its device tree at the end, runs. So this driver can return old data for what was written last. Why was not looked into.
 
 ### Writing
 
