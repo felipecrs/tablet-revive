@@ -584,7 +584,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GStreamer 1.28.9, FFmpeg 9.1):
 
 - 60-frame clips from libx264, libx265, libvpx and FFmpeg's MPEG-2 encoder. H.264 baseline 640x480, main 720p, high 1080p, 720p with 4 slices and B-frames, interlaced 576p, HEVC main 720p and 1080p, and VP8 720p: every frame identical to software decoding (MD5 of each). MPEG-2 720p: PSNR 71 dB against FFmpeg's decode (MPEG-2 does not require a bit-exact inverse DCT).
-- With the driver unbound and both SRAM areas handed back to the CPU, binding it again takes them again and it decodes. Decoding with one of them handed back reset the tablet (which one was not recorded).
+- With the driver unbound and both SRAM areas handed back to the CPU, binding it again takes them again and it decodes. With SRAM C alone handed back, H.264 main 720p still decoded identically (2026-12-24), so the driver may not need it. An earlier try with one area handed back reset the tablet (which one was not recorded).
 
 10 s of 1080p30 (H.264 at 8 Mbit/s, HEVC at 6 Mbit/s), one run each, start-up included, so about 28 fps is full speed for a 30 fps playback. CPU is in percent of one of the four cores.
 
@@ -597,14 +597,22 @@ Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GS
 
 ### Apps
 
-- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower, so the Cheip image keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)).
-- Why: its video sink is `videoconvert ! videoscale` to RGBA, at most 720 wide (`shell/src/media.rs` in cheip-os), so one core converts every pixel of the full frame before scaling. GStreamer's `v4l2codecs` hands over the decoder's own buffer without copying it, and that buffer is uncached DMA memory. That this is what costs the time is likely, not yet proven.
-- Ways out, none measured on the tablet yet (`decode-test.sh cheip`): cached buffers from `cedrus` (userspace has to ask for them and GStreamer does not, so the kernel would have to force them), or a change in Cheip, to scale before converting or to pass the frames to the GPU with `glupload` and give Slint the GL texture.
+- Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower, so the Cheip image keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)). Its video sink converts and scales every frame to RGBA on the CPU (`shell/src/media.rs` in cheip-os), and GStreamer's `v4l2codecs` hands over the decoder's own uncached buffer. That reading it uncached is what costs the time is likely, not proven.
+- A change to Cheip that imports that buffer into the GPU instead plays at full rate ([branch](https://github.com/felipecrs/cheip-os/tree/video-gpu-scaling), not yet proposed upstream). Cheip's Files viewer, 2026-12-24, `testsrc2` H.264 High at 30 fps (3.7 and 7.1 Mbit/s), on the Cheip image booted from RAM with the shell built from 0.6.46, one 20 s run each. CPU is the shell's, in percent of one core:
+
+  | Cheip 0.6.46 | 720p: pictures/s, redraws/s, CPU | 1080p: pictures/s, redraws/s, CPU |
+  | --- | --- | --- |
+  | software decoding | 30, 18.5, 318 % | 21, 14.5, 378 % |
+  | video engine | 5, 5, 114 % | 3.2, 3.3, 109 % |
+  | video engine, with the change | 30, 17, 36 % | 30, 16, 40 % |
+
+  "Redraws" is what Slint reports: the window updates less often than the pictures arrive, on either path. With the change and a software decoder the numbers match the first row. The screenshots of the first and last rows matched the same frame decoded on a PC (median colour difference at most 2 of 255). Not tried: seeking, pausing, Novagram's player, and the fallback when the GPU refuses a frame.
+- Measuring Cheip from RAM: in `/home/user/.local/share/cheip/data.json` set `setup_done` (or the first-run wizard covers the screen) and `screen_timeout` to `5` (never), and delete `/run/user/*/gpu-ui-*` before restarting the shell, or a second start within 2 minutes drops to the software renderer.
 - A player that hands the frames to the display, as `kmssink` does, gets the whole gain.
 - mpv and FFmpeg cannot use it yet: V4L2 request decoding is still unmerged ([FFmpeg 20847](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847), [mpv 14690](https://github.com/mpv-player/mpv/pull/14690)).
 - Cheip's browser (WebKitGTK) passes the video devices into its sandbox (read in `BubblewrapLauncher.cpp`); decoding there was not tried, and it probably inherits the player's setting.
 
-Not checked: the Cheip image itself with the engine or with the setting above (the pipeline was run in the test userland), a start from power-off, suspend, 1080p60, and 10-bit streams. `cedrus` has no VP9 or MJPEG, which the chip's datasheet lists.
+Not checked: a start from power-off, suspend, 1080p60, and 10-bit streams. `cedrus` has no VP9 or MJPEG, which the chip's datasheet lists.
 
 ### Run the test again
 
