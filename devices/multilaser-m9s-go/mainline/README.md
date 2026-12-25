@@ -86,6 +86,8 @@ Run on the tablet on 2026-12-24, from RAM, with a Wi-Fi scan (`wifi/scan.sh`) as
 | Without the 32 kHz claim (`no-32k.dtb`) | 29 of the 77 registers the list had then were not at reset. Named `LOSC_OUT_GATING` (`0x07000060`: held 1, reset 0) by itself; the other 28 at reset worked | 16, 10 min 17 s |
 | Normal device tree | All 29 at reset worked: nothing inherited matters to the scan | 2, 2 min 15 s |
 
+Port C and the NAND clocks then came off the list, leaving 67. With that list an audit (24 not at reset) and a plain boot of the test kernel worked (2026-12-24). The two searches above were not run again, and `--skip` has not been run on the tablet.
+
 ## The system on the SD card
 
 Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is built on) from its microSD slot, on the mainline kernel, and `ssh root@172.16.42.1` logs in over the USB cable (Cheip's porting goal).
