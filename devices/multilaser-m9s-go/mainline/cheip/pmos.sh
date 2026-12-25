@@ -81,6 +81,10 @@ rootfs=$work/chroot_native/home/pmos/rootfs/multilaser-m9s-go.img
 sudo mount -o loop "$rootfs" /mnt
 # `user` without a password: ssh over the USB cable only (a50-usb-ssh)
 sudo sed -i 's/^user:[^:]*:/user::/' /mnt/etc/shadow
+# the UI package puts ModemManager in the default runlevel; this tablet has no modem, and as the
+# only service that `need`s polkit it starts a second polkitd after D-Bus already activated one,
+# which OpenRC then reports as failed. D-Bus still activates both when something asks
+sudo rm -f /mnt/etc/runlevels/default/modemmanager
 sudo test -f /mnt/etc/a50-root
 sudo umount /mnt
 # the card: an MBR with that filesystem as partition 1, which the test initramfs mounts
