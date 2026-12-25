@@ -564,12 +564,12 @@ How it was measured, on a test kernel from RAM with Cheip from internal storage:
 
 - The battery was full. The USB input was limited to 500 mA (register `0x30`, `power/pmicreg.c`), held at 4.7 V (`voltage_min`), and a new charge cycle started (`charge_behaviour` to `inhibit-charge`, then `auto`). The battery then takes what the system leaves of the USB input and supplies what is missing (positive: charging).
 - `power/measure.sh` averages `current_now`. The absolute values depend on the port; the differences do not.
-- That kernel's device tree had `cpu-sleep` enabled, turned off through sysfs except while it was measured. It did not hang, in under two minutes with it on.
+- That kernel's device tree had `cpu-sleep` enabled, turned off through sysfs except while it was measured. It did not hang, in about two minutes with it on in all.
 - The load is there so that the battery does not reach what it accepts while charging (about 130 mA at full), which would hide the difference.
 
 Found, not fixed:
 
-- With Cheip's shell running, `fb0/blank` does nothing, as the shell owns the display. Turning the display off with the screen needs a change in Cheip's shell.
+- While Cheip's shell holds the display, the kernel ignores `fb0/blank` (how DRM works; not tried). Turning the display off with the screen needs a change in Cheip's shell.
 - Cheip's CPU saving does not run here: all four cores stay online with the screen off. `cheip-helper cpu-apply` runs under `set -eu`, and `p=$(cat /var/lib/cheip/perf 2>/dev/null)` ends it when that file is missing, as on this image (traced with `sh -x`). An empty file there should fix it; not tested.
 - The vendor's device tree enables a DRAM frequency driver (`allwinner,sunxi-dramfreq`); mainline has none. Not measured.
 
