@@ -49,10 +49,16 @@ fn wait_for_fastboot(usb: &Usb, keys: &str, timeout: Duration) -> Result<()> {
 /// hang) or in Android.
 pub fn to_fastboot(device: &Profile, serial: Option<&str>) -> Result<()> {
     let (soc, mailbox) = (device.soc()?, device.mainline()?.mailbox);
-    if current_states(&device.usb)?.contains("fastboot") {
+    let states = current_states(&device.usb)?;
+    if states.contains("fastboot") {
         return Ok(());
     }
-    if let Ok(mut shell) = Shell::connect(None, Duration::ZERO) {
+    // while Android is on USB, a shell that answers is some other device's
+    let shell = match states.contains("android") {
+        true => None,
+        false => Shell::connect(None, Duration::ZERO).ok(),
+    };
+    if let Some(mut shell) = shell {
         let script = format!(
             "devmem {:#x} 32 {:#x} && {}",
             soc.boot_flag,

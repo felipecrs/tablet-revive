@@ -193,10 +193,20 @@ enum Cmd {
         /// Start the system on the SD card instead of staying in RAM
         #[arg(long)]
         card: bool,
+        /// Start the root on internal storage instead (a squashfs on Android's cache partition)
+        #[arg(long, conflicts_with = "card")]
+        nand: bool,
+        /// Build what goes into the `boot` partition: until its system is up, a reset ends in
+        /// fastboot. Pack out/kernel-stub.bin with `pack-boot` to flash it
+        #[arg(long, requires = "nand")]
+        fallback: bool,
+        /// Run this kernel (start stub and zImage-dtb) as it is, without building or waiting for it
+        #[arg(long, conflicts_with_all = ["card", "nand", "ram", "dir"])]
+        kernel: Option<PathBuf>,
         /// Start postmarketOS with Cheip OS from RAM, for a tablet without a card: builds its
         /// image as `card --cheip` does, copies it into compressed RAM and switches to it.
         /// Nothing done there survives a reboot
-        #[arg(long, conflicts_with = "card")]
+        #[arg(long, conflicts_with_all = ["card", "nand"])]
         ram: bool,
     },
     /// Rebuild the test kernel in Docker and start it on the running one (kexec)
@@ -318,6 +328,10 @@ enum Cmd {
         /// Refuse to flash below this battery percentage
         #[arg(long, default_value_t = 50)]
         min_battery: u8,
+        /// The image holds a mainline kernel built with `boot --fallback`: wait for its system to
+        /// come up instead of Android, and put the rollback image back if it ends in fastboot
+        #[arg(long)]
+        mainline: bool,
         /// Check everything and print the plan, change nothing
         #[arg(long)]
         dry_run: bool,
@@ -433,22 +447,58 @@ fn card_root(card: bool) -> &'static str {
     if card { "CARD_ROOT=1" } else { "CARD_ROOT=0" }
 }
 
-fn boot(device: &Profile, dir: &Path, serial: Option<String>, card: bool, ram: bool) -> Result<()> {
+/// The root the system runs from; none of them: the test system.
+#[derive(Clone, Copy)]
+struct Root {
+    card: bool,
+    nand: bool,
+    ram: bool,
+}
+
+/// Runs an already built kernel from RAM, for one that may not come up (the fallback's proof).
+fn boot_kernel(device: &Profile, kernel: &Path, serial: Option<String>) -> Result<()> {
+    let soc = *device.soc()?;
+    ramboot::to_fastboot(device, serial.as_deref())?;
+    ramboot::boot(kernel, soc.kernel_load)?;
+    println!("started; follow the tablet with `tablet-revive watch`");
+    Ok(())
+}
+
+fn boot(
+    device: &Profile,
+    dir: &Path,
+    serial: Option<String>,
+    root: Root,
+    fallback: bool,
+) -> Result<()> {
     let mainline = device.mainline()?;
     let soc = *device.soc()?;
     // first: it takes minutes, and it builds the kernel without the next step's settings
-    let system = ram.then(|| system_image(device, dir, true)).transpose()?;
+    let system = root
+        .ram
+        .then(|| system_image(device, dir, true))
+        .transpose()?;
+    let nand_root = if root.nand {
+        "NAND_ROOT=1"
+    } else {
+        "NAND_ROOT=0"
+    };
     timing::step("build", || {
         build(
             device,
             dir,
-            &["BOOT_SECONDS=100000", card_root(card)],
+            &["BOOT_SECONDS=100000", card_root(root.card), nand_root],
             "build.sh",
         )
     })?;
-    timing::step("start stub", || {
-        build(device, dir, &["WATCH_SECONDS=2700"], "stub/build.sh")
-    })?;
+    // a flashed kernel has 5 minutes to get its system up and keep it up for one, then a reset
+    // (to fastboot)
+    let stub: &[&str] = if fallback {
+        &["WATCH_SECONDS=300", "FASTBOOT_ON_RESET=1"]
+    } else {
+        &["WATCH_SECONDS=2700"]
+    };
+    timing::step("start stub", || build(device, dir, stub, "stub/build.sh"))?;
     let kernel = built(device, "kernel-stub.bin")?;
     lock::check()?; // the builds took minutes
     timing::step("to the bootloader", || {
@@ -830,13 +880,21 @@ fn run(cli: Cli) -> Result<()> {
             download::run(&url, out.as_deref(), sha256.as_deref())
         }
         Cmd::Boot {
+            serial,
+            kernel: Some(kernel),
+            ..
+        } => boot_kernel(&profile(None)?, &kernel, serial),
+        Cmd::Boot {
             dir,
             serial,
             card,
+            nand,
+            fallback,
             ram,
+            kernel: None,
         } => {
             let (p, dir) = mainline_dir(dir)?;
-            boot(&p, &dir, serial, card, ram)
+            boot(&p, &dir, serial, Root { card, nand, ram }, fallback)
         }
         Cmd::Dev { dir, card } => {
             let (p, dir) = mainline_dir(dir)?;
@@ -897,15 +955,17 @@ fn run(cli: Cli) -> Result<()> {
             partition,
             serial,
             min_battery,
+            mainline,
             dry_run,
             yes,
         } => device::flash_boot(&device::FlashBoot {
             device: &profile(None)?,
-            serial: Some(&device::usb_serial(serial.as_deref())?),
+            serial: serial.as_deref(),
             image: &image,
             rollback: &rollback,
             partition: &partition,
             min_battery,
+            mainline,
             dry_run,
             yes,
         }),

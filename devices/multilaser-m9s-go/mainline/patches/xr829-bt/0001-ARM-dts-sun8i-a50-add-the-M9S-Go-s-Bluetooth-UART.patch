@@ -89,7 +89,7 @@ index 38b447f9e..349bd552c 100644
 +			};
  		};
  
- 		mmc0: mmc@4020000 {
+ 		nand: nand-controller@4011000 {
 @@ -448,6 +453,8 @@ uart1: serial@5000400 {
  			reg-io-width = <4>;
  			clocks = <&ccu CLK_BUS_UART1>;

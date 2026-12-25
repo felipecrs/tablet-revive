@@ -1,0 +1,78 @@
+From eef62175f7ccd1f7915d63218b95b2005951aa08 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:07:51 -0300
+Subject: [PATCH 3/4] ARM: dts: sun8i-a50: add the NAND controller and enable
+ it on the M9S-Go
+
+The pins, clocks and interrupt are those of the stock device tree.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts |  4 +++
+ arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 28 +++++++++++++++++++
+ 2 files changed, 32 insertions(+)
+
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+index 2472d81f6..644118fc7 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
+@@ -206,6 +206,10 @@ &dma {
+ 	status = "okay";
+ };
+ 
++&nand {
++	status = "okay";
++};
++
+ &pwm {
+ 	pinctrl-names = "default";
+ 	pinctrl-0 = <&pwm0_pin>;
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+index f38acfc34..f3253b7fd 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
++++ b/arch/arm/boot/dts/allwinner/sun8i-a50.dtsi
+@@ -328,6 +328,20 @@ i2c0_pins: i2c0-pins {
+ 				bias-pull-up;
+ 			};
+ 
++			nand_pins: nand-pins {
++				pins = "PC0", "PC1", "PC2", "PC4", "PC6", "PC7", "PC8",
++				       "PC9", "PC10", "PC11", "PC12", "PC13", "PC14";
++				function = "nand0";
++				drive-strength = <20>;
++			};
++
++			nand_cs_rb_pins: nand-cs-rb-pins {
++				pins = "PC3", "PC5", "PC15", "PC16";
++				function = "nand0";
++				drive-strength = <20>;
++				bias-pull-up;
++			};
++
+ 			uart0_pb_pins: uart0-pb-pins {
+ 				pins = "PB9", "PB10";
+ 				function = "uart0";
+@@ -339,6 +353,20 @@ uart0_pf_pins: uart0-pf-pins {
+ 			};
+ 		};
+ 
++		nand: nand-controller@4011000 {
++			compatible = "allwinner,sun8i-a50-nand";
++			reg = <0x04011000 0x1000>;
++			interrupts = <GIC_SPI 28 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&ccu CLK_BUS_NAND>, <&ccu CLK_MBUS_NAND>,
++				 <&ccu CLK_NAND0>, <&ccu CLK_NAND1>,
++				 <&ccu CLK_PLL_PERIPH0>;
++			clock-names = "ahb", "mbus", "mod", "ecc", "pll-periph0";
++			resets = <&ccu RST_BUS_NAND>;
++			pinctrl-names = "default";
++			pinctrl-0 = <&nand_pins>, <&nand_cs_rb_pins>;
++			status = "disabled";
++		};
++
+ 		mmc0: mmc@4020000 {
+ 			compatible = "allwinner,sun8i-a50-mmc";
+ 			reg = <0x04020000 0x1000>;
+-- 
+2.56.1
+

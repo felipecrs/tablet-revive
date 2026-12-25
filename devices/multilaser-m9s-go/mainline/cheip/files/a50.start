@@ -1,11 +1,24 @@
 #!/bin/sh
 # What this tablet needs on top of Cheip OS, at every boot.
 
+# Nothing has woken the tablet from suspend yet, and one left asleep needs its power button. With
+# /dev/null over the file nothing can ask for it, not even a root shell by mistake.
+# TODO: drop this once a suspended tablet wakes (../README.md "Internal storage").
+mount -o bind /dev/null /sys/power/state
+
 # The start stub's watcher resets the tablet when the test session ends; give this system a day, but
 # only once the USB network is up: a system nobody can reach goes back to Android by itself.
 (
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
-	devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
+	if [ "$(($(devmem 0x07000118 32)))" -eq 95 ]; then
+		# started by a stub that asks for fastboot (0x5f) on the next reset, for a kernel in
+		# `boot`: up. A crash in the first minute should still end in fastboot, so only then take
+		# that back and drop the deadline
+		sleep 60
+		devmem 0x7fffff00 32 0 && devmem 0x7fffff08 32 0 && devmem 0x07000118 32 0
+	else
+		devmem 0x7fffff04 32 86400 && devmem 0x7fffff00 32 0x44414544
+	fi
 ) &
 
 # Sound: the codec starts muted and with nothing routed (README "Sound"). These are the card's

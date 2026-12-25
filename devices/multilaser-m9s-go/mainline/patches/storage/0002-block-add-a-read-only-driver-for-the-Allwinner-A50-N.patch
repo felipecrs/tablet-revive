@@ -1,0 +1,829 @@
+From a55efd0e0c4c4f9403799be41f237335358e5e0b Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:07:50 -0300
+Subject: [PATCH 2/4] block: add a read-only driver for the Allwinner A50 NAND
+
+The NAND of A50 tablets is formatted by Allwinner's flash translation
+layer, which ships only as part of the vendor's kernel. The driver links
+that library, taken from the tablet's own stock kernel by
+tablet-revive's delink.py into nc-core.S, and provides the kernel
+services it calls, after the GPL glue of Allwinner's BSP. Without that
+file the option is not offered.
+
+It reads only. The library gets a plain variable where it expects the
+controller's command register, and each of its accesses calls the
+driver, which passes on a short list of commands that cannot change the
+flash and refuses the others, program and erase among them.
+/sys/devices/.../gate_test shows it on the library's own path.
+
+Not for mainline: it depends on code that cannot be distributed.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/block/Kconfig           |   2 +
+ drivers/block/Makefile          |   1 +
+ drivers/block/a50_nand/Kconfig  |  14 +
+ drivers/block/a50_nand/Makefile |   2 +
+ drivers/block/a50_nand/glue.c   | 612 ++++++++++++++++++++++++++++++++
+ drivers/block/a50_nand/nc.h     | 117 ++++++
+ 6 files changed, 748 insertions(+)
+ create mode 100644 drivers/block/a50_nand/Kconfig
+ create mode 100644 drivers/block/a50_nand/Makefile
+ create mode 100644 drivers/block/a50_nand/glue.c
+ create mode 100644 drivers/block/a50_nand/nc.h
+
+diff --git a/drivers/block/Kconfig b/drivers/block/Kconfig
+index 858320b6e..50a920acd 100644
+--- a/drivers/block/Kconfig
++++ b/drivers/block/Kconfig
+@@ -372,4 +372,6 @@ config BLK_DEV_ZONED_LOOP
+ 
+ 	  If unsure, say N.
+ 
++source "drivers/block/a50_nand/Kconfig"
++
+ endif # BLK_DEV
+diff --git a/drivers/block/Makefile b/drivers/block/Makefile
+index 2d8096eb8..cd2d8dcef 100644
+--- a/drivers/block/Makefile
++++ b/drivers/block/Makefile
+@@ -38,6 +38,7 @@ obj-$(CONFIG_BLK_DEV_NULL_BLK)	+= null_blk/
+ obj-$(CONFIG_BLK_DEV_RUST_NULL) += rnull/
+ 
+ obj-$(CONFIG_BLK_DEV_UBLK)			+= ublk_drv.o
++obj-y += a50_nand/
+ obj-$(CONFIG_BLK_DEV_ZONED_LOOP) += zloop.o
+ 
+ swim_mod-y	:= swim.o swim_asm.o
+diff --git a/drivers/block/a50_nand/Kconfig b/drivers/block/a50_nand/Kconfig
+new file mode 100644
+index 000000000..692b5fffb
+--- /dev/null
++++ b/drivers/block/a50_nand/Kconfig
+@@ -0,0 +1,14 @@
++# SPDX-License-Identifier: GPL-2.0
++config BLK_DEV_A50_NAND
++	bool "Allwinner A50 NAND through the vendor's translation layer (read-only)"
++	depends on ARCH_SUNXI && !THUMB2_KERNEL && !VMAP_STACK
++	depends on $(success,test -f $(srctree)/drivers/block/a50_nand/nc-core.S)
++	default y
++	help
++	  Read-only access to the NAND of Allwinner A50 tablets, with the flash
++	  translation layer of the stock firmware. The library has no source:
++	  nc-core.S is made from the tablet's own stock kernel by
++	  tablet-revive's delink.py, and the result must not be distributed.
++
++	  The library maps its buffers for DMA wherever they are, the stack
++	  included, so it cannot run with VMAP_STACK.
+diff --git a/drivers/block/a50_nand/Makefile b/drivers/block/a50_nand/Makefile
+new file mode 100644
+index 000000000..1bd0f350f
+--- /dev/null
++++ b/drivers/block/a50_nand/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0
++obj-$(CONFIG_BLK_DEV_A50_NAND) += glue.o nc-core.o
+diff --git a/drivers/block/a50_nand/glue.c b/drivers/block/a50_nand/glue.c
+new file mode 100644
+index 000000000..534fb4aea
+--- /dev/null
++++ b/drivers/block/a50_nand/glue.c
+@@ -0,0 +1,612 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Read-only access to the NAND of the Allwinner A50.
++ *
++ * Copyright (C) 2016 Allwinner.
++ *
++ * The flash translation layer and the raw NAND code are Allwinner's libnand, which has no source.
++ * The build takes them from the tablet's stock kernel (nc-core.S, made by delink.py in
++ * tablet-revive, devices/multilaser-m9s-go/mainline/storage/). This file is what that library
++ * calls, after the GPL glue of Allwinner's BSP, and a read-only block device on top.
++ *
++ * Nothing here can program or erase the flash: the library gets a plain variable where it expects
++ * the controller's command register, and every command goes through stock_gate_write().
++ */
++
++#include <linux/bitmap.h>
++#include <linux/blkdev.h>
++#include <linux/clk.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/io.h>
++#include <linux/mutex.h>
++#include <linux/platform_device.h>
++#include <linux/reset.h>
++#include <linux/semaphore.h>
++#include <linux/slab.h>
++#include <linux/wait.h>
++
++#include "nc.h"
++
++/* The command register, its bits named as in drivers/mtd/nand/raw/sunxi_nand.c */
++#define NDFC_CMD		0x24
++#define NDFC_RCMD_SET		0x28	/* bits 7:0 are the second command of a read */
++#define NDFC_WCMD_SET		0x2c	/* and of a write */
++#define NDFC_ACCESS_DIR		BIT(20)	/* the data goes to the flash */
++#define NDFC_DATA_TRANS		BIT(21)
++#define NDFC_SEND_CMD1		BIT(22)	/* bits 7:0 */
++#define NDFC_SEND_CMD2		BIT(24)
++#define NDFC_SEND_CMD34		(BIT(28) | BIT(29))	/* more commands, which no read needs */
++#define NDFC_BATCH		GENMASK(31, 30)		/* page and ECC modes */
++
++/* a read is bounced through one of these: the library maps what it reads into for DMA */
++#define A50_NAND_BOUNCE		SZ_64K
++
++/* First commands that cannot change what the flash holds. */
++static const u8 a50_nand_allowed[] = {
++	0x00, 0x30, 0x31, 0x3f,		/* page read, cache read */
++	0x05, 0x06, 0xe0,		/* change read column */
++	0x70, 0x71, 0x78,		/* status */
++	0x90, 0xec, 0xed,		/* ID, parameter page, unique ID */
++	0xee, 0xef,			/* get and set features: timing, read retry; volatile */
++	0xfc, 0xff,			/* reset */
++};
++
++/* Second commands of a read; a program ends in 10, 11 or 15 and an erase in d0 or d1. */
++static const u8 a50_nand_allowed_second[] = { 0x30, 0x31, 0x32, 0x35, 0x3f, 0xe0 };
++
++static struct device *a50_nand_dev;
++static void __iomem *a50_nand_base;
++static struct clk *a50_nand_pll, *a50_nand_mclk, *a50_nand_cclk;
++static u32 a50_nand_cmd_shadow;
++static atomic_t a50_nand_refused;
++static atomic_t a50_nand_skipped;
++static DECLARE_BITMAP(a50_nand_seen, 256);
++static DEFINE_SEMAPHORE(a50_nand_physic, 1);
++static DEFINE_MUTEX(a50_nand_io);
++static DECLARE_WAIT_QUEUE_HEAD(a50_nand_rb);
++static DECLARE_WAIT_QUEUE_HEAD(a50_nand_dma);
++static void *a50_nand_bounce;
++
++/* The command register. */
++
++u32 *stock_gate_map(void __iomem *reg)
++{
++	/* only the one controller: every command goes to its register */
++	WARN_ON(reg != a50_nand_base + NDFC_CMD);
++	return &a50_nand_cmd_shadow;
++}
++
++static bool a50_nand_safe(u32 value)
++{
++	u8 first = value;
++
++	if (value & NDFC_SEND_CMD34 || (value & NDFC_BATCH && value & NDFC_ACCESS_DIR))
++		return false;
++	if (value & NDFC_SEND_CMD1 &&
++	    !memchr(a50_nand_allowed, first, sizeof(a50_nand_allowed)))
++		return false;
++	/* the second command is in a register of its own, written before this one */
++	if (value & NDFC_SEND_CMD2) {
++		u32 reg = value & NDFC_ACCESS_DIR ? NDFC_WCMD_SET : NDFC_RCMD_SET;
++		u8 second = readl(a50_nand_base + reg);
++
++		if (!memchr(a50_nand_allowed_second, second, sizeof(a50_nand_allowed_second)))
++			return false;
++	}
++	/* data towards the flash: only the parameters of "set features" */
++	if (value & NDFC_ACCESS_DIR && value & NDFC_DATA_TRANS)
++		return value & NDFC_SEND_CMD1 && first == 0xef;
++	return true;
++}
++
++/* Every write of the command register, the only way to the chip, comes through here. */
++void stock_gate_write(u32 value)
++{
++	bool safe = a50_nand_safe(value);
++
++	if (value & NDFC_SEND_CMD1 && !test_and_set_bit(value & 0xff, a50_nand_seen))
++		dev_info(a50_nand_dev, "command %02x: %s\n", value & 0xff,
++			 safe ? "allowed" : "refused");
++	if (!safe) {
++		atomic_inc(&a50_nand_refused);
++		dev_warn_ratelimited(a50_nand_dev, "refused command word %08x\n", value);
++		return;
++	}
++	writel(value, a50_nand_base + NDFC_CMD);
++}
++
++u32 stock_gate_read(void)
++{
++	return readl(a50_nand_base + NDFC_CMD);
++}
++
++/*
++ * The FTL's erases, writes and bad-block marks: it is told they worked, and the chip is left alone.
++ * The log says what it wanted to change.
++ */
++
++static int a50_nand_skip(const char *what, struct nc_op *op)
++{
++	dev_info_ratelimited(a50_nand_dev, "not %s: chip %u block %u page %u\n", what, op->chip,
++			     op->block, op->page);
++	/* who asked: what is left undone may matter to what is read later */
++	if (atomic_inc_return(&a50_nand_skipped) <= 3)
++		dump_stack();
++	return 0;
++}
++
++int stock_ro_erase(struct nc_op *op)
++{
++	return a50_nand_skip("erasing", op);
++}
++
++int stock_ro_write(struct nc_op *op)
++{
++	return a50_nand_skip("writing", op);
++}
++
++int stock_ro_mark(struct nc_op *op)
++{
++	return a50_nand_skip("marking", op);
++}
++
++/* What the library calls. The names and arguments are those of Allwinner's glue. */
++
++int stock_nand_print(const char *fmt, ...)
++{
++	struct va_format vaf;
++	va_list args;
++
++	va_start(args, fmt);
++	vaf.fmt = fmt;
++	vaf.va = &args;
++	dev_info(a50_nand_dev, "%pV", &vaf);
++	va_end(args);
++	return 0;
++}
++
++int stock_nand_print_dbg(const char *fmt, ...)
++{
++	struct va_format vaf;
++	va_list args;
++
++	va_start(args, fmt);
++	vaf.fmt = fmt;
++	vaf.va = &args;
++	dev_dbg(a50_nand_dev, "%pV", &vaf);
++	va_end(args);
++	return 0;
++}
++
++int stock_nand_clkrequest(u32 index)
++{
++	struct clk *clks[] = { a50_nand_mclk, a50_nand_cclk };
++	int i, ret;
++
++	for (i = 0; i < ARRAY_SIZE(clks); i++) {
++		ret = clk_set_parent(clks[i], a50_nand_pll);
++		if (!ret)
++			ret = clk_set_rate(clks[i], 20000000);
++		if (!ret)
++			ret = clk_prepare_enable(clks[i]);
++		if (ret) {
++			dev_err(a50_nand_dev, "clock %d: %d\n", i, ret);
++			return -1;
++		}
++	}
++	return 0;
++}
++
++void stock_nand_clkrelease(u32 index)
++{
++	clk_disable_unprepare(a50_nand_mclk);
++	clk_disable_unprepare(a50_nand_cclk);
++}
++
++/* the library asks for the data rate in MHz (the clock runs at twice that) and the ECC clock */
++int stock_nand_setclk(u32 index, u32 data_mhz, u32 ecc_mhz)
++{
++	if (clk_set_rate(a50_nand_mclk, data_mhz * 2000000UL) ||
++	    clk_set_rate(a50_nand_cclk, ecc_mhz * 1000000UL))
++		return -1;
++	dev_info(a50_nand_dev, "clocks %lu and %lu Hz\n", clk_get_rate(a50_nand_mclk),
++		 clk_get_rate(a50_nand_cclk));
++	return 0;
++}
++
++int stock_nand_getclk(u32 index, u32 *data_mhz, u32 *ecc_mhz)
++{
++	*data_mhz = clk_get_rate(a50_nand_mclk) / 2000000;
++	*ecc_mhz = clk_get_rate(a50_nand_cclk) / 1000000;
++	return 0;
++}
++
++int stock_nand_cleanflushdcacheregion(void *buf, u32 len)
++{
++	return 0;	/* the DMA mapping does it */
++}
++
++int stock_nand_invailddcacheregion(u32 rw, u32 buf, u32 len)
++{
++	return 0;
++}
++
++static enum dma_data_direction a50_nand_direction(u32 rw)
++{
++	return rw == 1 ? DMA_TO_DEVICE : DMA_BIDIRECTIONAL;
++}
++
++void *stock_nand_dmasinglemap(u32 rw, void *buf, u32 len)
++{
++	dma_addr_t addr = dma_map_single(a50_nand_dev, buf, len, a50_nand_direction(rw));
++
++	if (dma_mapping_error(a50_nand_dev, addr))
++		dev_err(a50_nand_dev, "cannot map %u bytes for DMA\n", len);
++	return (void *)(uintptr_t)addr;
++}
++
++void *stock_nand_dmasingleunmap(u32 rw, void *addr, u32 len)
++{
++	dma_unmap_single(a50_nand_dev, (uintptr_t)addr, len, a50_nand_direction(rw));
++	return addr;
++}
++
++int stock_nand_piorequest(u32 index)
++{
++	return 0;	/* the driver core selected the pins */
++}
++
++void stock_nand_piorelease(u32 index)
++{
++}
++
++/* 3D NAND would need the pins at 1.8 V, which the vendor code switches in the pin controller */
++int stock_nand_3dnand_request(void)
++{
++	dev_err(a50_nand_dev, "this NAND wants 1.8 V pins, which is not handled\n");
++	return 0;
++}
++
++int stock_nand_check_3dnand(void)
++{
++	return stock_nand_3dnand_request();
++}
++
++void stock_nand_memset(void *addr, u8 value, u32 len)
++{
++	memset(addr, value, len);
++}
++
++void stock_nand_memcpy(void *dst, const void *src, u32 len)
++{
++	memcpy(dst, src, len);
++}
++
++void *stock_nand_malloc(u32 size)
++{
++	return kmalloc(size, GFP_KERNEL);
++}
++
++void stock_nand_free(void *addr, u32 size)
++{
++	kfree(addr);
++}
++
++int stock_nand_physiclock(void)
++{
++	down(&a50_nand_physic);
++	return 0;
++}
++
++int stock_nand_physicunlock(void)
++{
++	up(&a50_nand_physic);
++	return 0;
++}
++
++/* The board's settings. The stock device tree leaves every tuning property unset. */
++u32 stock_nand_getnandextpara(u32 num)		{ return ~0; }
++u32 stock_nand_getnandidnumctrl(void)		{ return 0; }
++u32 stock_nand_getndfcdmamode(void)		{ return 1; }	/* the controller's own DMA */
++u32 stock_nand_getndfcversion(void)		{ return 1; }
++u32 stock_nand_getmaxchannelcnt(void)		{ return 1; }
++void stock_nand_print_version(void)		{ }
++int stock_nand_getvoltage(void)			{ return 0; }	/* always on */
++int stock_nand_releasevoltage(void)		{ return 0; }
++u32 stock_get_storage_type(void)		{ return 1; }	/* raw NAND */
++void __iomem *stock_rawnand_getiobaseaddrch0(void)	{ return a50_nand_base; }
++void __iomem *stock_rawnand_getiobaseaddrch1(void)	{ return NULL; }
++void __iomem *stock_spinand_getiobaseaddrch0(void)	{ return NULL; }
++void __iomem *stock_spinand_getiobaseaddrch1(void)	{ return NULL; }
++
++/* the library's build options, as the stock kernel has them */
++int stock_nand_cfg_interface(void)		{ return 1; }
++int stock_nand_wait_rb_before(void)		{ return 1; }
++int stock_nand_wait_rb_mode(void)		{ return 1; }
++int stock_nand_wait_dma_mode(void)		{ return 1; }
++int stock_nand_support_two_plane(void)		{ return 1; }
++int stock_nand_support_vertical_interleave(void) { return 1; }
++int stock_nand_support_dual_channel(void)	{ return 1; }
++
++int stock_nand_rb_wait_time_out(u32 channel, u32 *flag)
++{
++	return wait_event_timeout(a50_nand_rb, READ_ONCE(*flag), HZ / 2);
++}
++
++int stock_nand_rb_wake_up(u32 channel)
++{
++	wake_up(&a50_nand_rb);
++	return 0;
++}
++
++int stock_nand_dma_wake_up(u32 channel)
++{
++	wake_up(&a50_nand_dma);
++	return 0;
++}
++
++/* An external DMA engine and SPI NAND: this board has neither. */
++int stock_nand_request_dma(void)		{ WARN_ON(1); return -1; }
++int stock_nand_releasedma(u32 index)		{ return 0; }
++int stock_nand_dma_config_start(u32 rw, u32 addr, u32 len) { WARN_ON(1); return -1; }
++int stock_nand_waitdmafinish(u32 tx, u32 rx)	{ WARN_ON(1); return -1; }
++int stock_nand_dma_end(u32 rw, u32 addr, u32 len) { WARN_ON(1); return -1; }
++int stock_spinand_request_tx_dma(void)		{ WARN_ON(1); return -1; }
++int stock_spinand_request_rx_dma(void)		{ WARN_ON(1); return -1; }
++int stock_spinand_releasetxdma(void)		{ return 0; }
++int stock_spinand_releaserxdma(void)		{ return 0; }
++
++static irqreturn_t a50_nand_irq(int irq, void *data)
++{
++	nc_do_nand_interrupt(0);
++	return IRQ_HANDLED;
++}
++
++/* The block device. */
++
++static void a50_nand_submit_bio(struct bio *bio)
++{
++	struct nc_blk *blk = bio->bi_bdev->bd_disk->private_data;
++	struct bvec_iter iter = bio->bi_iter;
++
++	if (bio_op(bio) != REQ_OP_READ) {
++		bio_io_error(bio);
++		return;
++	}
++
++	mutex_lock(&a50_nand_io);
++	while (iter.bi_size) {
++		u32 len = min_t(u32, iter.bi_size, A50_NAND_BOUNCE);
++		struct bvec_iter chunk = iter, i;
++		const char *from = a50_nand_bounce;
++		struct bio_vec bv;
++		int ret;
++
++		ret = blk->read_data(blk, iter.bi_sector, len >> SECTOR_SHIFT, a50_nand_bounce);
++		if (ret) {
++			dev_err_ratelimited(a50_nand_dev, "read of sector %llu: %d\n",
++					    (u64)iter.bi_sector, ret);
++			bio->bi_status = BLK_STS_IOERR;
++			break;
++		}
++		chunk.bi_size = len;
++		__bio_for_each_segment(bv, bio, i, chunk) {
++			memcpy_to_bvec(&bv, from);
++			from += bv.bv_len;
++		}
++		bio_advance_iter(bio, &iter, len);
++	}
++	mutex_unlock(&a50_nand_io);
++	bio_endio(bio);
++}
++
++static const struct block_device_operations a50_nand_fops = {
++	.owner = THIS_MODULE,
++	.submit_bio = a50_nand_submit_bio,
++};
++
++/* One disk per partition of the translation layer, as the vendor's driver does with a GPT. */
++static int a50_nand_add_disk(void *phy, int index)
++{
++	struct nc_disk_info *info;
++	struct gendisk *disk;
++	struct nc_blk *blk;
++	u64 sectors = 0;
++	int i, ret;
++
++	blk = kzalloc_obj(*blk);
++	if (!blk)
++		return -ENOMEM;
++	blk->nand = nc_build_nand_partition(phy);
++	ret = nc_nftl_initialize(blk, nc_get_partitionno(phy));
++	if (ret) {
++		dev_err(a50_nand_dev, "translation layer %d: %d\n", index, ret);
++		return -EIO;
++	}
++
++	info = nc_get_disk_from_phy_partition(phy);
++	for (i = 0; i < NC_DISKS_PER_PARTITION; i++) {
++		if (info[i].type != ~0U && info[i].size)
++			dev_info(a50_nand_dev, "  vendor partition %.16s: %u sectors, type %x\n",
++				 info[i].name, info[i].size, info[i].type);
++		sectors += info[i].size;
++	}
++	dev_info(a50_nand_dev, "translation layer %d: %u sectors, the vendor's partitions %llu\n",
++		 index, blk->nftl_logic_size, sectors);
++
++	disk = blk_alloc_disk(NULL, NUMA_NO_NODE);
++	if (IS_ERR(disk))
++		return PTR_ERR(disk);
++	snprintf(disk->disk_name, DISK_NAME_LEN, "nand%d", index);
++	disk->fops = &a50_nand_fops;
++	disk->private_data = blk;
++	set_capacity(disk, min_t(u64, sectors, blk->nftl_logic_size));
++	set_disk_ro(disk, true);
++	ret = device_add_disk(a50_nand_dev, disk, NULL);
++	if (ret)
++		put_disk(disk);
++	return ret;
++}
++
++static void a50_nand_gate_report(struct device *dev, u32 sent, u32 before, u32 refused)
++{
++	dev_info(dev, "gate test: %08x, register %08x -> %08x, refused %d\n", sent, before,
++		 stock_gate_read(), atomic_read(&a50_nand_refused) - refused);
++}
++
++/*
++ * The gate, shown on the library's own path to the chip: an allowed command changes the command
++ * register, the first command of an erase and of a program leave it alone. Their second commands
++ * and data towards the flash are offered to the gate directly. None of these would do anything by
++ * itself to an idle chip, should the gate ever fail.
++ */
++static ssize_t gate_test_store(struct device *dev, struct device_attribute *attr,
++			       const char *buf, size_t count)
++{
++	static const u8 ops[] = { 0x70, 0x60, 0x80, 0xff };
++	static const u32 words[] = {
++		NDFC_SEND_CMD2 | NDFC_ACCESS_DIR,	/* program confirm, 10 in WCMD_SET */
++		NDFC_SEND_CMD2,				/* erase confirm, d0 in RCMD_SET */
++		NDFC_ACCESS_DIR | NDFC_DATA_TRANS,	/* data to the flash */
++	};
++	struct nc_cmd {
++		u32 head;
++		u32 op;
++		u32 send;
++		u32 rest[13];
++	} cmd = { .send = 1 };
++	void *nctri;
++	int i;
++
++	nctri = kzalloc(SZ_2K, GFP_KERNEL);
++	if (!nctri)
++		return -ENOMEM;
++
++	mutex_lock(&a50_nand_io);
++	stock_nand_physiclock();
++	nc_fill_nctri(nctri);
++	writel(0x10, a50_nand_base + NDFC_WCMD_SET);
++	writel(0xd0, a50_nand_base + NDFC_RCMD_SET);
++	for (i = 0; i < ARRAY_SIZE(ops); i++) {
++		u32 before = stock_gate_read(), refused = atomic_read(&a50_nand_refused);
++
++		cmd.op = ops[i];
++		nc__normal_cmd_io_send(nctri, &cmd);
++		a50_nand_gate_report(dev, ops[i], before, refused);
++	}
++	for (i = 0; i < ARRAY_SIZE(words); i++) {
++		u32 before = stock_gate_read(), refused = atomic_read(&a50_nand_refused);
++
++		stock_gate_write(words[i]);
++		a50_nand_gate_report(dev, words[i], before, refused);
++	}
++	stock_nand_physicunlock();
++	mutex_unlock(&a50_nand_io);
++	kfree(nctri);
++	return count;
++}
++static DEVICE_ATTR_WO(gate_test);
++
++static ssize_t refused_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%d refused, %d skipped\n", atomic_read(&a50_nand_refused),
++			  atomic_read(&a50_nand_skipped));
++}
++static DEVICE_ATTR_RO(refused);
++
++static struct attribute *a50_nand_attrs[] = {
++	&dev_attr_gate_test.attr,
++	&dev_attr_refused.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(a50_nand);
++
++static int a50_nand_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	struct reset_control *reset;
++	void *info, *phy;
++	struct clk *clk;
++	int irq, ret, i;
++
++	a50_nand_dev = dev;
++	a50_nand_base = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(a50_nand_base))
++		return PTR_ERR(a50_nand_base);
++
++	a50_nand_pll = devm_clk_get(dev, "pll-periph0");
++	a50_nand_mclk = devm_clk_get(dev, "mod");
++	a50_nand_cclk = devm_clk_get(dev, "ecc");
++	if (IS_ERR(a50_nand_pll) || IS_ERR(a50_nand_mclk) || IS_ERR(a50_nand_cclk))
++		return -EPROBE_DEFER;
++	clk = devm_clk_get_enabled(dev, "ahb");
++	if (IS_ERR(clk))
++		return PTR_ERR(clk);
++	clk = devm_clk_get_enabled(dev, "mbus");
++	if (IS_ERR(clk))
++		return PTR_ERR(clk);
++	reset = devm_reset_control_get_exclusive(dev, NULL);
++	if (IS_ERR(reset))
++		return PTR_ERR(reset);
++	/* from a known state: no interrupt of the firmware's may arrive before the library is up */
++	ret = reset_control_reset(reset);
++	if (ret)
++		return ret;
++
++	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++	a50_nand_bounce = devm_kmalloc(dev, A50_NAND_BOUNCE, GFP_KERNEL);
++	if (!a50_nand_bounce)
++		return -ENOMEM;
++
++	irq = platform_get_irq(pdev, 0);
++	if (irq < 0)
++		return irq;
++	ret = devm_request_irq(dev, irq, a50_nand_irq, 0, "a50-nand", NULL);
++	if (ret)
++		return ret;
++
++	/* the vendor driver's start, without its boot0 check and its cleaning thread: both write */
++	info = nc_nandhwinit();
++	if (!info)
++		return dev_err_probe(dev, -EIO, "the NAND did not start\n");
++	nc_set_cache_level(info, 0);
++	nc_set_capacity_level(info, 0);
++	ret = nc_nand_info_init(info, 0, 8, NULL);
++	if (ret)
++		return dev_err_probe(dev, -EIO, "nand_info_init: %d\n", ret);
++
++	phy = nc_get_head_phy_partition_from_nand_info(info);
++	for (i = 0; phy; i++, phy = nc_get_next_phy_partition(phy)) {
++		ret = a50_nand_add_disk(phy, i);
++		if (ret && !i)
++			return ret;
++		/* with a disk registered, the probe must not fail: that would free what it uses */
++		if (ret) {
++			dev_err(dev, "disk %d: %d\n", i, ret);
++			break;
++		}
++	}
++	dev_info(dev, "%d disk(s); while starting, %d operation(s) skipped and %d command(s) refused\n",
++		 i, atomic_read(&a50_nand_skipped), atomic_read(&a50_nand_refused));
++	return 0;
++}
++
++static const struct of_device_id a50_nand_of_match[] = {
++	{ .compatible = "allwinner,sun8i-a50-nand" },
++	{ }
++};
++
++static struct platform_driver a50_nand_driver = {
++	.probe = a50_nand_probe,
++	.driver = {
++		.name = "sun8i-a50-nand",
++		.of_match_table = a50_nand_of_match,
++		.dev_groups = a50_nand_groups,
++		/* the library holds pointers into itself and cannot start twice */
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(a50_nand_driver);
+diff --git a/drivers/block/a50_nand/nc.h b/drivers/block/a50_nand/nc.h
+new file mode 100644
+index 000000000..62c77ebf8
+--- /dev/null
++++ b/drivers/block/a50_nand/nc.h
+@@ -0,0 +1,117 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/* Between glue.c and nc-core.S, the library taken from the stock kernel. */
++#ifndef A50_NAND_NC_H
++#define A50_NAND_NC_H
++
++#include <linux/compiler_attributes.h>
++#include <linux/types.h>
++
++#define NC_DISKS_PER_PARTITION	24
++
++/* struct _nftl_blk: one partition of the translation layer */
++struct nc_blk {
++	u32 nftl_logic_size;	/* sectors */
++	void *nand;
++	void *next;
++	void *zone, *cfg;
++	u32 time, ops_time, time_flush;
++	void *thread, *lock;
++	int (*read_data)(struct nc_blk *blk, u32 sector, u32 len, void *buf);
++	void *other_ops[7];	/* write, flush, discard: they cannot reach the flash */
++};
++
++static_assert(sizeof(struct nc_blk) == 0x48);	/* as the stock kernel allocates it */
++
++/* struct _nand_disk: a partition in the vendor's table */
++struct nc_disk_info {
++	u32 size;		/* sectors */
++	u32 type;		/* ~0 ends the table */
++	char name[16];
++};
++
++static_assert(sizeof(struct nc_disk_info) == 24);
++
++/* struct _nand_physic_op_par: what the library's chip operations work on */
++struct nc_op {
++	u32 chip, block, page, sect_bitmap;
++	u8 *mdata, *sdata;
++};
++
++/* in place of the table entries that would change the flash (delink.py) */
++int stock_ro_erase(struct nc_op *op);
++int stock_ro_write(struct nc_op *op);
++int stock_ro_mark(struct nc_op *op);
++
++/* in the library (delink.py prefixes its functions with nc_) */
++void *nc_nandhwinit(void);
++void nc_set_cache_level(void *info, u16 level);
++void nc_set_capacity_level(void *info, u16 level);
++int nc_nand_info_init(void *info, u8 chip, u16 start_block, u8 *mbr);
++void *nc_get_head_phy_partition_from_nand_info(void *info);
++void *nc_get_next_phy_partition(void *phy);
++u16 nc_get_partitionno(void *phy);
++void *nc_build_nand_partition(void *phy);
++int nc_nftl_initialize(struct nc_blk *blk, int no);
++struct nc_disk_info *nc_get_disk_from_phy_partition(void *phy);
++void nc_do_nand_interrupt(u32 channel);
++void nc_fill_nctri(void *nctri);
++int nc__normal_cmd_io_send(void *nctri, void *cmd);
++
++/* what the library calls (delink.py prefixes its references to the stock kernel with stock_) */
++u32 *stock_gate_map(void __iomem *reg);
++void stock_gate_write(u32 value);
++u32 stock_gate_read(void);
++__printf(1, 2) int stock_nand_print(const char *fmt, ...);
++__printf(1, 2) int stock_nand_print_dbg(const char *fmt, ...);
++int stock_nand_clkrequest(u32 index);
++void stock_nand_clkrelease(u32 index);
++int stock_nand_setclk(u32 index, u32 data_mhz, u32 ecc_mhz);
++int stock_nand_getclk(u32 index, u32 *data_mhz, u32 *ecc_mhz);
++int stock_nand_cleanflushdcacheregion(void *buf, u32 len);
++int stock_nand_invailddcacheregion(u32 rw, u32 buf, u32 len);
++void *stock_nand_dmasinglemap(u32 rw, void *buf, u32 len);
++void *stock_nand_dmasingleunmap(u32 rw, void *addr, u32 len);
++int stock_nand_piorequest(u32 index);
++void stock_nand_piorelease(u32 index);
++int stock_nand_3dnand_request(void);
++int stock_nand_check_3dnand(void);
++void stock_nand_memset(void *addr, u8 value, u32 len);
++void stock_nand_memcpy(void *dst, const void *src, u32 len);
++void *stock_nand_malloc(u32 size);
++void stock_nand_free(void *addr, u32 size);
++int stock_nand_physiclock(void);
++int stock_nand_physicunlock(void);
++u32 stock_nand_getnandextpara(u32 num);
++u32 stock_nand_getnandidnumctrl(void);
++u32 stock_nand_getndfcdmamode(void);
++u32 stock_nand_getndfcversion(void);
++u32 stock_nand_getmaxchannelcnt(void);
++void stock_nand_print_version(void);
++int stock_nand_getvoltage(void);
++int stock_nand_releasevoltage(void);
++u32 stock_get_storage_type(void);
++void __iomem *stock_rawnand_getiobaseaddrch0(void);
++void __iomem *stock_rawnand_getiobaseaddrch1(void);
++void __iomem *stock_spinand_getiobaseaddrch0(void);
++void __iomem *stock_spinand_getiobaseaddrch1(void);
++int stock_nand_cfg_interface(void);
++int stock_nand_wait_rb_before(void);
++int stock_nand_wait_rb_mode(void);
++int stock_nand_wait_dma_mode(void);
++int stock_nand_support_two_plane(void);
++int stock_nand_support_vertical_interleave(void);
++int stock_nand_support_dual_channel(void);
++int stock_nand_rb_wait_time_out(u32 channel, u32 *flag);
++int stock_nand_rb_wake_up(u32 channel);
++int stock_nand_dma_wake_up(u32 channel);
++int stock_nand_request_dma(void);
++int stock_nand_releasedma(u32 index);
++int stock_nand_dma_config_start(u32 rw, u32 addr, u32 len);
++int stock_nand_waitdmafinish(u32 tx, u32 rx);
++int stock_nand_dma_end(u32 rw, u32 addr, u32 len);
++int stock_spinand_request_tx_dma(void);
++int stock_spinand_request_rx_dma(void);
++int stock_spinand_releasetxdma(void);
++int stock_spinand_releaserxdma(void);
++
++#endif
+-- 
+2.56.1
+

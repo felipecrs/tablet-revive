@@ -26,6 +26,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
 | Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | raw 640×480 frames at 30 fps on the tablet (2026-12-24) |
+| Internal storage (NAND), read-only, and Cheip started from it (see [Internal storage](#internal-storage)) | `patches/storage/`, `storage/`, `cheip/squashfs.sh` | from RAM: reads match Android's and Cheip starts from `/cache`; not yet started from `boot` (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -113,6 +114,53 @@ tablet-revive boot devices/multilaser-m9s-go/mainline
 tablet-revive card devices/multilaser-m9s-go/mainline --cheip --yes   # erases the card
 tablet-revive boot devices/multilaser-m9s-go/mainline --card
 ```
+
+## Internal storage
+
+State on 2026-12-24, on the tablet, all from RAM with `fastboot boot`: the driver reads what Android reads, Cheip starts from `/cache`, and an image that fails ends in fastboot by itself. Not run: an image in `boot`, and `flash-boot --mainline` beyond its dry run.
+
+The reads were compared by SHA-256: `system` (2 GB, in 64 MB chunks), `boot`, `vendor`, `recovery`, `env`, `bootloader`, `dto`, `misc`, `empty` and `/cache/root.squashfs` are identical. `UDISK`, `mbr`, `metadata`, `private`, `frp` and `media_data` were not compared. Android writes to `system`'s superblock at every start, so both sides have to be read with no Android start in between. While starting, the translation layer asked for 700 erases and programs; the stubs answered them, and the gate had nothing to refuse. One read (block 4, page 0) logged an ECC error. Not handled: the library asks for 1.8 V pins, which the glue ignores.
+
+The NAND is a raw chip behind Allwinner's flash translation layer (FTL), which exists only as a closed library inside the stock kernel. Mainline reads it with that library: at build time `storage/delink.py` turns the copy in this tablet's own stock boot image back into a linkable object, and `patches/storage/` holds the GPL code around it, modelled on Allwinner's OS layer. Put the stock image at `$HOME/tablet-private/multilaser-m9s-go/boot.img` (or set `STOCK_BOOT`); without it the kernel builds without the driver. The extracted code is the vendor's and stays in the build tree.
+
+The disk cannot write the flash. Every command reaches the chip through one register, the library's pointer to it is replaced with a gate, and `delink.py` fails the build on any other write through the controller's base address that it can follow. The gate passes what reads, identifies, resets or sets features, refuses other first and second commands, and refuses data going towards the chip except the four bytes of "set features". The FTL also wants to erase and write a little as it starts, so the library's function tables point those operations at stubs that report success and log the address. Linux sees the disk as read-only.
+
+### Cheip from internal storage
+
+The root is `root.squashfs`, a file on Android's `cache` partition, with a writable layer in RAM: nothing is kept across a reboot, and Android's partitions stay as they are. `cheip/squashfs.sh` makes it from the card image.
+
+```
+bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/a50/out/cheip/root.squashfs
+adb -s <serial> root && adb -s <serial> push <that file> /cache/root.squashfs   # from Android
+cd devices/multilaser-m9s-go
+tablet-revive boot --nand                  # try it from RAM
+tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM
+tablet-revive android                      # flash from Android, so that the battery is checked
+tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
+tablet-revive lock <name> --wait -- tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
+```
+
+The image in `--rollback` has to be what Android needs: on this tablet that is the patched boot image in `boot`, not the stock one. Without this tool, `fastboot flash boot <image>` does the same from fastboot; from the running system, `tablet-revive shell 'devmem 0x07000118 32 0x5f && devmem 0x7fffff04 32 2 && devmem 0x7fffff00 32 0x44414544'` gets it there.
+
+With `--fallback` the start stub asks the bootloader for fastboot on the next reset before the kernel runs, and only the running system takes that back, a minute after the USB network is up (`cheip/files/a50.start`). A crash or hang before that resets into fastboot, where `flash-boot` or `fastboot flash boot <image>` puts Android back; the system has 5 minutes to get there. `flash-boot --mainline` does so by itself if the new image does not come up. Run it under the lock for the whole flash, as above, and give it at least 15 minutes: it takes any fastboot for a failure.
+
+Measured from RAM with `fastboot boot` (2026-12-24): fastboot came back by itself 13 s after an image whose kernel is garbage or loops for ever, and 311 s after one that runs but never takes the flag back. The kernel meant for `boot` started Cheip from `/cache` with an overlay root; the flag read `0x5f` in the first minute and `0` at 126 s of uptime.
+
+Rebuilt with that day's master (which takes the PMIC's interrupt back when something turns it off) and tried from RAM again: Cheip started from `/cache`, an NMI bit cleared by hand was back within 2 s, and `KEY_POWER` written into the power key's input device woke the screen. The screen turns off about 30 s after the last input (measured on the image before). A real press was not tried on either image.
+
+The image rebuilt after the charge limit's review fixes was tried from RAM the same way (2026-12-24). Cheip started from `/cache`. An end threshold of 50 switched the charger off (register `0x33` read `0x53` from the PMIC) and 100 switched it back on (`0xd3`), both in sysfs and through Cheip's file. The PMIC's interrupt was enabled, and `KEY_POWER` woke the screen again.
+
+`fastboot boot` runs a `uImage` through `bootm`, while `boot` is started with `boota` (the bootloader's environment), so the two tries above do not prove that the image starts from `boot`. A kernel without the stub hung at the logo from there on 2026-12-22. `recovery` is started the same way: `flash-boot mainline-nand.img --partition recovery --rollback <the recovery image> --yes` and then `adb reboot recovery` try it with Android still in `boot`.
+
+No Cheip program writes `/sys/power/state`: the power key turns the screen off, the power menu powers off or reboots, and the idle sleep calls a `cheip-sleep` program that the image does not have (read from `cheip-helper`, 2026-12-24). The kernel keeps `CONFIG_SUSPEND`, which `kexec` needs, so writing `mem` there would suspend to idle with the watchdog stopped, and nothing has woken the tablet from a suspend yet. `a50.start` puts `/dev/null` over the file so that not even a root shell asks by mistake (on the tablet the file then reads empty, 2026-12-24). The suspend firmware driver is off.
+
+With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script, not tried), so a reset in the first two minutes lands in fastboot.
+
+Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That is meant to work from Android, fastboot and the running system; of the last, only the tool's way from there into fastboot has been tried (2026-12-24). While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
+
+### Writing
+
+The disk stays read-only. A restore that needs no hands would have to work with a damaged NAND, and the NAND also holds the bootloader and the FTL's own tables: if a write breaks those, nothing on the tablet can put them back over USB.
 
 ## The A50's MMC controller
 

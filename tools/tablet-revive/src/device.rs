@@ -1,6 +1,7 @@
 //! Commands that drive adb and fastboot (Android platform-tools must be on PATH): look at the
 //! screen, and flash a boot image with every precondition checked and every wait on a real state.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 use std::thread::sleep;
@@ -93,10 +94,9 @@ fn wait_booted(serial: Option<&str>, timeout: Duration) -> Result<()> {
     }
 }
 
-/// Brings the tablet back to Android from the test kernel or fastboot, and waits until it booted.
-pub fn android(usb: &Usb, serial: Option<&str>) -> Result<()> {
-    let states = current_states(usb)?;
-    // while the tablet is away, a device in adb is another one, and it would be asked in its place
+/// While the tablet is not in Android, a device in adb is another one, and would be asked in its
+/// place.
+fn no_stranger(states: &BTreeSet<String>, serial: Option<&str>) -> Result<()> {
     let named = serial.is_some() || std::env::var_os("ANDROID_SERIAL").is_some();
     if !named && !states.contains("android") {
         ensure!(
@@ -104,6 +104,13 @@ pub fn android(usb: &Usb, serial: Option<&str>) -> Result<()> {
             "another Android device is on USB: pass --serial"
         );
     }
+    Ok(())
+}
+
+/// Brings the tablet back to Android from the test kernel or fastboot, and waits until it booted.
+pub fn android(usb: &Usb, serial: Option<&str>) -> Result<()> {
+    let states = current_states(usb)?;
+    no_stranger(&states, serial)?;
     let mut no_shell = String::new();
     if states.contains("fastboot") {
         one_fastboot_device()?;
@@ -177,6 +184,9 @@ pub struct FlashBoot<'a> {
     /// `boot` normally; `recovery` keeps Android's own boot image untouched
     pub partition: &'a str,
     pub min_battery: u8,
+    /// the image holds a mainline kernel built with `boot --fallback`: wait for its system to come
+    /// up, not for Android
+    pub mainline: bool,
     pub dry_run: bool,
     pub yes: bool,
 }
@@ -193,6 +203,21 @@ fn boot_image_id(path: &Path) -> Result<String> {
         .take(6)
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+/// Refuses a boot image whose kernel does not start with the stub of `boot --fallback`: only with
+/// that one does a system that fails to come up end in fastboot, and not in itself again.
+fn check_fallback_stub(image: &[u8], boot_flag: u32) -> Result<()> {
+    // header v0: the page size is at 36, and the kernel starts at the second page
+    let page = image
+        .get(36..40)
+        .map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let stub = page.and_then(|p| image.get(p..p.checked_add(1024)?));
+    ensure!(
+        stub.is_some_and(|s| s.chunks(4).any(|w| w == boot_flag.to_le_bytes())),
+        "the image's kernel does not start with the fallback stub: build it with `boot --fallback`"
+    );
+    Ok(())
 }
 
 /// `fastboot` acts on whichever device it finds, so there must be only one. It lists a device a
@@ -226,8 +251,9 @@ fn wait_state(usb: &Usb, name: &str, timeout: Duration) -> Result<bool> {
     Ok(false)
 }
 
-/// Flashes `image` to the boot partition and waits until Android is up again. Every wait is on a
-/// state that is checked (USB id, `fastboot getvar`, `sys.boot_completed`), never on a timer alone.
+/// Flashes `image` to the boot partition and waits until Android (or the mainline system) is up.
+/// Every wait is on a state that is checked (USB id, `fastboot getvar`, `sys.boot_completed`, the
+/// mainline system's shell), never on a timer alone.
 pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     let (new_id, old_id) = (boot_image_id(o.image)?, boot_image_id(o.rollback)?);
     // on `recovery` the two may be one file: that is putting the stock image back, and a bad
@@ -236,21 +262,41 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         new_id != old_id || o.partition == "recovery",
         "image and rollback are the same file content; the rollback must be the stock image"
     );
-    let state = adb(o.serial, &["get-state"])?;
-    ensure!(
-        state.trim() == "device",
-        "adb state is {:?}, not `device`; see manual-steps.md",
-        state.trim()
-    );
-    let level = battery_level(&adb(o.serial, &["shell", "dumpsys battery"])?)
-        .context("no battery level in dumpsys battery")?;
-    ensure!(
-        level >= o.min_battery,
-        "battery is {level}%, below {}%: charge first",
-        o.min_battery
-    );
+    if o.mainline {
+        let image =
+            std::fs::read(o.image).with_context(|| format!("reading {}", o.image.display()))?;
+        check_fallback_stub(&image, o.device.soc()?.boot_flag)?;
+    }
+    // from Android, or from the mainline kernel or fastboot to put the stock image back
+    let states = current_states(&o.device.usb)?;
+    no_stranger(&states, o.serial)?;
+    let serial = match states.contains("android") {
+        true => Some(usb_serial(o.serial)?),
+        false => None,
+    }
+    .filter(|s| adb(Some(s), &["get-state"]).is_ok_and(|state| state.trim() == "device"));
+    let battery = match &serial {
+        Some(s) => {
+            let level = battery_level(&adb(Some(s), &["shell", "dumpsys battery"])?)
+                .context("no battery level in dumpsys battery")?;
+            ensure!(
+                level >= o.min_battery,
+                "battery is {level}%, below {}%: charge first",
+                o.min_battery
+            );
+            format!("battery {level}%")
+        }
+        None => {
+            ensure!(
+                o.min_battery == 0,
+                "Android does not answer adb, so the battery cannot be read: bring the tablet to \
+                 Android first, or pass --min-battery 0"
+            );
+            "battery not read".into()
+        }
+    };
     println!(
-        "ready: flash {} ({new_id}) to {}, rollback {} ({old_id}), battery {level}%",
+        "ready: flash {} ({new_id}) to {}, rollback {} ({old_id}), {battery}",
         o.image.display(),
         o.partition,
         o.rollback.display()
@@ -265,13 +311,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     );
 
     let start = Instant::now();
-    adb(o.serial, &["reboot", "bootloader"])?;
-    if !wait_state(&o.device.usb, "fastboot", Duration::from_secs(60))? {
-        bail!(
-            "no fastboot USB device after 60 s: {}, then rerun",
-            o.device.fastboot_keys
-        );
-    }
+    crate::ramboot::to_fastboot(o.device, serial.as_deref())?;
     let product = (0..10).find_map(|_| {
         run("fastboot", &["getvar".into(), "product".into()])
             .ok()
@@ -288,16 +328,91 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     println!("fastboot answers at +{:.0}s", start.elapsed().as_secs_f32());
     one_fastboot_device()?;
 
+    flash_and_continue(o.partition, o.image).with_context(|| by_hand(o))?;
+    let serial = serial.as_deref().or(o.serial);
+    if o.mainline {
+        return wait_mainline(o, serial, start);
+    }
+    wait_android(o, serial, start)?;
+    Ok(())
+}
+
+fn flash_and_continue(partition: &str, image: &Path) -> Result<()> {
     run(
         "fastboot",
         &[
             "flash".into(),
-            o.partition.into(),
-            o.image.display().to_string(),
+            partition.into(),
+            image.display().to_string(),
         ],
     )?;
     println!("flash reported OKAY");
     run("fastboot", &["continue".into()])?;
+    Ok(())
+}
+
+/// What to do when the tool cannot put the rollback image back itself.
+fn by_hand(o: &FlashBoot) -> String {
+    format!(
+        "do not reboot it from the bootloader: fastboot flash {} {}",
+        o.partition,
+        o.rollback.display()
+    )
+}
+
+/// Waits for the flashed mainline system to come up: its shell answers and it has cleared the
+/// bootloader's flag. One that does not get there ends in fastboot, and the rollback image goes back.
+fn wait_mainline(o: &FlashBoot, serial: Option<&str>, start: Instant) -> Result<()> {
+    let cleared = format!(
+        // the whole word: an empty answer is not a cleared flag
+        "[ \"$(devmem {:#x} 32)\" = 0x00000000 ]",
+        o.device.soc()?.boot_flag
+    );
+    // fastboot stays listed for a moment after `continue`; one that never leaves is rolled back too
+    let gone = Instant::now();
+    while current_states(&o.device.usb)?.contains("fastboot")
+        && gone.elapsed() < Duration::from_secs(20)
+    {
+        sleep(Duration::from_millis(300));
+    }
+    while start.elapsed() < Duration::from_secs(420) {
+        let up = Shell::net(Duration::ZERO).is_ok_and(|mut shell| {
+            shell
+                .run(&cleared, Duration::from_secs(10))
+                .is_ok_and(|(_, status)| status == 0)
+        });
+        if up {
+            println!(
+                "mainline is up at +{:.0}s. It stays in {} until: tablet-revive flash-boot {} --rollback {} --min-battery 0",
+                start.elapsed().as_secs_f32(),
+                o.partition,
+                o.rollback.display(),
+                o.image.display()
+            );
+            return Ok(());
+        }
+        if current_states(&o.device.usb)?.contains("fastboot") {
+            println!("the tablet is in fastboot: putting the rollback image back");
+            one_fastboot_device()?;
+            flash_and_continue(o.partition, o.rollback).with_context(|| by_hand(o))?;
+            wait_android(o, serial, start)?;
+            bail!(
+                "the image did not come up; {} holds the rollback image again",
+                o.partition
+            );
+        }
+        sleep(Duration::from_millis(500));
+    }
+    bail!(
+        "neither a mainline system nor fastboot after 420 s. If the tablet is up and this PC has no \
+         172.16.42.x address, fix that and run flash-boot with the rollback image. When it shows \
+         fastboot: fastboot flash {} {}",
+        o.partition,
+        o.rollback.display()
+    )
+}
+
+fn wait_android(o: &FlashBoot, serial: Option<&str>, start: Instant) -> Result<()> {
     if !wait_state(&o.device.usb, "android", Duration::from_secs(150))? {
         bail!(
             "Android did not appear on USB within 150 s: suspect a boot loop (see manual-steps.md). Roll back: fastboot flash {} {}",
@@ -306,7 +421,7 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
         );
     }
     println!("android on USB at +{:.0}s", start.elapsed().as_secs_f32());
-    wait_booted(o.serial, Duration::from_secs(180)).with_context(|| {
+    wait_booted(serial, Duration::from_secs(180)).with_context(|| {
         format!(
             "roll back: fastboot flash {} {}",
             o.partition,
@@ -325,6 +440,17 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_fallback_stub_passes() {
+        let flag = 0x0700_0118_u32;
+        let mut image = vec![0; 2 * 2048];
+        image[36..40].copy_from_slice(&2048_u32.to_le_bytes());
+        assert!(check_fallback_stub(&image, flag).is_err());
+        image[2048 + 1020..2048 + 1024].copy_from_slice(&flag.to_le_bytes());
+        assert!(check_fallback_stub(&image, flag).is_ok());
+        assert!(check_fallback_stub(&image[..2048], flag).is_err());
+    }
 
     #[test]
     fn parses_dumpsys_output() {

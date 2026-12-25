@@ -33,6 +33,10 @@
 #ifndef CARD_ROOT
 #define CARD_ROOT 0
 #endif
+// NAND_ROOT=1 hands over to the root on internal storage, see "Internal storage" in ../README.md
+#ifndef NAND_ROOT
+#define NAND_ROOT 0
+#endif
 
 static int pmsg = -1;
 static int on_screen = 1; // else say() writes to the pmsg log only
@@ -440,6 +444,40 @@ static void nap(int seconds)
 	}
 }
 
+// The root on internal storage: a squashfs image, a file on Android's cache partition, with a
+// writable layer in RAM. Android's file system stays as it is. Returns if there is none.
+static void nand_root(void)
+{
+	const char *layers = "lowerdir=/rom,upperdir=/rw/upper,workdir=/rw/work";
+	int status = -1;
+	pid_t pid;
+
+	mkdir("/cache", 0755);
+	mkdir("/rom", 0755);
+	mkdir("/rw", 0755);
+	mkdir("/newroot", 0755);
+	// noload: a journal cannot be replayed on a read-only disk
+	if (mount("/dev/nand0p9", "/cache", "ext4", MS_RDONLY, "noload")) {
+		say("no cache partition: %s", strerror(errno));
+		return;
+	}
+	pid = fork();
+	if (!pid) { // busybox sets up the loop device
+		execl("/bin/busybox", "mount", "-t", "squashfs", "-o", "ro,loop",
+		      "/cache/root.squashfs", "/rom", (char *)NULL);
+		_exit(1);
+	}
+	if (pid > 0)
+		waitpid(pid, &status, 0);
+	if (status || mount("tmpfs", "/rw", "tmpfs", 0, "size=50%") || mkdir("/rw/upper", 0755) ||
+	    mkdir("/rw/work", 0755) || mount("overlay", "/newroot", "overlay", 0, layers)) {
+		say("no root on the cache partition");
+		return;
+	}
+	say("switching to the root on internal storage");
+	switch_to_newroot();
+}
+
 // Hand over to the root filesystem on the SD card, if it has one. Returns if there is none.
 static void card_root(void)
 {
@@ -484,6 +522,8 @@ int main(void)
 	gadget_up();
 	if (CARD_ROOT)
 		card_root();
+	if (NAND_ROOT)
+		nand_root();
 	shell_on_gadget();
 	network_up();
 

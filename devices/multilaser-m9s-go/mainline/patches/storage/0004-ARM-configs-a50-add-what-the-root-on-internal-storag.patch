@@ -1,0 +1,35 @@
+From 2f65f25d34076ff6055fe6d203379117bd6dce86 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Thu, 24 Dec 2026 04:07:51 -0300
+Subject: [PATCH 4/4] ARM: configs: a50: add what the root on internal storage
+ needs
+
+The root on the NAND is a squashfs image with a writable layer in RAM.
+The NAND driver's vendor library maps buffers on the stack for DMA, so
+it cannot run with VMAP_STACK.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ arch/arm/configs/a50.config | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
+index c5fde5f27..79e7e42d3 100644
+--- a/arch/arm/configs/a50.config
++++ b/arch/arm/configs/a50.config
+@@ -30,6 +30,12 @@ CONFIG_PSTORE_CONSOLE=y
+ CONFIG_PSTORE_PMSG=y
+ CONFIG_PSTORE_RAM=y
+ 
++# The NAND driver's vendor library maps buffers on the stack for DMA.
++# CONFIG_VMAP_STACK is not set
++# The root on internal storage is one compressed file.
++CONFIG_SQUASHFS=y
++CONFIG_SQUASHFS_ZSTD=y
++
+ # Touchscreen (Silead GSL1680 on I2C0).
+ CONFIG_TOUCHSCREEN_SILEAD=y
+ CONFIG_I2C_MV64XXX=y
+-- 
+2.56.1
+
