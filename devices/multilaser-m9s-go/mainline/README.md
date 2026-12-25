@@ -598,7 +598,7 @@ Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GS
 ### Apps
 
 - Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower, so the Cheip image keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)). Its video sink converts and scales every frame to RGBA on the CPU (`shell/src/media.rs` in cheip-os), and GStreamer's `v4l2codecs` hands over the decoder's own uncached buffer. That reading it uncached is what costs the time is likely, not proven.
-- A change to Cheip that imports that buffer into the GPU instead gets all 30 pictures a second to the player ([branch](https://github.com/felipecrs/cheip-os/tree/video-gpu-scaling), measured at `3d5fcce`, now at `16bbc2c`, not yet proposed upstream). Cheip's Files viewer, 2026-12-25, `testsrc2` H.264 High at 30 fps (3.7 and 7.1 Mbit/s), on the Cheip image booted from RAM with the shell built from 0.6.46, one 20 s run each. CPU is the shell's, in percent of one core:
+- A change to Cheip that imports that buffer into the GPU instead gets all 30 pictures a second to the player ([branch](https://github.com/felipecrs/cheip-os/tree/video-gpu-scaling), measured at `3d5fcce`, now at `16bbc2c`, proposed upstream in the draft [cheip-os#433](https://github.com/cheipstudio-cmyk/cheip-os/pull/433)). Cheip's Files viewer, 2026-12-25, `testsrc2` H.264 High at 30 fps (3.7 and 7.1 Mbit/s), on the Cheip image booted from RAM with the shell built from 0.6.46, one 20 s run each. CPU is the shell's, in percent of one core:
 
   | Cheip 0.6.46 | 720p: pictures/s, redraws/s, CPU | 1080p: pictures/s, redraws/s, CPU |
   | --- | --- | --- |
