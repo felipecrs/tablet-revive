@@ -64,11 +64,22 @@ Limits:
 
 ## Battery protection
 
-Cheip's releases have no charge limit setting, so in this image the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+This image stops charging at 80 % by default (chosen on 2026-12-25). Cheip's releases have no charge limit setting, so another level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`; `100` is off and no file is 80. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes the level to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). The file is lost at each restart from internal storage, so 80 is what a restart gives. Not run from a card yet.
 
 The setting itself is written: [Protect battery](https://github.com/felipecrs/cheip-os/tree/shell-protect-battery) on Cheip's Battery page offers Off, 80, 85, 90 and 95 where the kernel has `charge_control_end_threshold`. Its root helper saves the level and applies it again at each start. Tried on the tablet from RAM (2026-12-24, full and on USB power): each choice set the threshold, and a shell restart applied the saved one again.
 
 TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting (no upstream pull request yet).
+
+## Keeping settings across restarts
+
+From internal storage the writable layer is RAM, so a restart drops Wi-Fi networks, Cheip's settings and files. None of these is chosen or built yet (2026-12-25):
+
+| Way | Cost | Risk |
+| --- | --- | --- |
+| A microSD card holds the writable layer | A new card (the one in the tablet is write-protected for good, [`../../manual-steps.md`](../../manual-steps.md)) and someone to put it in; some code in `initramfs/init.c`. Recommended | Low: a card wears out, internal storage stays untouched |
+| The PC saves them over USB and puts them back | A `tablet-revive` command. Only with the PC plugged in, and run after each restart | Wi-Fi passwords end up in a file on the PC |
+| Built into the image from a gitignored folder | Little code, but each change means a new image pushed from Android (about 5 minutes, plus switching `boot` back to Android where it holds mainline). Changes made on the tablet are still lost | Wi-Fi passwords are readable in the image on `/cache` |
+| Writing to internal storage | The NAND driver would have to write through Allwinner's translation layer: a lot of work | High: one bad write can break its tables or the boot loader, and nothing on the tablet can repair that over USB ([Writing](../README.md#writing)) |
 
 ## Browser
 

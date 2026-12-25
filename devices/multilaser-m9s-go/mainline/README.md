@@ -325,7 +325,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 echo 80 >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold
 ```
 
-On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s and at every boot). Cheip 0.6.40 has no setting for it.
+The Cheip image stops at 80 % by default. For another level, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s); `100` is off. Cheip 0.6.40 has no setting for it.
 
 **Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
 
@@ -735,7 +735,7 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
-| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23), and from [internal storage](#internal-storage), started from `boot` (2026-12-25); Alpine as the fallback | keep what is changed across a reboot when it runs from internal storage |
+| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23), and from [internal storage](#internal-storage), started from `boot` (2026-12-25); Alpine as the fallback | [keep what is changed](cheip/README.md#keeping-settings-across-restarts) across a reboot when it runs from internal storage |
 | 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on postmarketOS 2026-12-23 | Cheip's gadget: serial and CDC NCM; `ssh` | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
