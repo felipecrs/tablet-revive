@@ -11,34 +11,47 @@ As it starts, the library moves the block still being written into a
 fresh one (erase, then copy) and builds that block's page map from the
 copy. The driver drops the erase and the writes but reports success, so
 the copy is empty and the newest pages are never mapped. Earlier copies
-of them win.
+of them win. A page that reads with nearly all the correction there is
+gets written again elsewhere, and is lost the same way.
 
-delink.py now sends the library's calls that move data to the driver:
-the two rebuilds keep the block in place, and the two garbage
-collections (at start, and after every read) do nothing.
+delink.py now sends what moves data to the driver: the two rebuilds keep
+the block in place, the two garbage collections (at start, and after
+every read) and the rewrite of a weak page do nothing.
+
+Not covered: with a page that cannot be read in the block being written,
+the library still copies that block elsewhere, so older copies of its
+pages answer.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- drivers/block/a50_nand/glue.c | 31 +++++++++++++++++++++++++++++++
- drivers/block/a50_nand/nc.h   |  5 +++++
- 2 files changed, 36 insertions(+)
+ drivers/block/a50_nand/glue.c | 39 +++++++++++++++++++++++++++++++++++
+ drivers/block/a50_nand/nc.h   |  6 ++++++
+ 2 files changed, 45 insertions(+)
 
 diff --git a/drivers/block/a50_nand/glue.c b/drivers/block/a50_nand/glue.c
-index 534fb4aea..1b61006cb 100644
+index 534fb4aea..8b8177d86 100644
 --- a/drivers/block/a50_nand/glue.c
 +++ b/drivers/block/a50_nand/glue.c
-@@ -151,6 +151,37 @@ int stock_ro_mark(struct nc_op *op)
+@@ -151,6 +151,45 @@ int stock_ro_mark(struct nc_op *op)
  	return a50_nand_skip("marking", op);
  }
  
 +/*
 + * The library also moves data about. As it starts it moves the block still being written into a
 + * fresh one, and takes that block's page map from the copy; it may collect garbage then, and again
-+ * after a read. Nothing can be written here, so the copy holds nothing and the newest data would
-+ * read as older copies of itself. delink.py sends those calls here instead: blocks stay put.
++ * after a read, and write a weak page again. Nothing can be written here, so the copy holds nothing
++ * and the data would read as older copies of itself. delink.py sends all that here instead.
 + */
 +int stock_ro_gc(void *zone)
 +{
++	return 0;
++}
++
++/* A read that needs nearly all the correction there is has the page written again elsewhere. */
++int stock_ro_rewrite(void *zone, u32 page)
++{
++	dev_info_ratelimited(a50_nand_dev, "page %u is weak: not written again\n", page);
++	atomic_inc(&a50_nand_skipped);
 +	return 0;
 +}
 +
@@ -54,8 +67,8 @@ index 534fb4aea..1b61006cb 100644
 +		u32 used = nc_recover_phy_page_mapping(zone, block, map);
 +		u32 more = nc_recover_phy_page_mapping(zone, other, map);
 +
-+		/* 0xffff: the block cannot be read */
-+		if (used == 0xffff || (more != 0xffff && more > used))
++		/* 0xffff: a page cannot be read. Then the other one, if it holds anything. */
++		if (more != 0xffff && more > (used == 0xffff ? 0 : used))
 +			block = other;
 +	}
 +	dev_info(a50_nand_dev, "block %u is left where it is\n", *(u16 *)block);
@@ -66,15 +79,16 @@ index 534fb4aea..1b61006cb 100644
  
  int stock_nand_print(const char *fmt, ...)
 diff --git a/drivers/block/a50_nand/nc.h b/drivers/block/a50_nand/nc.h
-index 62c77ebf8..66a1c82c0 100644
+index 62c77ebf8..b4eb97dd5 100644
 --- a/drivers/block/a50_nand/nc.h
 +++ b/drivers/block/a50_nand/nc.h
-@@ -42,8 +42,13 @@ int stock_ro_erase(struct nc_op *op);
+@@ -42,8 +42,14 @@ int stock_ro_erase(struct nc_op *op);
  int stock_ro_write(struct nc_op *op);
  int stock_ro_mark(struct nc_op *op);
  
-+/* in place of the library's calls that would move data (delink.py) */
++/* in place of the library's functions that would move data (delink.py) */
 +int stock_ro_gc(void *zone);
++int stock_ro_rewrite(void *zone, u32 page);
 +void *stock_ro_rebuild(void *zone, void *block, void *other);
 +
  /* in the library (delink.py prefixes its functions with nc_) */
