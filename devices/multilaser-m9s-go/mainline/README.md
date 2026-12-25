@@ -740,7 +740,7 @@ Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from
 - Exposure and gain work: in a dark room libcamera's loop went from the lowest values to 500 lines (32.9 ms) and 3.78×.
 - The camera app's GStreamer pipelines (the ones of `shell/src/camera.rs`, run from Python): at 1280×960 they stop with `Internal data stream error`, as the released app does; at 632×480 the preview gets frames and a 5 s recording makes a 632×480 H.264 MP4 of 114 frames.
 
-- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes.
+- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
 
 Not checked: a picture of a lit scene, by eye (the room was dark), so neither colours of real things nor the 180° rotation, which comes from the stock configuration; whether the recording's sound is in step with its picture.
 
