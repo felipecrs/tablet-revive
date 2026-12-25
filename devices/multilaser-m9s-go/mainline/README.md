@@ -25,7 +25,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
-| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | raw 640×480 frames at 30 fps on the tablet (2026-12-24) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver, and libcamera's support for them (see [Camera](#camera-2026-12-25)) | `patches/camera/`, `camera/`, `cheip/libcamera/` | pictures through libcamera on the tablet; the only ones looked at are the sensor's test pattern (2026-12-25) |
 | Internal storage (NAND), read-only, and Cheip started from it (see [Internal storage](#internal-storage)) | `patches/storage/`, `storage/`, `cheip/squashfs.sh` | reads match Android's (from RAM, 2026-12-24); Cheip starts from `/cache` with the image in `recovery` and in `boot` (2026-12-25) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -59,6 +59,7 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the deadline reset the tablet, which works even when a reboot would hang; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet resets into what `boot` holds (from Android, the log is in pstore).
 - The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
 - `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it sets the deadline to 90 s, so the tablet resets unless the new kernel answers. The new kernel gets the running one's command line, so a change to the device tree's `bootargs` needs `boot`.
+- `tablet-revive shell --wait` waits until the shell answers: the serial port can show up before anything reads it. On 2026-12-25, on a system still starting, the tool from before failed 5 s into the wait ("semaphore timeout period has expired"), and this one got the shell 14 s in.
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
 - A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
 - `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets the deadline: the kernel resets the tablet that long after it starts (default 45).
@@ -119,7 +120,7 @@ tablet-revive boot devices/multilaser-m9s-go/mainline --card
 
 On 2026-12-24, on the tablet, from RAM with `fastboot boot`: the driver reads what Android reads, Cheip starts from `/cache`, and an image that fails ends in fastboot by itself. On 2026-12-25 the image also started [from the partitions](#started-from-the-partitions-2026-12-25).
 
-The reads were compared by SHA-256: `system` (2 GB, in 64 MB chunks), `boot`, `vendor`, `recovery`, `env`, `bootloader`, `dto`, `misc`, `empty` and `/cache/root.squashfs` are identical. `UDISK`, `mbr`, `metadata`, `private`, `frp` and `media_data` were not compared. Android writes to `system`'s superblock at every start, so both sides have to be read with no Android start in between. While starting, the translation layer asked for 700 erases and programs; the stubs answered them, and the gate had nothing to refuse. One read (block 4, page 0) logged an ECC error. Not handled: the library asks for 1.8 V pins, which the glue ignores.
+The reads were compared by SHA-256: `system` (2 GB, in 64 MB chunks), `boot`, `vendor`, `recovery`, `env`, `bootloader`, `dto`, `misc`, `empty` and `/cache/root.squashfs` are identical. `UDISK`, `mbr`, `metadata`, `private`, `frp` and `media_data` were not compared. All of these had been in place for a while: a `boot` flashed shortly before did [not read back whole](#started-from-the-partitions-2026-12-25). Android writes to `system`'s superblock at every start, so both sides have to be read with no Android start in between. While starting, the translation layer asked for 700 erases and programs; the stubs answered them, and the gate had nothing to refuse. One read (block 4, page 0) logged an ECC error. Not handled: the library asks for 1.8 V pins, which the glue ignores.
 
 The NAND is a raw chip behind Allwinner's flash translation layer (FTL), which exists only as a closed library inside the stock kernel. Mainline reads it with that library: at build time `storage/delink.py` turns the copy in this tablet's own stock boot image back into a linkable object, and `patches/storage/` holds the GPL code around it, modelled on Allwinner's OS layer. Put the stock image at `$HOME/tablet-private/multilaser-m9s-go/boot.img` (or set `STOCK_BOOT`); without it the kernel builds without the driver. The extracted code is the vendor's and stays in the build tree.
 
@@ -132,6 +133,7 @@ The root is `root.squashfs`, a file on Android's `cache` partition, with a writa
 ```
 bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/a50/out/cheip/root.squashfs
 adb -s <serial> root && adb -s <serial> push <that file> /cache/root.squashfs   # from Android
+adb -s <serial> reboot                     # and wait until Android is back, see below
 cd devices/multilaser-m9s-go
 tablet-revive boot --nand                  # try it from RAM
 tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM. Wait 2 minutes: an earlier reset ends in fastboot
@@ -139,6 +141,8 @@ tablet-revive android                      # flash from Android, so that the bat
 tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
 tablet-revive lock <name> --wait -- tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
 ```
+
+The mainline kernel can still see a file as it was before Android wrote or renamed it: it mounts `/cache` without replaying the journal (`ro,noload`), and its driver [may miss the latest writes](#started-from-the-partitions-2026-12-25). Boot Android once more before booting mainline: on 2026-12-25, a kernel booted right after a new `root.squashfs` took the old one's name still ran the old one, and ran the new one after Android had booted again.
 
 The image in `--rollback` has to be what Android needs: on this tablet that is the patched boot image `boot` held before mainline, not the stock one. Without this tool, `fastboot flash boot <image>` does the same from fastboot; from the running system, `tablet-revive shell 'devmem 0x07000118 32 0x5f && devmem 0x7fffff04 32 2 && devmem 0x7fffff00 32 0x44414544'` gets it there.
 
@@ -150,13 +154,15 @@ Rebuilt with that day's master (which takes the PMIC's interrupt back when somet
 
 The image rebuilt after the charge limit's review fixes was tried from RAM the same way (2026-12-24). Cheip started from `/cache`. An end threshold of 50 switched the charger off (register `0x33` read `0x53` from the PMIC) and 100 switched it back on (`0xd3`), both in sysfs and through Cheip's file. The PMIC's interrupt was enabled, and `KEY_POWER` woke the screen again.
 
+The image built on 2026-12-25 with the camera, the 80 % default and no ModemManager at boot was tried from RAM with the kernel meant for `boot`. Cheip started from `/cache` on an overlay root, the flag read `0x5f` at 14 s and `0` at 144 s, the threshold read 80 with the battery full and not charging, `rc-status` listed no crashed service, `wlan0` heard 4 networks, `KEY_POWER` turned the screen off and on, libcamera delivered 10 frames (counted, not looked at) and the log had no kernel error.
+
 `fastboot boot` runs a `uImage` through `bootm`, while `boot` is started with `boota` (the bootloader's environment), so a try from RAM does not prove that an image starts from a partition. A kernel without the stub hung at the logo from `boot` on 2026-12-22. `recovery` is started the same way: `flash-boot mainline-nand.img --partition recovery --rollback <the recovery image> --yes` and then `adb reboot recovery` try a new image with Android still in `boot`.
 
 No Cheip program writes `/sys/power/state`: the power key turns the screen off, the power menu powers off or reboots, and the idle sleep calls a `cheip-sleep` program that the image does not have (read from `cheip-helper`, 2026-12-24). The kernel keeps `CONFIG_SUSPEND`, which `kexec` needs, so writing `mem` there would suspend to idle with the watchdog stopped, and nothing has woken the tablet from a suspend yet. `a50.start` puts `/dev/null` over the file so that not even a root shell asks by mistake (on the tablet the file then reads empty, 2026-12-24). The suspend firmware driver is off.
 
 With no PC plugged in, the system retries the USB link for about 40 s before it takes the address the flag is cleared by (read from its `cheip-usb` script), so a reset in the first two minutes lands in fastboot (such a reset was not tried).
 
-Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That is meant to work from Android, fastboot and the running system; of the last, only the tool's way from there into fastboot has been tried (2026-12-24). While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
+Once `boot` holds mainline, `tablet-revive android` only reboots into mainline. Android goes back with `tablet-revive flash-boot <the old image> --rollback mainline-nand.img --min-battery 0 --yes`. That is meant to work from Android, fastboot and the running system; from the running system it did (2026-12-25, [below](#started-from-the-partitions-2026-12-25)). While mainline is still starting it fails at once: run it again a minute or two later. With the tablet off, or up with USB dead, it needs a person.
 
 ### Started from the partitions (2026-12-25)
 
@@ -166,7 +172,11 @@ The image built at `53c4094` (SHA-1 starting `082fc9b4d650`), with a person at t
 - In `boot`, with `flash-boot --mainline`: "mainline is up at +96s", the flag read 0, no errors at 150 s. The image came up, so the tool's automatic rollback did not run and is still not tried on the tablet.
 - Without a PC: cable unplugged, power held until off, powered on. Cheip came up. That start's `/var/log/cheip-usb.txt` went from "not attached" to "no host after 15 s" and "still not attached after rebind", and the script then set the address anyway, which is what the flag is cleared by. The flag read 0 once the cable was back (uptime 177 s). Not tried: a second restart with no cable in between, which would show that the flag was cleared without a PC.
 
-Going back to Android from a `boot` that holds mainline was not run. This tablet's `boot` was left holding mainline.
+Later that day `flash-boot`, run from mainline with Android's image, took the tablet back: in fastboot after 19 s and Android up after 85 s.
+
+The image with the camera and the 80 % default (`mainline-night.img`, SHA-1 starting `80aa27335186`) was flashed to `boot` on 2026-12-25, between 08:33 and 08:35. Right after, and again over USB 18 minutes into that start, the flag read 0, the root was the overlay, the threshold 80, no service had crashed, the only kernel errors were ramoops lines, `cheip-shell` drew on a KMS plane and `wlan0` heard networks (4 the second time). The running root file's SHA-256 matched the one pushed.
+
+`boot` does not read back whole from the running system: the first 9,371,648 bytes match that image, and 22 of the 23 pieces of 64 KiB from there on read as in the Android boot image `boot` held just before. The boot loader evidently reads the new bytes, since that kernel, with its device tree at the end, runs. So this driver can return old data for what was written last. Why was not looked into.
 
 ### Writing
 
@@ -301,7 +311,7 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 
 The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc and leaves the GIC line alone.
 
-The line can still be lost. On 2026-12-24 a running system gave no event for the power key: ENABLE read `0x4`, without bit 0, and setting that bit delivered the waiting press. What clears it is not known. The arisc's firmware (disassembled) has its own handler for the NMI, which disables it until the ARM side sends message `0x52`, and Linux sends none; MASK should keep that handler from running. So `patches/suspend/0007` checks ENABLE and MASK once a second, sets the bits again and logs what they read (`NMI lost` in `dmesg`). Both bits clear there points at the arisc's handler or a write to both words; `MASK` still set points at a write to `ENABLE`, as far as `MASK` does what it should. Run on the tablet (2026-12-24, test kernel): with ENABLE's bit 0 cleared by hand, it was set again within 3 s and `dmesg` had `NMI lost (ENABLE 0x4, MASK 0x1)`. A loss that happens by itself has not been caught by it yet.
+The line can still be lost. On 2026-12-24 a running system gave no event for the power key: ENABLE read `0x4`, without bit 0, and setting that bit delivered the waiting press. What clears it is not known. The arisc's firmware (disassembled) has its own handler for the NMI, which disables it until the ARM side sends message `0x52`, and Linux sends none; MASK should keep that handler from running. So `patches/suspend/0007` checks ENABLE and MASK once a second, sets the bits again and logs what they read (`NMI lost` in `dmesg`). Both bits clear there points at the arisc's handler or a write to both words; `MASK` still set points at a write to `ENABLE`, as far as `MASK` does what it should. Run on the tablet (2026-12-24, test kernel): with ENABLE's bit 0 cleared by hand, it was set again within 3 s and `dmesg` had `NMI lost (ENABLE 0x4, MASK 0x1)`. On 2026-12-25 it caught one that happened by itself, 11.9 s after a boot of a test kernel with `cpu-sleep` enabled: ENABLE `0x4`, MASK `0x1`, so something writes `ENABLE`.
 
 Mainline's AXP drivers do the rest: `/sys/class/power_supply` has `axp20x-battery`, `axp20x-usb` and `axp22x-ac`, and `axp20x-pek` is the power key. On the same charge, mainline read 99 %, charging, 4.195 V, and Android a few minutes later 99 %, charging, 4.173 V.
 
@@ -325,7 +335,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 echo 80 >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold
 ```
 
-On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s and at every boot). Cheip 0.6.40 has no setting for it.
+The Cheip image stops at 80 % by default. For another level, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s); `100` is off. Cheip 0.6.40 has no setting for it.
 
 **Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
 
@@ -418,6 +428,15 @@ echo 0 > $rf
 
 Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and these lines (without the first release, which a fresh boot does not need), run by hand on the test kernel, brought it up in all 5. The final script, with `insmod` standing in for `modprobe` and the port removed by hand to force the retry, gave `wlan0` and `hci0` on the test kernel, with Bluetooth on or blocked. It has not run from the card image yet, and 10 later boots in a row did not miss. A boot on 2026-12-24 then missed on its own (`Failed to initialize` at 2 s): the retry in `wifi/scan.sh` found the card at 60 s, and `wifi-join` then reached the internet with no ping lost. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
 
+Counted again on 2026-12-25, with each boot started from Android by `tablet-revive boot`, Cheip from internal storage and a scan at 45 s of uptime:
+
+| Image | First try missed | `wlan0` up | Networks heard |
+| --- | --- | --- | --- |
+| Before the camera | 1 of 8 boots | 8 of 8 | 4 in each |
+| With the camera and the 80 % default | 0 of 20 boots | 20 of 20 | 4 in each |
+
+Nothing about Wi-Fi changed between the two, so the second row is no fix: the retry at boot is what recovers a miss. The one miss was on the only boot whose Android had been up for long (587 s, against 72 to 110 s for the other 27), which is one case and not looked into. Earlier the same night, 2 of 10 boots of the test kernel from Android missed, and both times restarting the port alone did not find the chip, while restarting it with Bluetooth held in reset did.
+
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
 ```
@@ -492,7 +511,15 @@ A call that returns without powering the core down counts as refused, so every e
 
 The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock. With the driver off, `devmem 0x0300172c` on Cheip still read `0x00010001` (clock on, reset released) on 2026-12-24, so the lock is clocked there too.
 
-The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
+The state saves nothing measurable ([Power draw](#power-draw-2026-12-25)), so there is no reason to turn it on.
+
+What powers a sleeping core down and up again is not Linux. Read from the two binaries (2026-12-25; disassembly, nothing run):
+
+1. The secure monitor saves the entry address, flushes and turns off the core's data cache, takes the core out of coherency, turns its interrupt controller interface off, takes hardware spinlock `16 + core`, sets bits 17:16 to 01 at `0x07000720 + 0x80 * core` and waits in `WFI` for the power to go.
+2. The arisc firmware, which the boot loader starts and which runs this on every boot, takes an interrupt for that request, waits for a per-core state machine at `0x07000780 + 0x80 * (core - 1)`, switches the core off and, on a wake interrupt, on again.
+3. Both of its interrupt handlers wait for that state machine in loops with no timeout.
+
+A race there would hang the arisc. No sleeping core would wake then, and the test kernel's crash dump, which also goes through the arisc, would record nothing, so only the watchdog would reset. That fits the silent deaths, but it is not proven. The vendor's 4.9.56 kernel, under Android 10, uses the same `cpu-sleep` state on all four cores with this firmware (its cpuidle counters, 2026-12-25), so the path works there; what mainline does differently is not known. The source of the arisc's firmware ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc)) has this SoC but not this service.
 
 ### What suspends the SoC
 
@@ -529,6 +556,43 @@ What should wake it, read from the sources and not seen to work:
 - The test loop's deadline counts while the tablet sleeps, so a wake after `WATCH_SECONDS` panics at once.
 
 Not tested: any wake, `s2idle`, `pm_test`, `R_WDOG` and the DPM watchdog. The firmware writes progress codes (`0xf3f3xxxx`) to the RTC register `0x0700010c`.
+
+## Power draw (2026-12-25)
+
+The largest saving found is turning the display off, not only its backlight: **88 mA (about 0.37 W) less than what Cheip's screen off saves**. Nothing below changes what the tablet runs.
+
+Display, with the console on the screen (Cheip's shell stopped) and three cores busy at 1512 MHz, two runs of 30 s each:
+
+| State | Battery current | Saves |
+| --- | --- | --- |
+| Screen on, backlight 50 of 255 | -111, -111 mA | |
+| Backlight off (`bl_power`), all that Cheip does | -60, -61 mA | 50 mA |
+| Display off (`/sys/class/graphics/fb0/blank`) | +26, +29 mA | 138 mA |
+
+Idle cores, with one core busy and the backlight at 250, everything at 480 MHz (800 mV), 30 s each:
+
+| Cores 1 to 3 | Battery current |
+| --- | --- |
+| Idle in `WFI` | -156, -161, -158 mA |
+| In the `cpu-sleep` state | -156, -160 mA |
+| Offline | -147, -145 mA |
+
+So `cpu-sleep` saves nothing measurable, and taking three idle cores offline saves about 12 mA (0.05 W).
+
+How it was measured, on a test kernel from RAM with Cheip from internal storage:
+
+- The battery was full. The USB input was limited to 500 mA (register `0x30`, `power/pmicreg.c`), held at 4.7 V (`voltage_min`), and a new charge cycle started (`charge_behaviour` to `inhibit-charge`, then `auto`). The battery then takes what the system leaves of the USB input and supplies what is missing (positive: charging).
+- `power/measure.sh` averages `current_now`. The absolute values depend on the port; the differences do not.
+- That kernel's device tree had `cpu-sleep` enabled, turned off through sysfs except while it was measured. It did not hang, in about two minutes with it on in all.
+- The load is there so that the battery does not reach what it accepts while charging (about 130 mA at full), which would hide the difference.
+
+Found, not fixed:
+
+- While Cheip's shell holds the display, the kernel ignores `fb0/blank` (how DRM works; not tried). Turning the display off with the screen needs a change in Cheip's shell.
+- Cheip's CPU saving does not run here: all four cores stay online with the screen off. `cheip-helper cpu-apply` runs under `set -eu`, and `p=$(cat /var/lib/cheip/perf 2>/dev/null)` ends it when that file is missing, as on this image (traced with `sh -x`). An empty file there should fix it; not tested.
+- The vendor's device tree enables a DRAM frequency driver (`allwinner,sunxi-dramfreq`); mainline has none. Not measured.
+
+Not measured: the total draw, Wi-Fi, and Android on the same tablet.
 
 ## GPU (2026-12-23)
 
@@ -686,9 +750,9 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 The table of Cheip's player under [Apps](#apps) is not from this test. To measure Cheip itself, boot it from RAM, copy the shell to measure over `/usr/bin/cheip-shell` (then `chmod 755` it) and, for the video engine rows, add `export GST_PLUGIN_FEATURE_RANK=` to `/var/lib/cheip/shell.env`, which otherwise keeps software decoding. Set `"setup_done": "1"` (or the first-run wizard covers the screen) and `"screen_timeout": "5"` (never) under `"prefs"` in `/home/user/.local/share/cheip/data.json`. Delete `/run/user/*/gpu-ui-*` before each restart of the shell: the third start in a row, each within 2 minutes of the one before, uses the software renderer (`system/cheip-session` in cheip-os). Grab the screen with playback paused (the hook did that): a grab during playback mixes two pictures and shows broken lines. The pictures were counted by a test-only hook in the shell that is not in the branch. The clips: `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=45 -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 4M t720.mp4` (1080p: `1920x1080` and `8M`). With subtitles (`subs.srt` is any SRT file): `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=45 -i subs.srt -map 0:v -map 1:s -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 4M -c:s srt subs.mkv`. Interlaced: `size=720x576:rate=50`, plus `-vf tinterlace=mode=interleave_top,fieldorder=tff -flags +ildct+ilme -x264opts tff=1`.
 
-## Camera (2026-12-24)
+## Camera (2026-12-25)
 
-`patches/camera/`, `camera/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps. Nothing turns that into a picture yet: the ISP is unused.
+`patches/camera/`, `camera/`, `cheip/libcamera/`, `cheip/shell/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps, and [libcamera](https://libcamera.org/)'s software ISP turns it into 632×480 pictures on the GPU. The A50's own ISP stays unused.
 
 The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
 
@@ -713,13 +777,40 @@ Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boo
 - With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
 - The first try, with the A83T's receiver setup and the old clock source, got no capture interrupt: streaming started and it never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
-Not tested: the gain control, unbinding and rebinding the receiver, and capture while the display or the video engine is busy.
+Not tested: unbinding and rebinding the receiver, and capture while the video engine is busy.
 
 The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`).
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
-To test, build the capture program in WSL or Linux, from this folder, then boot and run it:
+### In Cheip
+
+Cheip's camera app uses libcamera through GStreamer. What that needed, beyond the drivers:
+
+| Gap | Fix |
+| --- | --- |
+| The image had no libcamera | `cheip/APKBUILD` depends on `libcamera`, `libcamera-gstreamer` and `libcamera-ipa` |
+| libcamera's `simple` pipeline handler only takes drivers on its list | `cheip/libcamera/0011` adds `sun8i-a50-csi`, with the software ISP |
+| Without a sensor helper the gain codes 0 to 4 are read as gains | `cheip/libcamera/0012`, with the gains of MediaTek's GC030A driver |
+| libcamera could build no configuration: the video node listed no frame sizes | `VIDIOC_ENUM_FRAMESIZES` in `sun8i-a50-csi` |
+| libcamera reads the sensor's crop rectangles | `get_selection` in the GC030A driver |
+| The software ISP had nowhere to put its frames | `CONFIG_UDMABUF` |
+| Cheip 0.6.40 asks for a 1280×960 preview, which a VGA sensor cannot give | `cheip/shell/` rebuilds the shell to ask for 632×480 |
+
+Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from internal storage, and the libcamera packages installed by hand into the running system. The pictures were the sensor's test pattern.
+
+- `cam -l` lists the camera as the internal back camera.
+- The software ISP runs on the Mali-400 and streams 632×480 at 30 fps, with a few frames late now and then. Its colour bars and ramps match the raw frame; flat areas are even to within 1 of 255.
+- Exposure and gain work: in a dark room libcamera's loop went from the lowest values to 500 lines (32.9 ms) and 3.78×.
+- The camera app's GStreamer pipelines (the ones of `shell/src/camera.rs`, run from Python): at 1280×960 they stop with `Internal data stream error`, as the released app does; at 632×480 the preview gets frames and a 5 s recording makes a 632×480 H.264 MP4 of 114 frames.
+
+- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
+
+Not checked: a picture of a lit scene, by eye (the room was dark), so neither colours of real things nor the 180° rotation, which comes from the stock configuration; whether the recording's sound is in step with its picture.
+
+### Raw capture
+
+To test the drivers alone, build the capture program in WSL or Linux, from this folder, then boot and run it:
 
 ```
 bash docker.sh arm-linux-gnueabihf-gcc -O2 -Wall -static camera/capture.c -o $HOME/a50/out/capture
@@ -728,14 +819,14 @@ tablet-revive push <path to capture> /dev/capture
 tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/camera/test.sh
 ```
 
-`capture -p` turns on the sensor's test pattern (its register is from MediaTek's GC030A driver, unverified on this part). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
+`capture -p` turns on the sensor's test pattern, colour bars, ramps and line charts (the register is from MediaTek's GC030A driver; seen working on 2026-12-25). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
 
 ## What is missing for Cheip OS, in order
 
 | # | Block | What exists | Next step |
 | - | --- | --- | --- |
 | 1 | First boot, text on the screen | works (2026-12-22) | |
-| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23), and from [internal storage](#internal-storage), started from `boot` (2026-12-25); Alpine as the fallback | keep what is changed across a reboot when it runs from internal storage |
+| 2 | Root filesystem | postmarketOS with the Cheip shell on the microSD card (2026-12-23), and from [internal storage](#internal-storage), started from `boot` (2026-12-25); Alpine as the fallback | [keep what is changed](cheip/README.md#keeping-settings-across-restarts) across a reboot when it runs from internal storage |
 | 3 | USB link to a PC (Cheip's "done when": `ssh user@172.16.42.1`), done on postmarketOS 2026-12-23 | Cheip's gadget: serial and CDC NCM; `ssh` | |
 | 4 | Touch: GSL1680 on I2C0 at `0x40`, interrupt PH8, supply `vcc-ctp` 3.3 V | mainline `silead` driver; the firmware file is cut out | the stock `gslX680new.ko` keeps the 7-inch firmware (`ctp_name = gsl1680_7inch`) as the array `GSL1680_7INCH_FW`: 4,818 `{offset, value}` pairs of 32-bit words, the format `silead` loads. `tablet-revive extract-symbol gslX680new.ko GSL1680_7INCH_FW gsl1680-multilaser-m9s-go.fw` wrote it (38,544 bytes, SHA-256 `bb008efc…0d90ba`; kept in the private backup, not in this repository because it is the vendor's data). Works on mainline with finger coordinates checked (see above). |
 | 5 | PMIC AXP223 on the R-bank RSB bus | interrupt, power key, battery, USB and AC power supplies, and 750 mA charging (2026-12-23), see [Battery, charging and power key](#battery-charging-and-power-key-2026-12-23) | map the other rails |
@@ -744,6 +835,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software; Cheip's auto-rotate turns the screen (seen by hand, 2026-12-24) | a Cheip release that draws the video engine's frames with the GPU (see [Video engine](#video-engine-2026-12-24)) |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | raw frames at 30 fps (2026-12-24), see [Camera](#camera-2026-12-24) | turn the raw Bayer into a picture for Cheip |
+| 11 | Rear camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25), see [Camera](#camera-2026-12-25) | look at a lit scene; a Cheip release that previews a VGA sensor |
 
 Newer Android is a separate path; see the device README.

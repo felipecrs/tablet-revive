@@ -14,9 +14,9 @@ ssh user@172.16.42.1                                                    # no pas
 
 `boot` again after every power off: the tablet's `boot` partition starts Android, or the system on [internal storage](../README.md#internal-storage), not the card. The image is 1.7 GB, and writing it with the read-back takes about 9 minutes over USB.
 
-Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command ended with `/` on zram, about 12 minutes of which the image build is 6. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
+Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command took about 12 minutes, 6 of them building the image, and ended with `/` on zram. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
 
-`build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh` and `xr829-bt` with `../xr829-bt/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
+`build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh`, `xr829-bt` with `../xr829-bt/build.sh` and the shell with `shell/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
 ## What is here
 
@@ -26,10 +26,12 @@ Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` ru
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |
+| `shell/` | Cheip's shell rebuilt with the changes the installed release lacks |
+| `libcamera/` | patches for postmarketOS's libcamera, which `pmos.sh` rebuilds with them (see [Camera](../README.md#camera-2026-12-25)) |
 
 ## Decisions
 
-- Cheip's released stable packages (0.6.40) are installed instead of compiling the Rust shell: they are the ones its phones update to, built for `armv7` with NEON.
+- Cheip's released stable packages (0.6.40) are installed: they are the ones its phones update to, built for `armv7` with NEON. Only the shell's binary is replaced, by the same release built by `shell/build.sh` with `shell/*.patch` (today: a camera preview a VGA sensor can give), with the features of the release's `APKBUILD`: no Skia renderer, which `cheip-session` does not use on this tablet. It also lacks the Telegram key that Cheip's release build takes from its repository's secrets ([`TG_API_ID`, `TG_API_HASH`](https://github.com/cheipstudio-cmyk/cheip-os/blob/548d236b2118a703c59fd9cd0c6af5f999d900b7/.github/workflows/release.yml#L92-L97)), so its Telegram app asks each user for their own. An update from Cheip puts its own binary back.
 - The kernel package wraps the output of `../build.sh`, so the card system runs the same kernel as the test loop. A port sent to Cheip or postmarketOS would need an `APKBUILD` that builds it from source.
 - The shell renders with the GPU when `/dev/dri/renderD128` exists, and `/var/lib/cheip/gpu-ui-off` forces Slint's software renderer (see [GPU](../README.md#gpu-2026-12-23)). The display is `/dev/dri/card2`: `lima` takes `card1`.
 - The USB gadget is Cheip's (`cheip-usb`: CDC NCM and serial). Root shell on TCP 2323 and `dropbear` without a password, both on the USB address only, as on the Alpine image. Linux takes a packet for any of its addresses on any interface, so `files/a50.nft` drops traffic to `172.16.42.1` that does not come over USB, before postmarketOS's rules (which accept ssh everywhere) see it.
@@ -58,17 +60,29 @@ Limits:
 - The volume is not saved across reboots.
 - The speaker plays the right channel only (it is wired to it), so a sound on the left channel alone is silent on it. Mixing both into it would make headphones mono too; not decided.
 - The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted from a card: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Its files, laid over the card's older image in RAM and started from the merged kernel, put the Cheip shell on the screen (seen by eye, 2026-12-23); nothing else of it was checked. Everything above was checked on images from before them.
-- No camera. The `modemmanager` service fails (there is no modem). `polkit` failed to start at boot from RAM, both times it was looked at (2026-12-24), and started with `rc-service polkit start` the one time that was tried. The `bluetooth` service failed too, before the kernel had Bluetooth.
+- The camera gives 632×480 (the sensor is VGA), and was only checked with the sensor's test pattern, not from a card or from the flashed image (see [Camera](../README.md#camera-2026-12-25)). The shell used in that check was built by the steps of `shell/build.sh`, run by hand. The script then ran from start to finish on its own (2026-12-25, with two extra `docker run` flags to get past a broken network in that computer's WSL), and its binary showed the camera on the tablet and saved a photo. An image from `build.sh`, with that shell and libcamera in it, gave 10 frames through libcamera from RAM (2026-12-25; counted, not looked at).
+- `pmos.sh` keeps ModemManager out of the boot (there is no modem). As the only service that needs `polkit`, it made OpenRC start a second `polkitd` after D-Bus had started one, which then showed as a failed service. On the image without it, from internal storage, no service had crashed (2026-12-25). Before the kernel had Bluetooth, the `bluetooth` service failed as well.
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
-- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). From RAM on 2026-12-24 all four cores stayed online with the screen off; why is not known. The 720 MHz cap and Wi-Fi power save were not checked.
+- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). From RAM on 2026-12-24 all four cores stayed online with the screen off, because `cpu-apply` ends early ([Power draw](../README.md#power-draw-2026-12-25)). The 720 MHz cap and Wi-Fi power save were not checked.
 
 ## Battery protection
 
-Cheip's releases have no charge limit setting, so in this image the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+This image stops charging at 80 % by default (chosen on 2026-12-25). Cheip's releases have no charge limit setting, so another level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`; `100` is off, and no file, or anything else in it, is 80. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes the level to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). The file is lost at each restart from internal storage, so 80 is what a restart gives. From internal storage the threshold read 80 and a full battery was not charging (2026-12-25). Not run from a card yet.
 
 The setting itself is written: [Protect battery](https://github.com/felipecrs/cheip-os/tree/shell-protect-battery) on Cheip's Battery page offers Off, 80, 85, 90 and 95 where the kernel has `charge_control_end_threshold`. Its root helper saves the level and applies it again at each start. Tried on the tablet from RAM (2026-12-24, full and on USB power): each choice set the threshold, and a shell restart applied the saved one again.
 
-TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting (no upstream pull request yet).
+TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting ([cheip-os#430](https://github.com/cheipstudio-cmyk/cheip-os/pull/430), a draft).
+
+## Keeping settings across restarts
+
+From internal storage the writable layer is RAM, so a restart drops Wi-Fi networks, Cheip's settings and files. None of these is chosen or built yet (2026-12-25):
+
+| Way | Cost | Risk |
+| --- | --- | --- |
+| A microSD card holds the writable layer | A new card (the one in the tablet is write-protected for good, [`../../manual-steps.md`](../../manual-steps.md)) and someone to put it in; some code in `initramfs/init.c`. Recommended | Low: a card wears out, internal storage stays untouched |
+| The PC saves them over USB and puts them back | A `tablet-revive` command. Only with the PC plugged in, and run after each restart | Wi-Fi passwords end up in a file on the PC |
+| Built into the image from a gitignored folder | Little code, but each change means a new image pushed from Android (about 5 minutes, plus switching `boot` back to Android where it holds mainline). Changes made on the tablet are still lost | Wi-Fi passwords are readable in the image on `/cache` |
+| Writing to internal storage | The NAND driver would have to write through Allwinner's translation layer: a lot of work | High: one bad write can break its tables or the boot loader, and nothing on the tablet can repair that over USB ([Writing](../README.md#writing)) |
 
 ## Browser
 

@@ -44,6 +44,14 @@ mkdir -p "$dev/device-multilaser-m9s-go" "$dev/linux-multilaser-m9s-go" \
 cp /cheip/device-multilaser-m9s-go/* "$dev/device-multilaser-m9s-go/"
 cp /cheip/kernel/APKBUILD /out/kernel.tar "$dev/linux-multilaser-m9s-go/"
 cp /cheip/APKBUILD /cheip/*.post-install /cheip/files/* "$aports/cheip/cheip-device-multilaser-m9s-go/"
+# the camera: postmarketOS's libcamera fork, with the A50's capture driver and the GC030A added
+# (libcamera/). pkgrel=100 puts this build above the fork's own binary.
+# TODO: drop once libcamera has both. Not sent yet: the patches are the draft.
+for p in /cheip/libcamera/*.patch; do
+	cp "$p" "$aports/temp/libcamera/"
+	sed -i "s/^\tqcam\.desktop$/\t${p##*/}\n&/" "$aports/temp/libcamera/APKBUILD"
+done
+sed -i 's/^pkgrel=.*/pkgrel=100/' "$aports/temp/libcamera/APKBUILD"
 
 pmb config device multilaser-m9s-go
 pmb config ui none
@@ -62,10 +70,16 @@ tar -xzOf /cache/postmarketos-ui-cheip-*.apk etc/apk/keys/cheip-os.rsa.pub 2>/de
 pmb chroot -- true # mounts the chroot's /dev, which `index` alone does not on a later run
 pmb index
 
-for p in linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go; do
+# `checksum` writes down the sum of whatever it downloaded: libcamera's source must stay the one
+# pmaports pins
+libcamera=$aports/temp/libcamera/APKBUILD
+pinned=$(grep '  libcamera-v.*\.tar\.gz$' "$libcamera")
+for p in libcamera linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go; do
 	pmb checksum $p
 done
-pmb build --force --arch armv7 linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go
+grep -qxF "$pinned" "$libcamera" || { echo "libcamera's source is not the one pmaports pins" >&2; exit 1; }
+# --force for libcamera too: a changed patch keeps the version, which pmbootstrap takes as built
+pmb build --force --arch armv7 libcamera linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go
 
 # pmbootstrap wants a password; a random one that build throws away again below.
 # TODO: drop xclip once Alpine's wl-clipboard-x11 stops listing `cmd:xclip` in provides=, which
@@ -81,7 +95,15 @@ rootfs=$work/chroot_native/home/pmos/rootfs/multilaser-m9s-go.img
 sudo mount -o loop "$rootfs" /mnt
 # `user` without a password: ssh over the USB cable only (a50-usb-ssh)
 sudo sed -i 's/^user:[^:]*:/user::/' /mnt/etc/shadow
+# the UI package puts ModemManager in the default runlevel; this tablet has no modem, and as the
+# only service that `need`s polkit it starts a second polkitd after D-Bus already activated one,
+# which OpenRC then reports as failed. D-Bus still activates both when something asks
+sudo rm -f /mnt/etc/runlevels/default/modemmanager
 sudo test -f /mnt/etc/a50-root
+# a newer libcamera in postmarketOS's repository wins over the one built here with only a warning
+sudo grep -q sun8i-a50-csi /mnt/usr/lib/libcamera.so.* ||
+	{ echo "the image's libcamera lacks the A50's patches" >&2; exit 1; }
+sudo install -m755 /out/cheip-shell /mnt/usr/bin/cheip-shell # built by shell/build.sh
 sudo umount /mnt
 # the card: an MBR with that filesystem as partition 1, which the test initramfs mounts
 truncate -s $(($(stat -c %s "$rootfs") + 1048576)) /out/disk.img

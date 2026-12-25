@@ -64,6 +64,9 @@ ln -s ../lib/a50/busybox "$root/usr/bin/devmem"
 tar -C "$out/kpkg" --owner=0 --group=0 -cf "$out/kernel.tar" root
 rm -rf "$out/kpkg"
 
+# the release's shell with the changes it still lacks (shell/): pmos.sh puts it over the package's
+A50=$name bash "$here/shell/build.sh" "$out" "$cheip"
+
 image=a50-pmos:$(sha256sum "$here/Dockerfile" | cut -c1-12)
 docker image inspect "$image" >/dev/null 2>&1 || docker build -q -t "$image" "$here" >/dev/null
 docker run --rm --privileged -v /dev:/dev -v "$name-pmos:/work" -v "$here:/cheip:ro" \

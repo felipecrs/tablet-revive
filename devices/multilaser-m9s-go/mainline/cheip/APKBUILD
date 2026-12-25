@@ -8,7 +8,7 @@ arch="noarch"
 license="GPL-3.0-or-later"
 # openrc first, or post-install has no rc-update. nftables brings postmarketOS's firewall, which
 # otherwise comes with postmarketos-base-ui, not installed here
-depends="cheip-shell busybox-extras dropbear kexec-tools openrc nftables"
+depends="cheip-shell busybox-extras dropbear kexec-tools openrc nftables libcamera libcamera-gstreamer libcamera-ipa"
 install="$pkgname.post-install"
 options="!check"
 source="

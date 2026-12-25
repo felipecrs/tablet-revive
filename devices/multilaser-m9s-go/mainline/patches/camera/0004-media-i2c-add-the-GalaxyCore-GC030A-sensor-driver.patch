@@ -1,4 +1,4 @@
-From 8d6b1ed2948a2713f400920662a2ee6d5f0f180f Mon Sep 17 00:00:00 2001
+From e3157fabb57a20903dc6b52dfe5664947fc2496e Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:42:47 -0300
 Subject: [PATCH 4/8] media: i2c: add the GalaxyCore GC030A sensor driver
@@ -12,8 +12,8 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  drivers/media/i2c/Kconfig  |  10 +
  drivers/media/i2c/Makefile |   1 +
- drivers/media/i2c/gc030a.c | 548 +++++++++++++++++++++++++++++++++++++
- 3 files changed, 559 insertions(+)
+ drivers/media/i2c/gc030a.c | 570 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 581 insertions(+)
  create mode 100644 drivers/media/i2c/gc030a.c
 
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
@@ -51,10 +51,10 @@ index 59e31af45..c0fb80dc5 100644
  obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
 diff --git a/drivers/media/i2c/gc030a.c b/drivers/media/i2c/gc030a.c
 new file mode 100644
-index 000000000..65768f18c
+index 000000000..c22e62839
 --- /dev/null
 +++ b/drivers/media/i2c/gc030a.c
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,570 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * GalaxyCore GC030A VGA raw sensor with a single MIPI CSI-2 data lane.
@@ -301,6 +301,27 @@ index 000000000..65768f18c
 +	return v4l2_subdev_get_fmt(sd, state, format);
 +}
 +
++/* the whole array is read out: one mode, no cropping */
++static int gc030a_get_selection(struct v4l2_subdev *sd,
++				const struct v4l2_subdev_client_info *ci,
++				struct v4l2_subdev_state *state,
++				struct v4l2_subdev_selection *sel)
++{
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = GC030A_WIDTH;
++		sel->r.height = GC030A_HEIGHT;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
 +static const struct v4l2_subdev_video_ops gc030a_video_ops = {
 +	.s_stream = v4l2_subdev_s_stream_helper,
 +};
@@ -310,6 +331,7 @@ index 000000000..65768f18c
 +	.enum_frame_size = gc030a_enum_frame_size,
 +	.get_fmt = v4l2_subdev_get_fmt,
 +	.set_fmt = gc030a_set_fmt,
++	.get_selection = gc030a_get_selection,
 +	.enable_streams = gc030a_enable_streams,
 +	.disable_streams = gc030a_disable_streams,
 +};

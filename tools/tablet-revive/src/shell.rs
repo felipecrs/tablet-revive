@@ -90,23 +90,34 @@ impl Shell {
         port.write_all(b"\x03\nstty -echo; PS1=; PS2=\n")?;
         sleep(Duration::from_millis(300));
         port.clear(serialport::ClearBuffer::Input)?;
-        Ok(Shell::new(Box::new(port), false))
+        Shell::new(Box::new(port), false)
+            .answering()
+            .with_context(|| format!("nothing on the tablet answers on {name}"))
+    }
+
+    /// The shell, once it ran a command: a serial port can show up before anything reads it (a
+    /// system still starting), and writes to it then fail or go nowhere.
+    fn answering(mut self) -> Result<Shell> {
+        self.run("true", Duration::from_secs(5))?;
+        Ok(self)
     }
 
     /// The network shell if it answers, else the serial one, waiting up to `wait` for either.
     /// Giving `port` means that serial port and no network.
     pub fn connect(port: Option<&str>, wait: Duration) -> Result<Shell> {
-        if let Some(port) = port {
-            return Shell::serial(port);
-        }
         let start = Instant::now();
         loop {
-            if let Some(stream) = tcp() {
+            if port.is_none()
+                && let Some(stream) = tcp()
+            {
                 return Ok(Shell::new(Box::new(stream), true));
             }
-            if let Some(port) = serial_port()? {
-                // the port can show up before anything reads it (a system still starting)
-                match Shell::serial(&port) {
+            let found = match port {
+                Some(name) => Some(name.to_string()),
+                None => serial_port()?,
+            };
+            if let Some(name) = found {
+                match Shell::serial(&name) {
                     Ok(shell) => return Ok(shell),
                     Err(e) if start.elapsed() >= wait => return Err(e),
                     Err(_) => {}

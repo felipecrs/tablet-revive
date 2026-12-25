@@ -44,24 +44,25 @@ for a in /sys/bus/iio/devices/iio:device*/in_accel_x_raw; do
 	[ -e "$a" ] && echo 100 >"${a%/*}/sampling_frequency"
 done
 
-# Battery protection: Cheip has no setting for a charge limit, so the level is a number in a file, in
-# the file of Cheip's own port for the Redmi Note 7: 50 to 100, no file or 100 is off (../README.md
-# "Battery protection"). Only a change is written, so a limit set straight in sysfs stays.
-# TODO: remove once the image ships a Cheip release with the Protect battery setting,
-# https://github.com/felipecrs/cheip-os/tree/shell-protect-battery (no upstream pull request yet)
+# Battery protection: the charger stops at 80 %, this image's default. Cheip has no setting for a
+# charge limit, so another level is a number in a file, in the file of Cheip's own port for the Redmi
+# Note 7: 50 to 100, 100 is off, no file or anything else in it is 80 (../README.md "Battery protection"). Only a change is
+# written, so a limit set straight in sysfs stays.
+# TODO: remove once https://github.com/cheipstudio-cmyk/cheip-os/pull/430 (Protect battery, a draft)
+# is merged and the image ships a release with it, and keep 80 as that setting's default
 (
 	file=/home/user/.local/share/cheip/charge-limit
 	last=100
 	while :; do
-		limit=100
+		limit=80
 		# run as root on a path the user owns: a plain file only, never a link or a pipe
 		[ -f "$file" ] && [ ! -L "$file" ] && read -r limit _ <"$file"
 		case $limit in
-		[5-9][0-9] | 100)
-			[ "$limit" = "$last" ] ||
-				{ echo "$limit" >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold && last=$limit; }
-			;;
+		[5-9][0-9] | 100) ;;
+		*) limit=80 ;; # an empty file, `80%`, a CRLF line end: the default, not a full charge
 		esac
+		[ "$limit" = "$last" ] ||
+			{ echo "$limit" >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold && last=$limit; }
 		sleep 10
 	done
 ) &
