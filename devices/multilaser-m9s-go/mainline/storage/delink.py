@@ -92,6 +92,14 @@ CHANGING = {
     "stock_ro_write": re.compile(r"^m\d+_write"),
     "stock_ro_mark": re.compile(r"^m\d+_(super_)?bad_block_mark$"),
 }
+# Calls within the library that would move data to another block, which cannot happen without
+# writes: the glue answers them instead (patches/storage/), and the data stays where it is.
+REPLACED = {
+    "cross_talk_rebuild_current_block": "stock_ro_rebuild",
+    "no_cross_talk_rebuild_current_block": "stock_ro_rebuild",
+    "power_on_gc": "stock_ro_gc",
+    "do_prio_gc": "stock_ro_gc",
+}
 SAME_NAME = {"__aeabi_uidiv", "__aeabi_uidivmod", "memset"}
 CMD_POINTER = 0x514  # offset of that pointer in the library's controller struct
 BASE_POINTER = 0x4F0  # offset of the controller base there
@@ -150,6 +158,7 @@ class Delinker:
         self.duplicates = {n for n in names if names.count(n) > 1}
         self.externals = set()
         self.stubbed = set()
+        self.replaced = set()
         self.spelled = {}  # lower-case name -> the vendor's, to catch two names that would merge
         self.data_refs = set()  # addresses of the library's variables and tables
         self.strings = set()
@@ -327,8 +336,14 @@ class Delinker:
                     offset = w & 0x00FFFFFF
                     offset -= (offset & 0x00800000) << 1
                     target = addr + 8 + (offset << 2)
+                    op = "bl" if w & 0x01000000 else "b"
                     if self.in_lib(target):
-                        lines.append((addr, f"\t.inst 0x{w:08x}"))
+                        callee = self.symbol_of(target)[2].lower()
+                        if callee in REPLACED and self.symbol_of(target)[0] == target:
+                            self.replaced.add(callee)
+                            lines.append((addr, f"\t{op}{suffix} {REPLACED[callee]}"))
+                        else:
+                            lines.append((addr, f"\t.inst 0x{w:08x}"))
                         continue
                     if self.symbol_of(target)[2] == "__gnu_mcount_nc":  # the tracer hook and its push
                         if self.word(addr - 4) != 0xE52DE004:
@@ -336,7 +351,6 @@ class Delinker:
                         lines[-1] = (addr - 4, "\tmov r0, r0")
                         lines.append((addr, "\tmov r0, r0"))
                         continue
-                    op = "bl" if w & 0x01000000 else "b"
                     lines.append((addr, f"\t{op}{suffix} {self.label(target, addr)}"))
                     continue
                 if (w & 0xFE000000) == 0xFA000000:
@@ -463,6 +477,8 @@ def main():
              "\t.syntax unified", "\t.arm"]
     lines += d.text()
     lines += d.data()
+    if missing := set(REPLACED) - d.replaced:
+        die("no call found to " + " ".join(sorted(missing)))
     lines.append('\t.section .note.GNU-stack, "", %progbits')
     with open(out, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
