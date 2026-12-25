@@ -494,6 +494,14 @@ The monitor takes the hardware spinlock (`0x03004000`) when it powers a core dow
 
 The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
 
+What powers a sleeping core down and up again is not Linux. Read from the two binaries (2026-12-25; disassembly, nothing run):
+
+1. The secure monitor saves the entry address, flushes and turns off the core's data cache, takes the core out of coherency, turns its interrupt controller interface off, takes hardware spinlock `16 + core`, sets bits 17:16 to 01 at `0x07000720 + 0x80 * core` and waits in `WFI` for the power to go.
+2. The arisc firmware, which the boot loader starts and which runs this on every boot, takes an interrupt for that request, waits for a per-core state machine at `0x07000780 + 0x80 * (core - 1)`, switches the core off and, on a wake interrupt, on again.
+3. Both of its interrupt handlers wait for that state machine in loops with no timeout.
+
+A race there would hang the arisc. No sleeping core would wake then, and the test kernel's crash dump, which also goes through the arisc, would record nothing, so only the watchdog would reset. That fits the silent deaths, but it is not proven, and Linux cannot fix it: the choice is the state on or off. The source of the arisc's firmware ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc)) has this SoC but not this service.
+
 ### What suspends the SoC
 
 The secure monitor (OP-TEE) answers PSCI 0.2, which has no `SYSTEM_SUSPEND`. Read from the monitor's binary with Ghidra:
