@@ -25,7 +25,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
-| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | raw 640×480 frames at 30 fps on the tablet (2026-12-24) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver, and libcamera's support for them (see [Camera](#camera-2026-12-25)) | `patches/camera/`, `camera/`, `cheip/libcamera/` | pictures through libcamera on the tablet, checked with the sensor's test pattern (2026-12-25) |
 | Internal storage (NAND), read-only, and Cheip started from it (see [Internal storage](#internal-storage)) | `patches/storage/`, `storage/`, `cheip/squashfs.sh` | reads match Android's (from RAM, 2026-12-24); Cheip starts from `/cache` with the image in `recovery` and in `boot` (2026-12-25) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -694,9 +694,9 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 The table of Cheip's player under [Apps](#apps) is not from this test. To measure Cheip itself, boot it from RAM, copy the shell to measure over `/usr/bin/cheip-shell` (then `chmod 755` it) and, for the video engine rows, add `export GST_PLUGIN_FEATURE_RANK=` to `/var/lib/cheip/shell.env`, which otherwise keeps software decoding. Set `"setup_done": "1"` (or the first-run wizard covers the screen) and `"screen_timeout": "5"` (never) under `"prefs"` in `/home/user/.local/share/cheip/data.json`. Delete `/run/user/*/gpu-ui-*` before each restart of the shell: the third start in a row, each within 2 minutes of the one before, uses the software renderer (`system/cheip-session` in cheip-os). Grab the screen with playback paused (the hook did that): a grab during playback mixes two pictures and shows broken lines. The pictures were counted by a test-only hook in the shell that is not in the branch. The clips: `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=45 -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 4M t720.mp4` (1080p: `1920x1080` and `8M`). With subtitles (`subs.srt` is any SRT file): `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=45 -i subs.srt -map 0:v -map 1:s -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 4M -c:s srt subs.mkv`. Interlaced: `size=720x576:rate=50`, plus `-vf tinterlace=mode=interleave_top,fieldorder=tff -flags +ildct+ilme -x264opts tff=1`.
 
-## Camera (2026-12-24)
+## Camera (2026-12-25)
 
-`patches/camera/`, `camera/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps. Nothing turns that into a picture yet: the ISP is unused.
+`patches/camera/`, `camera/`, `cheip/libcamera/`, `cheip/shell/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps, and [libcamera](https://libcamera.org/)'s software ISP turns it into 632×480 pictures on the GPU. The A50's own ISP stays unused.
 
 The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
 
@@ -721,13 +721,40 @@ Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boo
 - With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
 - The first try, with the A83T's receiver setup and the old clock source, got no capture interrupt: streaming started and it never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
-Not tested: the gain control, unbinding and rebinding the receiver, and capture while the display or the video engine is busy.
+Not tested: unbinding and rebinding the receiver, and capture while the video engine is busy.
 
 The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`).
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
-To test, build the capture program in WSL or Linux, from this folder, then boot and run it:
+### In Cheip
+
+Cheip's camera app uses libcamera through GStreamer. What that needed, beyond the drivers:
+
+| Gap | Fix |
+| --- | --- |
+| The image had no libcamera | `cheip/APKBUILD` depends on `libcamera`, `libcamera-gstreamer` and `libcamera-ipa` |
+| libcamera's `simple` pipeline handler only takes drivers on its list | `cheip/libcamera/0011` adds `sun8i-a50-csi`, with the software ISP |
+| Without a sensor helper the gain codes 0 to 4 are read as gains | `cheip/libcamera/0012`, with the gains of MediaTek's GC030A driver |
+| libcamera could build no configuration: the video node listed no frame sizes | `VIDIOC_ENUM_FRAMESIZES` in `sun8i-a50-csi` |
+| libcamera reads the sensor's crop rectangles | `get_selection` in the GC030A driver |
+| The software ISP had nowhere to put its frames | `CONFIG_UDMABUF` |
+| Cheip 0.6.40 asks for a 1280×960 preview, which a VGA sensor cannot give | `cheip/shell/` rebuilds the shell to ask for 632×480 |
+
+Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from internal storage, and the libcamera packages installed by hand into the running system. The pictures were the sensor's test pattern.
+
+- `cam -l` lists the camera as the internal back camera.
+- The software ISP runs on the Mali-400 and streams 632×480 at 30 fps, with a few frames late now and then. Its colour bars and ramps match the raw frame; flat areas are even to within 1 of 255.
+- Exposure and gain work: in a dark room libcamera's loop went from the lowest values to 500 lines (32.9 ms) and 3.78×.
+- The camera app's GStreamer pipelines (the ones of `shell/src/camera.rs`, run from Python): at 1280×960 they stop with `Internal data stream error`, as the released app does; at 632×480 the preview gets frames and a 5 s recording makes a 632×480 H.264 MP4 of 114 frames.
+
+- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes.
+
+Not checked: a picture of a lit scene, by eye (the room was dark), so neither colours of real things nor the 180° rotation, which comes from the stock configuration; whether the recording's sound is in step with its picture.
+
+### Raw capture
+
+To test the drivers alone, build the capture program in WSL or Linux, from this folder, then boot and run it:
 
 ```
 bash docker.sh arm-linux-gnueabihf-gcc -O2 -Wall -static camera/capture.c -o $HOME/a50/out/capture
@@ -736,7 +763,7 @@ tablet-revive push <path to capture> /dev/capture
 tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/camera/test.sh
 ```
 
-`capture -p` turns on the sensor's test pattern (its register is from MediaTek's GC030A driver, unverified on this part). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
+`capture -p` turns on the sensor's test pattern, colour bars, ramps and line charts (the register is from MediaTek's GC030A driver; seen working on 2026-12-25). Without `-p` it prints statistics only. `-o` saves a frame, which shows the room: keep it outside the repository and delete it after looking.
 
 ## What is missing for Cheip OS, in order
 
@@ -752,6 +779,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software; Cheip's auto-rotate turns the screen (seen by hand, 2026-12-24) | a Cheip release that draws the video engine's frames with the GPU (see [Video engine](#video-engine-2026-12-24)) |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | raw frames at 30 fps (2026-12-24), see [Camera](#camera-2026-12-24) | turn the raw Bayer into a picture for Cheip |
+| 11 | Rear camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25), see [Camera](#camera-2026-12-25) | look at a lit scene; a Cheip release that previews a VGA sensor |
 
 Newer Android is a separate path; see the device README.

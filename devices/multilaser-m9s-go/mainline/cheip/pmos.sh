@@ -95,6 +95,7 @@ sudo sed -i 's/^user:[^:]*:/user::/' /mnt/etc/shadow
 # which OpenRC then reports as failed. D-Bus still activates both when something asks
 sudo rm -f /mnt/etc/runlevels/default/modemmanager
 sudo test -f /mnt/etc/a50-root
+sudo install -m755 /out/cheip-shell /mnt/usr/bin/cheip-shell # built by shell/build.sh
 sudo umount /mnt
 # the card: an MBR with that filesystem as partition 1, which the test initramfs mounts
 truncate -s $(($(stat -c %s "$rootfs") + 1048576)) /out/disk.img
