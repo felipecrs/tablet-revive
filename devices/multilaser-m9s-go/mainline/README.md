@@ -492,7 +492,7 @@ A call that returns without powering the core down counts as refused, so every e
 
 The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock. With the driver off, `devmem 0x0300172c` on Cheip still read `0x00010001` (clock on, reset released) on 2026-12-24, so the lock is clocked there too.
 
-The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
+The state saves nothing measurable ([Power draw](#power-draw-2026-12-25)), so there is no reason to turn it on.
 
 What powers a sleeping core down and up again is not Linux. Read from the two binaries (2026-12-25; disassembly, nothing run):
 
@@ -500,7 +500,7 @@ What powers a sleeping core down and up again is not Linux. Read from the two bi
 2. The arisc firmware, which the boot loader starts and which runs this on every boot, takes an interrupt for that request, waits for a per-core state machine at `0x07000780 + 0x80 * (core - 1)`, switches the core off and, on a wake interrupt, on again.
 3. Both of its interrupt handlers wait for that state machine in loops with no timeout.
 
-A race there would hang the arisc. No sleeping core would wake then, and the test kernel's crash dump, which also goes through the arisc, would record nothing, so only the watchdog would reset. That fits the silent deaths, but it is not proven, and Linux cannot fix it: the choice is the state on or off. The source of the arisc's firmware ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc)) has this SoC but not this service.
+A race there would hang the arisc. No sleeping core would wake then, and the test kernel's crash dump, which also goes through the arisc, would record nothing, so only the watchdog would reset. That fits the silent deaths, but it is not proven. The vendor's 4.9.56 kernel, under Android 10, uses the same `cpu-sleep` state on all four cores with this firmware (its cpuidle counters, 2026-12-25), so the path works there; what mainline does differently is not known. The source of the arisc's firmware ([radxa/allwinner-arisc](https://github.com/radxa/allwinner-arisc)) has this SoC but not this service.
 
 ### What suspends the SoC
 
@@ -537,6 +537,43 @@ What should wake it, read from the sources and not seen to work:
 - The test loop's deadline counts while the tablet sleeps, so a wake after `WATCH_SECONDS` panics at once.
 
 Not tested: any wake, `s2idle`, `pm_test`, `R_WDOG` and the DPM watchdog. The firmware writes progress codes (`0xf3f3xxxx`) to the RTC register `0x0700010c`.
+
+## Power draw (2026-12-25)
+
+The largest saving found is turning the display off, not only its backlight: **88 mA (about 0.37 W) less than what Cheip's screen off saves**. Nothing below changes what the tablet runs.
+
+Display, with the console on the screen (Cheip's shell stopped) and three cores busy at 1512 MHz, two runs of 30 s each:
+
+| State | Battery current | Saves |
+| --- | --- | --- |
+| Screen on, backlight 50 of 255 | -111, -111 mA | |
+| Backlight off (`bl_power`), all that Cheip does | -60, -61 mA | 50 mA |
+| Display off (`/sys/class/graphics/fb0/blank`) | +26, +29 mA | 138 mA |
+
+Idle cores, with one core busy and the backlight at 250, everything at 480 MHz (800 mV), 30 s each:
+
+| Cores 1 to 3 | Battery current |
+| --- | --- |
+| Idle in `WFI` | -156, -161, -158 mA |
+| In the `cpu-sleep` state | -156, -160 mA |
+| Offline | -147, -145 mA |
+
+So `cpu-sleep` saves nothing measurable, and taking three idle cores offline saves about 12 mA (0.05 W).
+
+How it was measured, on a test kernel from RAM with Cheip from internal storage:
+
+- The battery was full. The USB input was limited to 500 mA (register `0x30`, `power/pmicreg.c`), held at 4.7 V (`voltage_min`), and a new charge cycle started (`charge_behaviour` to `inhibit-charge`, then `auto`). The battery then takes what the system leaves of the USB input and supplies what is missing (positive: charging).
+- `power/measure.sh` averages `current_now`. The absolute values depend on the port; the differences do not.
+- That kernel's device tree had `cpu-sleep` enabled, turned off through sysfs except while it was measured. It did not hang, in under two minutes with it on.
+- The load is there so that the battery does not reach what it accepts while charging (about 130 mA at full), which would hide the difference.
+
+Found, not fixed:
+
+- With Cheip's shell running, `fb0/blank` does nothing, as the shell owns the display. Turning the display off with the screen needs a change in Cheip's shell.
+- Cheip's CPU saving does not run here: all four cores stay online with the screen off. `cheip-helper cpu-apply` runs under `set -eu`, and `p=$(cat /var/lib/cheip/perf 2>/dev/null)` ends it when that file is missing, as on this image (traced with `sh -x`). An empty file there should fix it; not tested.
+- The vendor's device tree enables a DRAM frequency driver (`allwinner,sunxi-dramfreq`); mainline has none. Not measured.
+
+Not measured: the total draw, Wi-Fi, and Android on the same tablet.
 
 ## GPU (2026-12-23)
 
