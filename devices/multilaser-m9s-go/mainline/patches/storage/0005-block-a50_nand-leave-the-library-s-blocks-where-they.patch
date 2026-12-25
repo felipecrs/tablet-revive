@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Fri, 25 Dec 2026 09:47:42 -0300
+Subject: [PATCH] block: a50_nand: leave the library's blocks where they are
+
+The disk could return older copies of what was written last: the final
+1.4 MB of a boot partition flashed shortly before read as the image it
+held before.
+
+As it starts, the library moves the block still being written into a
+fresh one (erase, then copy) and builds that block's page map from the
+copy. The driver drops the erase and the writes but reports success, so
+the copy is empty and the newest pages are never mapped. Earlier copies
+of them win. A page that reads with nearly all the correction there is
+gets written again elsewhere, and is lost the same way.
+
+delink.py now sends what moves data to the driver: the two rebuilds keep
+the block in place, the two garbage collections (at start, and after
+every read) and the rewrite of a weak page do nothing.
+
+Not covered: with a page that cannot be read in the block being written,
+the library still copies that block elsewhere, so older copies of its
+pages answer.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ drivers/block/a50_nand/glue.c | 39 +++++++++++++++++++++++++++++++++++
+ drivers/block/a50_nand/nc.h   |  6 ++++++
+ 2 files changed, 45 insertions(+)
+
+diff --git a/drivers/block/a50_nand/glue.c b/drivers/block/a50_nand/glue.c
+index 534fb4aea..8b8177d86 100644
+--- a/drivers/block/a50_nand/glue.c
++++ b/drivers/block/a50_nand/glue.c
+@@ -151,6 +151,45 @@ int stock_ro_mark(struct nc_op *op)
+ 	return a50_nand_skip("marking", op);
+ }
+ 
++/*
++ * The library also moves data about. As it starts it moves the block still being written into a
++ * fresh one, and takes that block's page map from the copy; it may collect garbage then, and again
++ * after a read, and write a weak page again. Nothing can be written here, so the copy holds nothing
++ * and the data would read as older copies of itself. delink.py sends all that here instead.
++ */
++int stock_ro_gc(void *zone)
++{
++	return 0;
++}
++
++/* A read that needs nearly all the correction there is has the page written again elsewhere. */
++int stock_ro_rewrite(void *zone, u32 page)
++{
++	dev_info_ratelimited(a50_nand_dev, "page %u is weak: not written again\n", page);
++	atomic_inc(&a50_nand_skipped);
++	return 0;
++}
++
++/* The zone's buffer for one block's page map, at this offset in the stock build. */
++#define NC_ZONE_PAGE_MAP	0x130
++
++void *stock_ro_rebuild(void *zone, void *block, void *other)
++{
++	void *map = *(void **)(zone + NC_ZONE_PAGE_MAP);
++
++	/* Two blocks being written: one is an unfinished copy of the other. Keep the longer. */
++	if (other) {
++		u32 used = nc_recover_phy_page_mapping(zone, block, map);
++		u32 more = nc_recover_phy_page_mapping(zone, other, map);
++
++		/* 0xffff: a page cannot be read. Then the other one, if it holds anything. */
++		if (more != 0xffff && more > (used == 0xffff ? 0 : used))
++			block = other;
++	}
++	dev_info(a50_nand_dev, "block %u is left where it is\n", *(u16 *)block);
++	return block;
++}
++
+ /* What the library calls. The names and arguments are those of Allwinner's glue. */
+ 
+ int stock_nand_print(const char *fmt, ...)
+diff --git a/drivers/block/a50_nand/nc.h b/drivers/block/a50_nand/nc.h
+index 62c77ebf8..b4eb97dd5 100644
+--- a/drivers/block/a50_nand/nc.h
++++ b/drivers/block/a50_nand/nc.h
+@@ -42,8 +42,14 @@ int stock_ro_erase(struct nc_op *op);
+ int stock_ro_write(struct nc_op *op);
+ int stock_ro_mark(struct nc_op *op);
+ 
++/* in place of the library's functions that would move data (delink.py) */
++int stock_ro_gc(void *zone);
++int stock_ro_rewrite(void *zone, u32 page);
++void *stock_ro_rebuild(void *zone, void *block, void *other);
++
+ /* in the library (delink.py prefixes its functions with nc_) */
+ void *nc_nandhwinit(void);
++u32 nc_recover_phy_page_mapping(void *zone, void *block, void *map);	/* returns used pages */
+ void nc_set_cache_level(void *info, u16 level);
+ void nc_set_capacity_level(void *info, u16 level);
+ int nc_nand_info_init(void *info, u8 chip, u16 start_block, u8 *mbr);
+-- 
+2.56.1
+

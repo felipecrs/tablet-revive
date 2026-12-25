@@ -92,6 +92,16 @@ CHANGING = {
     "stock_ro_write": re.compile(r"^m\d+_write"),
     "stock_ro_mark": re.compile(r"^m\d+_(super_)?bad_block_mark$"),
 }
+# Functions of the library that would move data elsewhere, which cannot happen without writes: the
+# calls to them and the pointers to them go to the glue instead (patches/storage/), and the data
+# stays where it is.
+REPLACED = {
+    "cross_talk_rebuild_current_block": "stock_ro_rebuild",
+    "no_cross_talk_rebuild_current_block": "stock_ro_rebuild",
+    "power_on_gc": "stock_ro_gc",
+    "do_prio_gc": "stock_ro_gc",
+    "_nftl_nand_write_logic_page": "stock_ro_rewrite",  # reached through a stored pointer
+}
 SAME_NAME = {"__aeabi_uidiv", "__aeabi_uidivmod", "memset"}
 CMD_POINTER = 0x514  # offset of that pointer in the library's controller struct
 BASE_POINTER = 0x4F0  # offset of the controller base there
@@ -150,6 +160,7 @@ class Delinker:
         self.duplicates = {n for n in names if names.count(n) > 1}
         self.externals = set()
         self.stubbed = set()
+        self.replaced = set()
         self.spelled = {}  # lower-case name -> the vendor's, to catch two names that would merge
         self.data_refs = set()  # addresses of the library's variables and tables
         self.strings = set()
@@ -207,6 +218,16 @@ class Delinker:
             return f".Ls_{value:08x}"
         self.data_refs.add(value)
         return f".Ld_{value:08x}"
+
+    def replacement(self, value):
+        """The glue's function, if the address value is that of a function in REPLACED."""
+        if not self.in_lib(value):
+            return None
+        start, _, name = self.symbol_of(value)
+        if start != value or name.lower() not in REPLACED:
+            return None
+        self.replaced.add(name.lower())
+        return REPLACED[name.lower()]
 
     def functions(self):
         starts = sorted({a for a, t, _ in self.symbols if self.in_lib(a) and t in "tT"})
@@ -313,7 +334,7 @@ class Delinker:
                     if self.is_address(w):
                         if self.in_lib(w):
                             interior.add(w)
-                        lines.append((addr, f"\t.word {self.label(w, addr)}"))
+                        lines.append((addr, f"\t.word {self.replacement(w) or self.label(w, addr)}"))
                     else:
                         lines.append((addr, f"\t.word 0x{w:08x}"))
                     continue
@@ -327,8 +348,10 @@ class Delinker:
                     offset = w & 0x00FFFFFF
                     offset -= (offset & 0x00800000) << 1
                     target = addr + 8 + (offset << 2)
+                    op = "bl" if w & 0x01000000 else "b"
                     if self.in_lib(target):
-                        lines.append((addr, f"\t.inst 0x{w:08x}"))
+                        glue = self.replacement(target)
+                        lines.append((addr, f"\t{op}{suffix} {glue}" if glue else f"\t.inst 0x{w:08x}"))
                         continue
                     if self.symbol_of(target)[2] == "__gnu_mcount_nc":  # the tracer hook and its push
                         if self.word(addr - 4) != 0xE52DE004:
@@ -336,7 +359,6 @@ class Delinker:
                         lines[-1] = (addr - 4, "\tmov r0, r0")
                         lines.append((addr, "\tmov r0, r0"))
                         continue
-                    op = "bl" if w & 0x01000000 else "b"
                     lines.append((addr, f"\t{op}{suffix} {self.label(target, addr)}"))
                     continue
                 if (w & 0xFE000000) == 0xFA000000:
@@ -361,7 +383,7 @@ class Delinker:
                         if self.is_address(value):
                             if self.in_lib(value):
                                 interior.add(value)
-                            name_of = self.label(value, addr)
+                            name_of = self.replacement(value) or self.label(value, addr)
                             condition = CONDITIONS[self.word(lines[index][0]) >> 28]
                             lines[index] = (lines[index][0], f"\tmovw{condition} r{rd}, #:lower16:{name_of}")
                             lines.append((addr, f"\tmovt{suffix} r{rd}, #:upper16:{name_of}"))
@@ -405,7 +427,7 @@ class Delinker:
                     value = self.word(at)
                     if self.is_address(value) and (self.in_lib(value) or self.symbol_of(value)[0] == value
                                                    or self.string_at(value)):
-                        pointers[at] = self.label(value, at)
+                        pointers[at] = self.replacement(value) or self.label(value, at)
                         if self.in_lib(value):
                             name = self.symbol_of(value)[2]
                             for stub, changes in CHANGING.items():
@@ -463,6 +485,8 @@ def main():
              "\t.syntax unified", "\t.arm"]
     lines += d.text()
     lines += d.data()
+    if missing := set(REPLACED) - d.replaced:
+        die("no reference found to " + " ".join(sorted(missing)))
     lines.append('\t.section .note.GNU-stack, "", %progbits')
     with open(out, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
