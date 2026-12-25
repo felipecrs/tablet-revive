@@ -66,6 +66,29 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
+## Inherited state
+
+The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks, the raw NAND's pins and clocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
+
+```
+# what Linux inherits: one boot, nothing written
+tablet-revive scrub devices/multilaser-m9s-go/mainline
+
+# the known case: Wi-Fi without the device tree's claim on the 32 kHz clock
+bash devices/multilaser-m9s-go/mainline/docker.sh bash scrub/no-32k.sh    # in Linux or WSL
+bash devices/multilaser-m9s-go/mainline/wifi/build.sh
+tablet-revive scrub devices/multilaser-m9s-go/mainline --dtb no-32k.dtb --push wifi/wifi.tar=/wifi.tar --check wifi/scan.sh
+```
+
+Run on the tablet on 2026-12-24, from RAM, with a Wi-Fi scan (`wifi/scan.sh`) as the check:
+
+| Run | Result | Boots and time |
+| --- | --- | --- |
+| Without the 32 kHz claim (`no-32k.dtb`) | 29 of the 77 registers the list had then were not at reset. Named `LOSC_OUT_GATING` (`0x07000060`: held 1, reset 0) by itself; the other 28 at reset worked | 16, 10 min 17 s |
+| Normal device tree | All 29 at reset worked: nothing inherited matters to the scan | 2, 2 min 15 s |
+
+Port C and the NAND clocks then came off the list, leaving 67. With that list an audit (24 not at reset) and a plain boot of the test kernel worked (2026-12-24). The two searches above were not run again, and `--skip` has not been run on the tablet.
+
 ## The system on the SD card
 
 Since 2026-12-22 the tablet runs Alpine Linux 3.25 (the base postmarketOS is built on) from its microSD slot, on the mainline kernel, and `ssh root@172.16.42.1` logs in over the USB cable (Cheip's porting goal).
@@ -283,7 +306,7 @@ Don't add `regulators` nodes for the other rails without `regulator-always-on`: 
 | File | What it takes |
 | --- | --- |
 | `charge_control_end_threshold` | 50 to 100: charging stops here, 100 is off. Below 50 reads back as 50 |
-| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set |
+| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set under it |
 | `charge_behaviour` | `auto`, or `inhibit-charge` to keep the charger off |
 
 ```
@@ -572,9 +595,11 @@ After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUM
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
 
-Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
+Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, and a release that reads it has to mirror its side orientations to match: check rotation again after upgrading Cheip.
 
-Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. On the tablet, auto-rotate turned the screen (seen by hand, 2026-12-24).
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for upright and both sides and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz.
+
+On the tablet at 100 Hz (2026-12-24), the person holding it reported that the screen turns for upright and both sides. Upside down it does not flip: the shell treats that as upright on purpose (`orientation()` in its `ctl_rotate.rs`), though the sensor reports it (y -996, against +1016 upright). A Cheip shell built from its main branch and patched to turn a tablet upside down followed all four ways, and a tap upside down opened the icon touched (2026-12-24, held by hand). The released shell the image installs does not have the patch.
 
 ## Bluetooth
 

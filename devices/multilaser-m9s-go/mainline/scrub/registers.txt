@@ -1,0 +1,94 @@
+# Clock, reset and pin registers that `tablet-revive scrub` puts back to their reset values before
+# Linux starts, to find what a driver takes over from the bootloader or Android without saying so.
+#
+#   name  address  reset-value  [mask of the bits to reset]  [keep]
+#
+# Reset values: A50 datasheet V1.2 (chapters 3.3.5, 3.11.6 and 10.7.5). `keep` marks a register
+# that survives a reset (the RTC): scrub writes its old value back when it is not being scrubbed.
+#
+# Never voltages, and only what a reset gives back anyway. Left out:
+# - PLLs and the CPU, AHB, APB and MBUS clocks (0x000-0x540): what everything runs from.
+# - DRAM (0x800-0x80c).
+# - MSGBOX, SPINLOCK and the crypto engine (0x680, 0x68c, 0x71c, 0x72c): the secure monitor and the
+#   arisc use them.
+# - PSI and debug (0x78c, 0x79c), the timer block with the watchdog (0x03009000).
+# - USB OTG (0xa70 and bits 8 and 24 of 0xa8c): the test kernel's shell.
+# - UART0's clock and reset (bits 0 and 16 of 0x90c): the debug console. Its pins are reset, and
+#   Linux sets PB9 and PB10 up again.
+# - Port C and the NAND clocks: the raw NAND is wired there, and the test kernel has no driver that
+#   would take them over again.
+# - The R_ domain (PRCM, port L): the arisc and its bus to the PMIC.
+# - The pins' voltage mode registers (0x0300b340 on), and every RTC register but the 32 kHz output.
+
+# CCU, at 0x03001000
+DE_CLK            0x03001600 0x00000000
+DE_BGR            0x0300160c 0x00000000
+G2D_CLK           0x03001630 0x00000000
+G2D_BGR           0x0300163c 0x00000000
+GPU_CLK           0x03001670 0x00000000
+GPU_BGR           0x0300167c 0x00000000
+VE_CLK            0x03001690 0x00000000
+VE_BGR            0x0300169c 0x00000000
+DMA_BGR           0x0300170c 0x00000000
+HSTIMER_BGR       0x0300173c 0x00000000
+AVS_CLK           0x03001740 0x00000000
+PWM_BGR           0x030017ac 0x00000000
+IOMMU_BGR         0x030017bc 0x00000000
+SMHC0_CLK         0x03001830 0x00000000
+SMHC1_CLK         0x03001834 0x00000000
+SMHC2_CLK         0x03001838 0x00000000
+SMHC_BGR          0x0300184c 0x00000000
+UART_BGR          0x0300190c 0x00000000 0x001e001e
+TWI_BGR           0x0300191c 0x00000000
+SPI0_CLK          0x03001940 0x00000000
+SPI1_CLK          0x03001944 0x00000000
+SPI_BGR           0x0300196c 0x00000000
+GPADC_BGR         0x030019ec 0x00000000
+THS_BGR           0x030019fc 0x00000000
+I2S0_CLK          0x03001a10 0x00000000
+I2S1_CLK          0x03001a14 0x00000000
+I2S_BGR           0x03001a1c 0x00000000
+DMIC_CLK          0x03001a40 0x00000000
+DMIC_BGR          0x03001a4c 0x00000000
+CODEC_1X_CLK      0x03001a50 0x00000000
+CODEC_4X_CLK      0x03001a54 0x00000000
+CODEC_BGR         0x03001a5c 0x00000000
+USB1_CLK          0x03001a74 0x00030000
+USB_BGR           0x03001a8c 0x00000000 0x00330033
+DPHY0_CLK         0x03001b20 0x00000000
+DSI_CLK           0x03001b24 0x00000000
+DSI_BGR           0x03001b4c 0x00000000
+DISPLAY_TOP_BGR   0x03001b5c 0x00000000
+TCON_LCD_CLK      0x03001b60 0x00000000
+TCON_LCD_BGR      0x03001b7c 0x00000000
+LVDS_BGR          0x03001bac 0x00000000
+
+# Pins, at 0x0300b000 (port n at 0x24 * n): function, drive strength, pull
+PB_CFG0           0x0300b024 0x77777777
+PB_CFG1           0x0300b028 0x00000777
+PB_DRV0           0x0300b038 0x00155555
+PB_PULL0          0x0300b040 0x00000000
+PD_CFG0           0x0300b06c 0x00000077
+PD_CFG1           0x0300b070 0x00000000
+PD_CFG2           0x0300b074 0x00000000
+PD_DRV0           0x0300b080 0x00000005
+PD_DRV1           0x0300b084 0x00000000
+PD_PULL0          0x0300b088 0x00000000
+PD_PULL1          0x0300b08c 0x00000000
+PE_CFG0           0x0300b090 0x77777777
+PE_DRV0           0x0300b0a4 0x55555555
+PE_PULL0          0x0300b0ac 0x00000000
+PF_CFG0           0x0300b0b4 0x77777777
+PF_DRV0           0x0300b0c8 0x00001555
+PF_PULL0          0x0300b0d0 0x00000000
+PG_CFG0           0x0300b0d8 0x77777777
+PG_CFG1           0x0300b0dc 0x00777777
+PG_DRV0           0x0300b0ec 0x05555555
+PG_PULL0          0x0300b0f4 0x00000000
+PH_CFG0           0x0300b0fc 0x77777777
+PH_CFG1           0x0300b100 0x00077777
+PH_DRV0           0x0300b110 0x01555555
+PH_PULL0          0x0300b118 0x00000000
+
+# RTC: the 32 kHz output that the Wi-Fi and Bluetooth chip reads its crystal with
+LOSC_OUT_GATING   0x07000060 0x00000000 0x00000001 keep

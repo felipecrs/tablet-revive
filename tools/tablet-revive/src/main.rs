@@ -19,6 +19,7 @@ mod pattern;
 mod profile;
 mod ramboot;
 mod ramroot;
+mod scrub;
 mod shell;
 mod timing;
 mod touch;
@@ -226,6 +227,28 @@ enum Cmd {
         /// The card gets erased: the user said so
         #[arg(long)]
         yes: bool,
+    },
+    /// Find what a driver takes over from the bootloader or Android: boot with the registers of
+    /// scrub/registers.txt at their reset values and halve until what the check needs is left
+    Scrub {
+        /// The mainline folder, with scrub/registers.txt (default: the device's mainline/)
+        dir: Option<PathBuf>,
+        /// Script run on the test kernel, exit 0 means the feature works; without it, only list
+        /// what Linux inherits
+        #[arg(long)]
+        check: Option<PathBuf>,
+        /// FILE=/path on the tablet, copied before the check; FILE may name one the build made
+        #[arg(long, value_name = "FILE=/PATH")]
+        push: Vec<String>,
+        /// Boot this device tree instead of the build's (a file, or one the build made)
+        #[arg(long)]
+        dtb: Option<String>,
+        /// Leave this register as it is (repeatable)
+        #[arg(long)]
+        skip: Vec<String>,
+        /// adb serial, to leave Android (default: the only USB device)
+        #[arg(long)]
+        serial: Option<String>,
     },
     /// Bring the tablet back to Android (from the test kernel or fastboot) and wait until it booted
     Android {
@@ -499,6 +522,65 @@ fn boot(
     Ok(())
 }
 
+struct ScrubArgs {
+    check: Option<PathBuf>,
+    push: Vec<String>,
+    dtb: Option<String>,
+    skip: Vec<String>,
+    serial: Option<String>,
+}
+
+fn scrub(device: &Profile, dir: &Path, args: ScrubArgs) -> Result<()> {
+    let mainline = device.mainline()?;
+    timing::step("build", || {
+        build(
+            device,
+            dir,
+            &["BOOT_SECONDS=100000", card_root(false)],
+            "build.sh",
+        )
+    })?;
+    // a kernel that loses its network would otherwise sit there for the whole session
+    timing::step("start stub", || {
+        build(device, dir, &["WATCH_SECONDS=240"], "stub/build.sh")
+    })?;
+    lock::check()?; // the builds took minutes
+    // a file as given, else one the build made
+    let file = |name: &str| -> Result<PathBuf> {
+        if Path::new(name).is_file() {
+            Ok(name.into())
+        } else {
+            built(device, name)
+        }
+    };
+    let push = args
+        .push
+        .iter()
+        .map(|p| {
+            let (local, remote) = p.rsplit_once('=').context("--push FILE=/path")?;
+            Ok((file(local)?, msys::unmangle(remote.to_string())))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let check = args
+        .check
+        .map(|c| if c.is_file() { c } else { dir.join(c) });
+    scrub::run(&scrub::Scrub {
+        device,
+        serial: args.serial.as_deref(),
+        registers: &dir.join("scrub/registers.txt"),
+        stub: &built(device, "kernel-stub.bin")?,
+        zimage: &built(device, "zImage")?,
+        // without --dtb the built one, whatever a file of that name here holds
+        dtb: &match args.dtb.as_deref() {
+            Some(name) => file(name)?,
+            None => built(device, &mainline.dtb)?,
+        },
+        check: check.as_deref(),
+        push: &push,
+        skip: &args.skip,
+    })
+}
+
 fn card(device: &Profile, dir: &Path, cheip: bool, yes: bool) -> Result<()> {
     if !yes {
         bail!("this erases the SD card in the tablet: pass --yes once the user agreed");
@@ -647,6 +729,7 @@ fn run(cli: Cli) -> Result<()> {
             | Cmd::Screen { .. }
             | Cmd::Fel { .. }
             | Cmd::Card { .. }
+            | Cmd::Scrub { .. }
             | Cmd::WifiJoin { save: None, .. }
             | Cmd::Android { .. }
             | Cmd::Ask { .. }
@@ -816,6 +899,24 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Dev { dir, card } => {
             let (p, dir) = mainline_dir(dir)?;
             dev(&p, &dir, card)
+        }
+        Cmd::Scrub {
+            dir,
+            check,
+            push,
+            dtb,
+            skip,
+            serial,
+        } => {
+            let (p, dir) = mainline_dir(dir)?;
+            let args = ScrubArgs {
+                check,
+                push,
+                dtb,
+                skip,
+                serial,
+            };
+            scrub(&p, &dir, args)
         }
         Cmd::Android { serial } => device::android(&profile(None)?.usb, serial.as_deref()),
         Cmd::Ask {

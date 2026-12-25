@@ -19,6 +19,7 @@ tablet-revive push x.ko /dev/x.ko         # copy over the USB network, SHA-1 che
 tablet-revive kexec zImage board.dtb      # start another kernel on the running one
 tablet-revive boot                        # build and run from RAM with fastboot boot; --card or --nand starts a whole system, --ram runs Cheip OS from RAM
 tablet-revive dev                         # rebuild in Docker and kexec
+tablet-revive scrub --check works.sh      # which register left by the bootloader or Android does a feature need
 tablet-revive android                     # back to Android, and wait until it has booted
 tablet-revive ask 'Press power' --until key   # show it on the tablet's screen, wait for it
 tablet-revive wifi-join                   # asks for your Wi-Fi's name and password, joins from the test kernel or the card's system
@@ -36,7 +37,7 @@ What was checked on real hardware is in each device's README.
 
 ## The device file
 
-`states`, `watch`, `flash-boot`, `boot`, `dev`, `android`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
+`states`, `watch`, `flash-boot`, `boot`, `dev`, `scrub`, `android`, `kexec`, `card`, `check`, `wifi-join`, `touch-test` and `fel reset` need to know the tablet. They read `devices/<vendor>-<model>/device.toml` ([template](../../devices/_template/device.toml)), found in this order:
 
 1. `--device <folder>` or `TABLET_DEVICE`.
 2. The folder you work on or run in, and its parents.
@@ -54,6 +55,7 @@ They run scripts in the device's `mainline/` folder (the M9S-Go's is the example
 | `rootfs/build.sh` | `out/card/disk.img`, for `card` |
 | `cheip/build.sh` | `out/cheip/disk.img`, for `card --cheip` |
 | `check.sh` | exit status of the kernel's own checks |
+| `scrub/registers.txt` | the registers `scrub` resets (`name address reset [mask] [keep]`); the start stub must take its table |
 
 The test kernel must offer a serial gadget `1d6b:0104` and a root shell on `172.16.42.1:2323`.
 
@@ -93,7 +95,9 @@ Commands that use `adb` take `--serial`, else `ANDROID_SERIAL`, else the only de
 
 `touch-test` shows `TOUCH NOW` on the tablet's own screen, keeps the raw events on the tablet, then reports fingers, positions and the interrupt count.
 
-`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot --ram` needs no card: it builds the postmarketOS image as `card --cheip` does (privileged Docker and the vendor's firmware), copies it into compressed RAM and switches to it. `boot --nand` hands over to the root on internal storage, `--fallback` builds the variant for the `boot` partition, and `--kernel` runs a prebuilt kernel as it is. `boot`, `dev`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+`boot` wraps the kernel as a `uImage`, gets the tablet into fastboot from wherever it is and runs it from RAM; nothing is flashed. `boot` and `dev` stay in RAM unless `--card` is given, which hands over to the system on the SD card. `boot --ram` needs no card: it builds the postmarketOS image as `card --cheip` does (privileged Docker and the vendor's firmware), copies it into compressed RAM and switches to it. `boot --nand` hands over to the root on internal storage, `--fallback` builds the variant for the `boot` partition, and `--kernel` runs a prebuilt kernel as it is. `boot`, `dev`, `scrub`, `check` and `decompile` need Docker (inside WSL on Windows). `boot`, `scrub`, `flash-boot`, `backup` and `restore` need `adb` and `fastboot`. `decompile` uses [two decompilers on purpose](../../docs/reading-vendor-kernels.md#never-rely-on-one-decompiler). `download` handles SourceForge's download hosts, resumes a `.part` file and refuses HTML in place of a file.
+
+`scrub` finds what a driver takes over from the bootloader or Android without saying so. It boots the test kernel from RAM with the registers of `scrub/registers.txt` at their reset values, written by the start stub before Linux starts, runs `--check` (a script for the test kernel, exit 0 means the feature works), and halves the set until only what the check needs is left. A check can fail by chance, so a failure counts only when a second boot fails too. The first boot changes nothing and lists what Linux inherits; without `--check` it stops there. `--push FILE=/path` copies files before the check, `--dtb` boots another device tree, `--skip NAME` leaves a register alone. It ends in Android, with the registers that survive a reset (`keep`) as it found them. See the [M9S-Go's notes](../../devices/multilaser-m9s-go/mainline/README.md#inherited-state).
 
 A command that takes a second or more ends with `[took …]`, and `boot`, `dev` and `kexec` report each step, all on stderr.
 
