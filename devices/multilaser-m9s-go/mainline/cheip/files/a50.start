@@ -7,7 +7,7 @@
 mount -o bind /dev/null /sys/power/state
 
 # The start stub's watcher resets the tablet when the test session ends; give this system a day, but
-# only once the USB network is up: a system nobody can reach goes back to Android by itself.
+# only once the USB network is up: a system nobody can reach resets by itself into what `boot` holds.
 (
 	until ip -4 addr show | grep -q 'inet 172\.16\.42\.1/'; do sleep 2; done
 	if [ "$(($(devmem 0x07000118 32)))" -eq 95 ]; then

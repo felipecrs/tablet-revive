@@ -62,7 +62,7 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
 - A kernel that reset leaves its log in pstore: read it from Android with `adb shell su 0 cat /sys/fs/pstore/console-ramoops-0`.
 - `stub/build.sh` prepends a 1 KiB stub; `WATCH_SECONDS` sets the deadline: the kernel resets the tablet that long after it starts (default 45).
-- Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
+- Nothing needs a rollback: a reset lands in what `boot` holds, which the test loop does not write. Reading the log through Android, and `tablet-revive android`, need Android there, and this tablet's `boot` holds mainline since 2026-12-25 ([Internal storage](#internal-storage)). The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
 
@@ -134,7 +134,7 @@ bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/
 adb -s <serial> root && adb -s <serial> push <that file> /cache/root.squashfs   # from Android
 cd devices/multilaser-m9s-go
 tablet-revive boot --nand                  # try it from RAM
-tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM
+tablet-revive boot --nand --fallback       # what goes into `boot`, tried from RAM. Wait 2 minutes: an earlier reset ends in fastboot
 tablet-revive android                      # flash from Android, so that the battery is checked
 tablet-revive pack-boot <the image in `boot` now> <out>/kernel-stub.bin mainline-nand.img
 tablet-revive lock <name> --wait -- tablet-revive flash-boot mainline-nand.img --rollback <the image in `boot` now> --mainline --yes
