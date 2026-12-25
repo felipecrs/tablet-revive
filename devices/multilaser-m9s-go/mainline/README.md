@@ -423,6 +423,15 @@ echo 0 > $rf
 
 Checked on the tablet on 2026-12-23: 5 boots from Android in a row missed the chip, and these lines (without the first release, which a fresh boot does not need), run by hand on the test kernel, brought it up in all 5. The final script, with `insmod` standing in for `modprobe` and the port removed by hand to force the retry, gave `wlan0` and `hci0` on the test kernel, with Bluetooth on or blocked. It has not run from the card image yet, and 10 later boots in a row did not miss. A boot on 2026-12-24 then missed on its own (`Failed to initialize` at 2 s): the retry in `wifi/scan.sh` found the card at 60 s, and `wifi-join` then reached the internet with no ping lost. After one of them `wlan0` heard 4 networks and Bluetooth 9 devices. Restarting the port alone does not help (3 tries on one boot), and neither does holding Bluetooth in reset from boot (`default-blocked` in the device tree): the reset has to be released and then asserted. Once up, the chip stayed up over 20 more port restarts.
 
+Counted again on 2026-12-25, with each boot started from Android by `tablet-revive boot`, Cheip from internal storage and a scan at 45 s of uptime:
+
+| Image | First try missed | `wlan0` up | Networks heard |
+| --- | --- | --- | --- |
+| Before the camera | 1 of 8 boots | 8 of 8 | 4 in each |
+| With the camera and the 80 % default | 0 of 20 boots | 20 of 20 | 4 in each |
+
+Nothing about Wi-Fi changed between the two, so the second row is no fix: the retry at boot is what recovers a miss. The one miss was on the only boot whose Android had been up for long (587 s, against 72 to 110 s for the other 27), which is one case and not looked into. Earlier the same night, 2 of 10 boots of the test kernel from Android missed, and both times restarting the port alone did not find the chip, while restarting it with Bluetooth held in reset did.
+
 On the Cheip card the driver and firmware are part of the image and load at boot; join a network with `tablet-revive wifi-join`, which saves it in NetworkManager, or from the shell's settings (not tried). On the test kernel:
 
 ```
