@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Fri, 25 Dec 2026 05:14:59 -0300
+Subject: [PATCH] Camera: preview a sensor smaller than 1280x960 at its own
+ size
+
+The preview asked every camera for 1280x960. libcamera's software ISP
+scales nothing up, so a VGA sensor never started. Such a sensor now gets
+its own size less the ISP's edge columns (632x480).
+---
+ shell/src/camera.rs | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/shell/src/camera.rs b/shell/src/camera.rs
+index 1fdf79f..0c4ab4d 100644
+--- a/shell/src/camera.rs
++++ b/shell/src/camera.rs
+@@ -134,6 +134,16 @@ fn max_size(_dev: &Path) -> Option<(u32, u32)> {
+     None
+ }
+ 
++/// The preview's size: 1280x960, or what a smaller sensor gives (the software
++/// ISP leaves a few columns out at the edge, and scales nothing up)
++fn preview_size(max: (u32, u32)) -> (u32, u32) {
++    if max.0 == 0 || (max.0 >= 1280 && max.1 >= 960) {
++        (1280, 960)
++    } else {
++        ((max.0 - 8) & !3, max.1 & !1)
++    }
++}
++
+ /// videoflip method for `deg` clockwise, then a left-right mirror
+ pub fn flip_method(deg: u32, mirror: bool) -> &'static str {
+     match (deg % 360, mirror) {
+@@ -310,7 +320,8 @@ mod real {
+             let pipe = gst::Pipeline::new();
+             let src = source(cam)?;
+             let caps = make("capsfilter")?;
+-            caps.set_property("caps", rgba_caps(1280, 960));
++            let (w, h) = super::preview_size(cam.max);
++            caps.set_property("caps", rgba_caps(w, h));
+             let flip = make("videoflip")?;
+             flip.set_property_from_str("method", flip_method(rot, mirror));
+             let sink = appsink(on_frame);

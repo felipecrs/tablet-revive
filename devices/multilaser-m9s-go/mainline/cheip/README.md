@@ -16,7 +16,7 @@ ssh user@172.16.42.1                                                    # no pas
 
 Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` runs the same system from RAM: it builds the image, copies its root into compressed RAM (zram) on the test kernel and switches to it. Nothing done there survives a reboot, and what is written takes RAM from the 1 GB the tablet has. Checked on the tablet on 2026-12-24: the command ended with `/` on zram, about 12 minutes of which the image build is 6. With the shell up, the 1.6 GB root took 459 MB of RAM and about 270 MB stayed available (measured that night on the same system set up by hand).
 
-`build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh` and `xr829-bt` with `../xr829-bt/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
+`build.sh` needs Docker and the vendor's touch, Wi-Fi and Bluetooth firmware (`TOUCH_FIRMWARE` and `XR829_FIRMWARE`, both under `$HOME/tablet-private/multilaser-m9s-go/` by default). It builds the kernel with `../build.sh`, the Wi-Fi driver with `../wifi/build.sh`, `xr829-bt` with `../xr829-bt/build.sh` and the shell with `shell/build.sh`, then runs pmbootstrap 3.13.0 in a privileged container on a pinned pmaports commit. The image stays on the computer that built it: it holds the vendor's firmware.
 
 ## What is here
 
@@ -26,11 +26,12 @@ Without a card, `tablet-revive boot devices/multilaser-m9s-go/mainline --ram` ru
 | `device-multilaser-m9s-go/` | the postmarketOS device package, copied into pmaports' `device/testing` |
 | `kernel/` | a package around the kernel `../build.sh` built, and `config-additions`: what postmarketOS and Cheip need on top of `a50.config` |
 | `build.sh`, `pmos.sh`, `Dockerfile` | the image build |
+| `shell/` | Cheip's shell rebuilt with the changes the installed release lacks |
 | `libcamera/` | patches for postmarketOS's libcamera, which `pmos.sh` rebuilds with them (see [Camera](../README.md#camera-2026-12-25)) |
 
 ## Decisions
 
-- Cheip's released stable packages (0.6.40) are installed instead of compiling the Rust shell: they are the ones its phones update to, built for `armv7` with NEON.
+- Cheip's released stable packages (0.6.40) are installed: they are the ones its phones update to, built for `armv7` with NEON. Only the shell's binary is replaced, by the same release built by `shell/build.sh` with `shell/*.patch` (today: a camera preview a VGA sensor can give), with the features of the release's `APKBUILD`: no Skia renderer, which `cheip-session` does not use on this tablet. An update from Cheip puts its own binary back.
 - The kernel package wraps the output of `../build.sh`, so the card system runs the same kernel as the test loop. A port sent to Cheip or postmarketOS would need an `APKBUILD` that builds it from source.
 - The shell renders with the GPU when `/dev/dri/renderD128` exists, and `/var/lib/cheip/gpu-ui-off` forces Slint's software renderer (see [GPU](../README.md#gpu-2026-12-23)). The display is `/dev/dri/card2`: `lima` takes `card1`.
 - The USB gadget is Cheip's (`cheip-usb`: CDC NCM and serial). Root shell on TCP 2323 and `dropbear` without a password, both on the USB address only, as on the Alpine image. Linux takes a packet for any of its addresses on any interface, so `files/a50.nft` drops traffic to `172.16.42.1` that does not come over USB, before postmarketOS's rules (which accept ssh everywhere) see it.
@@ -59,7 +60,7 @@ Limits:
 - The volume is not saved across reboots.
 - The speaker plays the right channel only (it is wired to it), so a sound on the left channel alone is silent on it. Mixing both into it would make headphones mono too; not decided.
 - The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted from a card: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Its files, laid over the card's older image in RAM and started from the merged kernel, put the Cheip shell on the screen (seen by eye, 2026-12-23); nothing else of it was checked. Everything above was checked on images from before them.
-- The camera gives 632×480 (the sensor is VGA), and was only checked with the sensor's test pattern, not from a card or from the flashed image (see [Camera](../README.md#camera-2026-12-25)). The `modemmanager` service fails (there is no modem). `polkit` failed to start at boot from RAM, both times it was looked at (2026-12-24), and started with `rc-service polkit start` the one time that was tried. The `bluetooth` service failed too, before the kernel had Bluetooth.
+- The camera gives 632×480 (the sensor is VGA), and was only checked with the sensor's test pattern, not from a card or from the flashed image (see [Camera](../README.md#camera-2026-12-25)). The shell used in that check was built by the steps of `shell/build.sh`, run by hand: the script itself has not run from start to finish (2026-12-25). The `modemmanager` service fails (there is no modem). `polkit` failed to start at boot from RAM, both times it was looked at (2026-12-24), and started with `rc-service polkit start` the one time that was tried. The `bluetooth` service failed too, before the kernel had Bluetooth.
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
 - Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). From RAM on 2026-12-24 all four cores stayed online with the screen off; why is not known. The 720 MHz cap and Wi-Fi power save were not checked.
 
