@@ -105,8 +105,8 @@ play() {
 }
 
 # The first 150 frames (FRAMES) as fast as they go. Cheip converts the whole picture and then scales it
-# (videoconvert ! videoscale). The other paths scale first, or use the GPU: with the frames coming
-# back to the CPU, as a small change to Cheip would need, or staying there.
+# (videoconvert ! videoscale). The other paths scale first, or use the GPU, with the frames coming
+# back to the CPU or staying there.
 cheip() {
 	n=${FRAMES:-150}
 	# GStreamer's GL needs to be told there is no window system, and which card is the screen

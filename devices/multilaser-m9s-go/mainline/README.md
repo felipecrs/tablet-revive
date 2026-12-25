@@ -577,7 +577,7 @@ Tested on the tablet after a cold boot (2026-12-23): the firmware loaded with fl
 `patches/video/` brings up the video engine with mainline's `cedrus`, which decodes H.264, HEVC, MPEG-2 and VP8 through the V4L2 stateless API. It adds the A50 to `cedrus`, the engine's node, and the two pieces of SRAM it takes from the system controller. `sunxi_defconfig` already builds `cedrus` in, so the config does not change.
 
 - The engine is at `0x01c0e000`, interrupt SPI 25. Its clock is 456 MHz from `pll-ve` (the vendor's device tree asks for 460), the MBUS gate 400 MHz and the bus 200 MHz. All of them, and the PLL, are off when nothing decodes.
-- The system controller (`0x03000000`) has to hand it two SRAM areas: 2 MiB at `0x01a00000` (bit 0 of register 0, as on the H616) and SRAM C at `0x00038000` (bit 24 of register 4, as on the A64). The vendor driver also clears bits 1 to 30 of register 0; decoding did not need that.
+- The system controller (`0x03000000`) hands it two SRAM areas: 2 MiB at `0x01a00000` (bit 0 of register 0, as on the H616) and SRAM C at `0x00038000` (bit 24 of register 4, as on the A64). The vendor driver also clears bits 1 to 30 of register 0; decoding did not need that.
 - The vendor kernel puts the engine behind the IOMMU. The IOMMU resets to bypass, so the engine works with physical addresses and no IOMMU driver.
 - The 64 MiB of CMA set for the [GPU](#gpu-2026-12-23) was enough at 1080p.
 
@@ -593,12 +593,12 @@ Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GS
 | H.264, decode only | 79 fps, 34 % | 34 fps, 322 % (`ffmpeg`, 4 threads) |
 | HEVC, decode only | 120 fps, 42 % | 17 fps, 257 % (`ffmpeg`, 4 threads) |
 | H.264 to the screen, at 30 fps (`playbin`, `kmssink`) | 28 fps, 12 % | 27 fps, 233 % |
-| H.264 through `videoconvert ! videoscale` to RGBA 1024 wide, as Cheip's player does (it scales to at most 720), at 30 fps | **2.4 fps**, 100 % | 18 fps, 258 % |
+| H.264 through `videoconvert ! videoscale` to RGBA 1024 wide, at 30 fps (Cheip's player scales to at most 720, which `play` now does) | **2.4 fps**, 100 % | 18 fps, 258 % |
 
 ### Apps
 
 - Cheip's player (GStreamer `playbin`) picks `v4l2slh264dec` by itself and gets much slower, so the Cheip image keeps software decoding ([`cheip/files/shell.env`](cheip/files/shell.env)). Its video sink converts and scales every frame to RGBA on the CPU (`shell/src/media.rs` in cheip-os), and GStreamer's `v4l2codecs` hands over the decoder's own uncached buffer. That reading it uncached is what costs the time is likely, not proven.
-- A change to Cheip that imports that buffer into the GPU instead plays at full rate ([branch](https://github.com/felipecrs/cheip-os/tree/video-gpu-scaling), not yet proposed upstream). Cheip's Files viewer, 2026-12-24, `testsrc2` H.264 High at 30 fps (3.7 and 7.1 Mbit/s), on the Cheip image booted from RAM with the shell built from 0.6.46, one 20 s run each. CPU is the shell's, in percent of one core:
+- A change to Cheip that imports that buffer into the GPU instead gets all 30 pictures a second to the player ([branch](https://github.com/felipecrs/cheip-os/tree/video-gpu-scaling), measured at `b5c6035`, not yet proposed upstream). Cheip's Files viewer, 2026-12-24, `testsrc2` H.264 High at 30 fps (3.7 and 7.1 Mbit/s), on the Cheip image booted from RAM with the shell built from 0.6.46, one 20 s run each. CPU is the shell's, in percent of one core:
 
   | Cheip 0.6.46 | 720p: pictures/s, redraws/s, CPU | 1080p: pictures/s, redraws/s, CPU |
   | --- | --- | --- |
@@ -606,8 +606,8 @@ Checked on the tablet, booted from RAM, with the Alpine userland in `video/` (GS
   | video engine | 5, 5, 114 % | 3.2, 3.3, 109 % |
   | video engine, with the change | 30, 17, 36 % | 30, 16, 40 % |
 
-  "Redraws" is what Slint reports: the window updates less often than the pictures arrive, on either path. With the change and a software decoder the numbers match the first row. The screenshots of the first and last rows matched the same frame decoded on a PC (median colour difference at most 2 of 255). Not tried: seeking, pausing, Novagram's player, and the fallback when the GPU refuses a frame.
-- Measuring Cheip from RAM: in `/home/user/.local/share/cheip/data.json` set `setup_done` (or the first-run wizard covers the screen) and `screen_timeout` to `5` (never), and delete `/run/user/*/gpu-ui-*` before restarting the shell, or a second start within 2 minutes drops to the software renderer.
+  "Redraws" is what Slint reports: with software decoding and with the change the window redraws less often than the pictures arrive, so it may show fewer of them than the player gets (not checked). With the change and a software decoder the numbers match the first row. The screenshots of the first and last rows matched the same frame decoded on a PC (median colour difference at most 2 of 255). Not tried: seeking, pausing, Novagram's player, and the fallback when the GPU refuses a frame.
+- The test's `cheip` mode, run once on the tablet (2026-12-24, decoding as fast as it goes): with the engine, GStreamer's own GL elements (`glupload ! glcolorconvert ! glcolorscale`) reach 18.5 fps at 720p and 8.9 at 1080p, against 4.8 and 2.2 with `videoconvert ! videoscale` on the CPU.
 - A player that hands the frames to the display, as `kmssink` does, gets the whole gain.
 - mpv and FFmpeg cannot use it yet: V4L2 request decoding is still unmerged ([FFmpeg 20847](https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/20847), [mpv 14690](https://github.com/mpv-player/mpv/pull/14690)).
 - Cheip's browser (WebKitGTK) passes the video devices into its sandbox (read in `BubblewrapLauncher.cpp`); decoding there was not tried, and it probably inherits the player's setting.
@@ -624,6 +624,8 @@ tablet-revive push <path to video.tar.gz> /video/video.tar.gz
 tablet-revive shell --timeout 600 'cd /video && gzip -dc video.tar.gz | tar -xf - && rm video.tar.gz && mkdir -p dev sys proc tmp && mount -o bind /dev dev && mount -o bind /sys sys && mount -t proc proc proc && mount -t tmpfs tmpfs tmp'
 tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check'   # or speed, play, cheip
 ```
+
+The table of Cheip's player under [Apps](#apps) is not from this test. To measure Cheip itself, boot it from RAM and set `"setup_done": "1"` (or the first-run wizard covers the screen) and `"screen_timeout": "5"` (never) under `"prefs"` in `/home/user/.local/share/cheip/data.json`. Delete `/run/user/*/gpu-ui-*` before each restart of the shell: the third start in a row, each within 2 minutes of the one before, uses the software renderer (`system/cheip-session` in cheip-os). The pictures were counted by a test-only hook in the shell that is not in the branch. The clips: `ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=30:duration=45 -c:v libx264 -profile:v high -pix_fmt yuv420p -b:v 4M t720.mp4` (1080p: `1920x1080` and `8M`).
 
 ## Camera (2026-12-24)
 
