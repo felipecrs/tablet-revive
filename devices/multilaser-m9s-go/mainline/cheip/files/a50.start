@@ -3,7 +3,7 @@
 
 # Nothing has woken the tablet from suspend yet, and one left asleep needs its power button. With
 # /dev/null over the file nothing can ask for it, not even a root shell by mistake.
-# TODO: drop this once a suspended tablet wakes (../README.md "Internal storage").
+# TODO: drop this once a suspended tablet wakes (../../README.md "Internal storage").
 mount -o bind /dev/null /sys/power/state
 
 # The start stub's watcher resets the tablet when the test session ends; give this system a day, but

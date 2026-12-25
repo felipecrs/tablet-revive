@@ -37,7 +37,7 @@ The GSL1680 touch firmware is the vendor's and is not in this repository. `build
 
 ## How the first boot works
 
-- The stock bootloader jumps to the kernel at `0x40008000`. `fastboot boot` runs a kernel from RAM when it is a `uImage` (see [the test loop](#the-test-loop)); the `boot` partition keeps the working Android.
+- The stock bootloader jumps to the kernel at `0x40008000`. `fastboot boot` runs a kernel from RAM when it is a `uImage` (see [the test loop](#the-test-loop)); the `boot` partition is left as it is.
 - The image is the stock boot image with the kernel swapped: a `zImage` with this tablet's device tree appended (`CONFIG_ARM_APPENDED_DTB`), so the bootloader's own device tree is ignored. The stock ramdisk stays in the image and goes unused.
 - The kernel talks PSCI to the secure monitor the bootloader leaves at `0x48000000` (the vendor tree has the same `/memreserve/` ranges and the same `psci-0.2` node).
 - The screen is the 1024x600 framebuffer the bootloader already set up at `0x46400000` (`simple-framebuffer` in the device tree, shown by `simpledrm` and `fbcon`). The display engine stays untouched, so the kernel must not switch off clocks it doesn't know: the command line has `clk_ignore_unused pd_ignore_unused`.
@@ -56,7 +56,7 @@ tablet-revive check       # checkpatch and the device tree schema check
 tablet-revive shell 'dmesg | tail'                           # also: push <file> <path>, kexec <zImage> <dtb>
 ```
 
-- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the deadline reset the tablet, which works even when a reboot would hang; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet returns to Android with the log in pstore.
+- `boot` builds the kernel and the start stub, wraps them as a `uImage`, gets the tablet into fastboot and runs it from RAM: nothing is flashed, and it takes 42 s from a running test kernel (2026-12-22). From the test kernel it writes `0x5f` to the RTC word u-boot reads at start (`0x07000118`) and lets the deadline reset the tablet, which works even when a reboot would hang; from Android it is `adb reboot bootloader`. The session ends by itself after 45 minutes, or with `shell 'reboot -f'`: the tablet resets into what `boot` holds (from Android, the log is in pstore).
 - The test kernel is on the USB cable twice: a serial port (`1d6b:0104`) and a network adapter (CDC NCM; Windows 11 binds its own `UsbNcm` driver). The tablet is `172.16.42.1`, gives the PC `172.16.42.2` by DHCP with no route or DNS, and runs a root shell on TCP 2323. It is as open as the serial port; only the cable reaches it.
 - `dev` rebuilds in the container and starts the new kernel with `kexec`: 13.5 s with nothing changed (3 s build, 10 s jump), against 3 to 4 minutes through flash and Android. Before jumping it sets the deadline to 90 s, so the tablet resets unless the new kernel answers. The new kernel gets the running one's command line, so a change to the device tree's `bootargs` needs `boot`.
 - A driver built as a module needs neither: `push x.ko /dev/x.ko`, then `shell 'insmod /dev/x.ko'` (8 MB copies in 2 s).
@@ -123,11 +123,11 @@ The reads were compared by SHA-256: `system` (2 GB, in 64 MB chunks), `boot`, `v
 
 The NAND is a raw chip behind Allwinner's flash translation layer (FTL), which exists only as a closed library inside the stock kernel. Mainline reads it with that library: at build time `storage/delink.py` turns the copy in this tablet's own stock boot image back into a linkable object, and `patches/storage/` holds the GPL code around it, modelled on Allwinner's OS layer. Put the stock image at `$HOME/tablet-private/multilaser-m9s-go/boot.img` (or set `STOCK_BOOT`); without it the kernel builds without the driver. The extracted code is the vendor's and stays in the build tree.
 
-The disk cannot write the flash. Every command reaches the chip through one register, the library's pointer to it is replaced with a gate, and `delink.py` fails the build on any other write through the controller's base address that it can follow. The gate passes what reads, identifies, resets or sets features, refuses other first and second commands, and refuses data going towards the chip except the four bytes of "set features". The FTL also wants to erase and write a little as it starts, so the library's function tables point those operations at stubs that report success and log the address. Linux sees the disk as read-only.
+The disk cannot write the flash. Every command reaches the chip through one register, the library's pointer to it is replaced with a gate, and `delink.py` fails the build on any other write through the controller's base address that it can follow. The gate passes what reads, identifies, resets or sets features, refuses other first and second commands, and refuses data going towards the chip except the parameters of "set features". The FTL also wants to erase and write a little as it starts, so the library's function tables point those operations at stubs that report success and log the address. Linux sees the disk as read-only.
 
 ### Cheip from internal storage
 
-The root is `root.squashfs`, a file on Android's `cache` partition, with a writable layer in RAM: nothing is kept across a reboot, and Android's partitions stay as they are. `cheip/squashfs.sh` makes it from the card image.
+The root is `root.squashfs`, a file on Android's `cache` partition, with a writable layer in RAM: nothing is kept across a reboot, and Android's partitions stay as they are. `cheip/squashfs.sh` makes it from the card image. The commands below start with Android's image in `boot`.
 
 ```
 bash devices/multilaser-m9s-go/mainline/cheip/squashfs.sh            # -> $HOME/a50/out/cheip/root.squashfs

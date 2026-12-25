@@ -8,7 +8,7 @@ The tool and these guides flash and erase real hardware. A mistake can brick a t
 
 | Device | Model codes | SoC, RAM | What works | Not yet |
 | --- | --- | --- | --- | --- |
-| [Multilaser M9S-Go](devices/multilaser-m9s-go/README.md) | NB326, ML-JI09 | Allwinner A50 (`sun8iw15p1`), 1 GB | Android 10 GSI with a fix for its touch freezes. [Mainline Linux 7.4](devices/multilaser-m9s-go/mainline/README.md) from RAM or a microSD card, with [Cheip OS](devices/multilaser-m9s-go/mainline/cheip/README.md) on the card: display, touch, USB, SD, four cores, GPU, Wi-Fi, sound, battery, power key, temperature and CPU speed; screen rotation from RAM. Bluetooth, keys, video decoding and the camera (raw frames only) work on the test kernel | Camera pictures, suspend, video decoding in Cheip's player; keys and headphones untried in Cheip |
+| [Multilaser M9S-Go](devices/multilaser-m9s-go/README.md) | NB326, ML-JI09 | Allwinner A50 (`sun8iw15p1`), 1 GB | Android 10 GSI with a fix for its touch freezes. [Mainline Linux 7.4](devices/multilaser-m9s-go/mainline/README.md) from RAM, a microSD card or internal storage (read-only), with [Cheip OS](devices/multilaser-m9s-go/mainline/cheip/README.md) on the card: display, touch, USB, SD, four cores, GPU, Wi-Fi, sound, battery, power key, temperature and CPU speed; screen rotation from RAM. Bluetooth, keys, video decoding and the camera (raw frames only) work on the test kernel | Camera pictures, suspend, video decoding in Cheip's player; keys and headphones untried in Cheip |
 
 ## Quick start
 

@@ -328,8 +328,9 @@ enum Cmd {
         /// Refuse to flash below this battery percentage
         #[arg(long, default_value_t = 50)]
         min_battery: u8,
-        /// The image holds a mainline kernel built with `boot --fallback`: wait for its system to
-        /// come up instead of Android, and put the rollback image back if it ends in fastboot
+        /// The image holds a mainline kernel built with `boot --nand --fallback`: wait for
+        /// its system to come up instead of Android, and put the rollback image back if it ends
+        /// in fastboot
         #[arg(long)]
         mainline: bool,
         /// Check everything and print the plan, change nothing

@@ -184,8 +184,8 @@ pub struct FlashBoot<'a> {
     /// `boot` normally; `recovery` keeps Android's own boot image untouched
     pub partition: &'a str,
     pub min_battery: u8,
-    /// the image holds a mainline kernel built with `boot --fallback`: wait for its system to come
-    /// up, not for Android
+    /// the image holds a mainline kernel built with `boot --nand --fallback`: wait for
+    /// its system to come up, not for Android
     pub mainline: bool,
     pub dry_run: bool,
     pub yes: bool,
@@ -205,8 +205,9 @@ fn boot_image_id(path: &Path) -> Result<String> {
         .collect())
 }
 
-/// Refuses a boot image whose kernel does not start with the stub of `boot --fallback`: only with
-/// that one does a system that fails to come up end in fastboot, and not in itself again.
+/// Refuses a boot image whose kernel does not start with the stub of
+/// `boot --nand --fallback`: only with that one does a system that fails to come up end in
+/// fastboot, and not in itself again.
 fn check_fallback_stub(image: &[u8], boot_flag: u32) -> Result<()> {
     // header v0: the page size is at 36, and the kernel starts at the second page
     let page = image
@@ -215,7 +216,7 @@ fn check_fallback_stub(image: &[u8], boot_flag: u32) -> Result<()> {
     let stub = page.and_then(|p| image.get(p..p.checked_add(1024)?));
     ensure!(
         stub.is_some_and(|s| s.chunks(4).any(|w| w == boot_flag.to_le_bytes())),
-        "the image's kernel does not start with the fallback stub: build it with `boot --fallback`"
+        "the image's kernel does not start with the fallback stub: build it with `boot --nand --fallback`"
     );
     Ok(())
 }
@@ -255,6 +256,12 @@ fn wait_state(usb: &Usb, name: &str, timeout: Duration) -> Result<bool> {
 /// Every wait is on a state that is checked (USB id, `fastboot getvar`, `sys.boot_completed`, the
 /// mainline system's shell), never on a timer alone.
 pub fn flash_boot(o: &FlashBoot) -> Result<()> {
+    // `fastboot continue` starts `boot`: elsewhere an older system would pass for the new image
+    ensure!(
+        !o.mainline || o.partition == "boot",
+        "--mainline waits for what `boot` starts, so it cannot try a {} image",
+        o.partition
+    );
     let (new_id, old_id) = (boot_image_id(o.image)?, boot_image_id(o.rollback)?);
     // on `recovery` the two may be one file: that is putting the stock image back, and a bad
     // recovery image never stops Android from booting
@@ -311,7 +318,9 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     );
 
     let start = Instant::now();
-    crate::ramboot::to_fastboot(o.device, serial.as_deref())?;
+    // a --serial that does not answer must not fall back to whatever other device is on USB
+    let serial = serial.as_deref().or(o.serial);
+    crate::ramboot::to_fastboot(o.device, serial)?;
     let product = (0..10).find_map(|_| {
         run("fastboot", &["getvar".into(), "product".into()])
             .ok()
@@ -329,7 +338,6 @@ pub fn flash_boot(o: &FlashBoot) -> Result<()> {
     one_fastboot_device()?;
 
     flash_and_continue(o.partition, o.image).with_context(|| by_hand(o))?;
-    let serial = serial.as_deref().or(o.serial);
     if o.mainline {
         return wait_mainline(o, serial, start);
     }
