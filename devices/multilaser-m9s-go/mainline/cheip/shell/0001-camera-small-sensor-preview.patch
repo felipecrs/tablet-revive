@@ -8,6 +8,10 @@ The preview asked every camera for 1280x960. libcamera's software ISP
 scales nothing up, so a VGA sensor never started. Such a sensor now gets
 its own size less the ISP's edge columns (632x480).
 ---
+TODO: remove this patch, and build.sh with it, once the Cheip OS pull request
+for it is merged and released. Pull request: not opened yet (branch
+camera-small-sensor of https://github.com/felipecrs/cheip-os).
+
  shell/src/camera.rs | 13 ++++++++++++-
  1 file changed, 12 insertions(+), 1 deletion(-)
 

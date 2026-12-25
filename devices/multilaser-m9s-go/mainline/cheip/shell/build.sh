@@ -4,8 +4,7 @@
 # objects stay in the docker volumes <A50>-cheip-shell and <A50>-cheip-crates.
 #
 # The release starts the camera preview at 1280x960 only, which the rear VGA sensor cannot give.
-# TODO: drop once a Cheip release previews a smaller sensor (branch camera-small-sensor of
-# https://github.com/felipecrs/cheip-os, no upstream pull request yet).
+# TODO: drop once a Cheip release previews a smaller sensor (the patch's header has the link).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
