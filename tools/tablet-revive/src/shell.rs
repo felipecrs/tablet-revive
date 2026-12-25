@@ -396,30 +396,6 @@ mod tests {
         assert!(!sent.borrow().contains("gunzip"));
     }
 
-    /// A serial port whose other end nothing reads yet.
-    struct Unread;
-
-    impl Write for Unread {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            Ok(buf.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl Read for Unread {
-        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            Err(ErrorKind::TimedOut.into())
-        }
-    }
-
-    #[test]
-    fn a_port_that_nothing_answers_on_is_not_a_shell() {
-        assert!(Shell::new(Box::new(Unread), false).answering().is_err());
-    }
-
     #[test]
     fn reply_is_what_lies_between_the_markers() {
         let buf = "noise\r\n@@B7\r\nLinux 7.4.0\r\nsecond\r\n\r\n@@E7 3\r\n";

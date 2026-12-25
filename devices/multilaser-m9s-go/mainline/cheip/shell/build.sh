@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the shell of the Cheip OS release the image installs, with the patches in this folder:
-# cheip/shell/build.sh OUT -> OUT/cheip-shell. Needs Docker; the sysroot, the crates and the
+# cheip/shell/build.sh OUT VERSION -> OUT/cheip-shell. Needs Docker; the sysroot, the crates and the
 # objects stay in the docker volumes <A50>-cheip-shell and <A50>-cheip-crates.
 #
 # The release starts the camera preview at 1280x960 only, which the rear VGA sensor cannot give.
@@ -8,10 +8,11 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-out=${1:?usage: build.sh OUT}
+out=${1:?usage: build.sh OUT VERSION}
 name=${A50:-a50}
-# the release cheip/build.sh installs, and its commit
-tag=v0.6.40
+# the release cheip/build.sh installs, and the commit of it: a new release fails below until this
+# line is updated too
+tag=v${2:?usage: build.sh OUT VERSION}
 commit=548d236b2118a703c59fd9cd0c6af5f999d900b7
 
 mkdir -p "$out"
@@ -27,7 +28,7 @@ git clone -q --depth 1 -b "$1" https://github.com/cheipstudio-cmyk/cheip-os /tmp
 cd /tmp/src
 [ "$(git rev-parse HEAD)" = "$2" ] || { echo "$1 is no longer commit $2" >&2; exit 1; }
 git apply /patches/*.patch
-[ -e /work/sysroot/.done ] || { sh scripts/cross-sysroot.sh /work/sysroot && touch /work/sysroot/.done; }
+[ -e /work/sysroot/.done ] || { sh scripts/cross-sysroot.sh /work/sysroot; touch /work/sysroot/.done; }
 SYSROOT=/work/sysroot
 . scripts/cross-env.sh
 cd shell

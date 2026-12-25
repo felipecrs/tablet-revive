@@ -70,11 +70,16 @@ tar -xzOf /cache/postmarketos-ui-cheip-*.apk etc/apk/keys/cheip-os.rsa.pub 2>/de
 pmb chroot -- true # mounts the chroot's /dev, which `index` alone does not on a later run
 pmb index
 
+# `checksum` writes down the sum of whatever it downloaded: libcamera's source must stay the one
+# pmaports pins
+libcamera=$aports/temp/libcamera/APKBUILD
+pinned=$(grep '  libcamera-v.*\.tar\.gz$' "$libcamera")
 for p in libcamera linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go; do
 	pmb checksum $p
 done
-pmb build --arch armv7 libcamera # not --force: it rebuilds only when the patches change
-pmb build --force --arch armv7 linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go
+grep -qxF "$pinned" "$libcamera" || { echo "libcamera's source is not the one pmaports pins" >&2; exit 1; }
+# --force for libcamera too: a changed patch keeps the version, which pmbootstrap takes as built
+pmb build --force --arch armv7 libcamera linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go
 
 # pmbootstrap wants a password; a random one that build throws away again below.
 # TODO: drop xclip once Alpine's wl-clipboard-x11 stops listing `cmd:xclip` in provides=, which
@@ -95,6 +100,9 @@ sudo sed -i 's/^user:[^:]*:/user::/' /mnt/etc/shadow
 # which OpenRC then reports as failed. D-Bus still activates both when something asks
 sudo rm -f /mnt/etc/runlevels/default/modemmanager
 sudo test -f /mnt/etc/a50-root
+# a newer libcamera in postmarketOS's repository wins over the one built here with only a warning
+sudo grep -q sun8i-a50-csi /mnt/usr/lib/libcamera.so.* ||
+	{ echo "the image's libcamera lacks the A50's patches" >&2; exit 1; }
 sudo install -m755 /out/cheip-shell /mnt/usr/bin/cheip-shell # built by shell/build.sh
 sudo umount /mnt
 # the card: an MBR with that filesystem as partition 1, which the test initramfs mounts
