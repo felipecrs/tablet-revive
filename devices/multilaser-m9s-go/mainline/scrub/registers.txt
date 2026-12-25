@@ -14,7 +14,7 @@
 # - PSI and debug (0x78c, 0x79c), the timer block with the watchdog (0x03009000).
 # - USB OTG (0xa70 and bits 8 and 24 of 0xa8c): the test kernel's shell.
 # - UART0's clock and reset (bits 0 and 16 of 0x90c): the debug console. Its pins are reset, and
-#   Linux sets them up again.
+#   Linux sets PB9 and PB10 up again.
 # - Port C and the NAND clocks: the raw NAND is wired there, and the test kernel has no driver that
 #   would take them over again.
 # - The R_ domain (PRCM, port L): the arisc and its bus to the PMIC.
