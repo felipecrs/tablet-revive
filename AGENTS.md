@@ -7,7 +7,7 @@ Tools and notes for reviving old Android tablets. The layout is in [README.md](R
 - Never write boot0, U-Boot or any bootloader partition, and never tick a flash tool's partition checkboxes. A tablet with a broken bootloader may not come back.
 - Flash or wipe only after the user said yes in chat to that one flash. Only then pass `--yes` (`flash-boot`, `restore`, `card`).
 - Back up before the first change: the stock firmware, the partitions and the app data ([how](docs/reviving-an-old-tablet.md)).
-- Take the lock before touching the tablet, and leave it in Android when you are done (`tablet-revive android`).
+- Take the lock before touching the tablet, and leave it running what its `boot` partition starts when you are done (`tablet-revive android` where that is Android).
 - The user is often away. Ask before any step that needs their eyes or hands, and keep working on what doesn't.
 - Never wait blindly. Ask the device its state (`tablet-revive watch`, `adb get-state`, `fastboot getvar`).
 - Pass `-s <serial>` to `adb`. Other Android devices, such as a TV, may be on the network. (`tablet-revive` picks the only USB device by itself.)
