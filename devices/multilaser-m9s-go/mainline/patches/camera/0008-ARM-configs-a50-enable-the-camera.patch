@@ -1,21 +1,22 @@
-From f276be9104ca727a3b079847adc6536d9ef1f38d Mon Sep 17 00:00:00 2001
+From 35c9282e1ca98255cadf3bda26d56a60fdc6098b Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:44:31 -0300
 Subject: [PATCH 8/8] ARM: configs: a50: enable the camera
 
 The capture block, the MIPI CSI-2 receiver and the GC030A sensor, built
-in: the test kernel loads no modules.
+in: the test kernel loads no modules. And udmabuf, where libcamera's
+software ISP puts its frames.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- arch/arm/configs/a50.config | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ arch/arm/configs/a50.config | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
 
 diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
-index f317f03ce..431804b45 100644
+index f317f03ce..1d04f6a95 100644
 --- a/arch/arm/configs/a50.config
 +++ b/arch/arm/configs/a50.config
-@@ -9,6 +9,16 @@ CONFIG_SUN8I_A50_R_CCU=y
+@@ -9,6 +9,18 @@ CONFIG_SUN8I_A50_R_CCU=y
  CONFIG_ARM_APPENDED_DTB=y
  # CONFIG_ARM_ATAG_DTB_COMPAT is not set
  
@@ -28,6 +29,8 @@ index f317f03ce..431804b45 100644
 +CONFIG_VIDEO_SUN8I_A50_CSI=y
 +CONFIG_VIDEO_SUN8I_A83T_MIPI_CSI2=y
 +CONFIG_VIDEO_GC030A=y
++# DMA buffers from user memory, where libcamera's software ISP puts its output
++CONFIG_UDMABUF=y
 +
  # Text on the screen from the bootloader's framebuffer, through a DRM device, and the console
  # on top of it. The display driver (patches/display/) takes over once it has probed.

@@ -44,6 +44,14 @@ mkdir -p "$dev/device-multilaser-m9s-go" "$dev/linux-multilaser-m9s-go" \
 cp /cheip/device-multilaser-m9s-go/* "$dev/device-multilaser-m9s-go/"
 cp /cheip/kernel/APKBUILD /out/kernel.tar "$dev/linux-multilaser-m9s-go/"
 cp /cheip/APKBUILD /cheip/*.post-install /cheip/files/* "$aports/cheip/cheip-device-multilaser-m9s-go/"
+# the camera: postmarketOS's libcamera fork, with the A50's capture driver and the GC030A added
+# (libcamera/). pkgrel=100 puts this build above the fork's own binary.
+# TODO: drop once libcamera has both. Not sent yet: the patches are the draft.
+for p in /cheip/libcamera/*.patch; do
+	cp "$p" "$aports/temp/libcamera/"
+	sed -i "s/^\tqcam\.desktop$/\t${p##*/}\n&/" "$aports/temp/libcamera/APKBUILD"
+done
+sed -i 's/^pkgrel=.*/pkgrel=100/' "$aports/temp/libcamera/APKBUILD"
 
 pmb config device multilaser-m9s-go
 pmb config ui none
@@ -62,9 +70,10 @@ tar -xzOf /cache/postmarketos-ui-cheip-*.apk etc/apk/keys/cheip-os.rsa.pub 2>/de
 pmb chroot -- true # mounts the chroot's /dev, which `index` alone does not on a later run
 pmb index
 
-for p in linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go; do
+for p in libcamera linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go; do
 	pmb checksum $p
 done
+pmb build --arch armv7 libcamera # not --force: it rebuilds only when the patches change
 pmb build --force --arch armv7 linux-multilaser-m9s-go device-multilaser-m9s-go cheip-device-multilaser-m9s-go
 
 # pmbootstrap wants a password; a random one that build throws away again below.
