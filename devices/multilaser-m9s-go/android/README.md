@@ -131,9 +131,19 @@ Android 12.1 (phh v416), 2026-12-23. The tablet returned to Android 10 by itself
   - The popup is gone.
   - Still no camera. The camera HAL now loads and registers its camera, but it speaks the old HAL1 interface, which Android 12 [removed](https://android.googlesource.com/platform/frameworks/av/+/a976df84a463b83f5093ee34e00a726779f34308): `Unsupported HIDL device HAL major version 1`. Patches that put it back on Android 12 were proposed to LineageOS and not merged ([frameworks/av](https://review.lineageos.org/c/LineageOS/android_frameworks_av/+/320525), [frameworks/base](https://review.lineageos.org/c/LineageOS/android_frameworks_base/+/320526)); [crDroid 12.0 shipped them](https://raw.githubusercontent.com/crdroidandroid/android_vendor_crDroidOTA/12.0/changelog_kebab.txt). Using them means building Android ourselves. Not tried. Android 10 here lists the camera.
   - One "app isn't responding" dialog on this first boot (load 8.8, right after copying the 1.5 GB system image to the NAND). The ninth run had none.
+- **Eleventh run** (2026-12-25), with WebView 134 and the Wi-Fi overlay in the image:
+  - Android booted, and `system_server` started once.
+  - WebView 134.0.6998.39 is the current one. A page opened in the test browser started its renderer. Nobody has seen it: a "System UI isn't responding" dialog covered the screenshot on this first boot. `boot/probe.sh` now hides such dialogs.
+  - The overlay is in effect: the setting it changes reads `false`. Wi-Fi turned on and found 4 networks. No network is saved, so connecting and staying connected are untested.
+  - `netd` logs `Failed to start trafficcontroller` (`Bad address`) and keeps running. Data usage counting is probably broken. Not checked.
+- **Twelfth run** (2026-12-25), the first enforcing one (no `androidboot.selinux=permissive`; only the test init's own domain was permissive): Android did not complete its boot. The policy kept `mke2fs` from opening the loop device, so the blank `data.img` was never formatted. The tablet returned to Android 10 by itself.
+
+The test init now adds SELinux rules for that and for the other denials around the blank disks and the `vndservicemanager` stand-in. It compiles (checked with a cross compiler outside Docker), but no boot image was built with it. Other denials remain: the audio HAL creating a TCP socket, `init` mounting on `oemfs` and `vold` reading `vdc`'s process state. The next enforcing boot will show whether they matter.
 
 Not done: installing it in `system` and `boot`. `m9s.boot_system` on the command line makes the same init boot the installed system, and `flash-boot --system` flashes both. Neither has run.
 
-Built but not booted (2026-12-23): WebView 134 and the Wi-Fi overlay in the image; an enforcing boot (leave `androidboot.selinux=permissive` out: the test then makes only its own domain permissive); `m9s.linger=<seconds>` to keep the booted Android up for a person to try it.
+Not booted yet: `m9s.linger=<seconds>`, which keeps the booted Android up for a person to try it. Touch, sound and the power button still need that person.
 
-Behind the installed Android 10 before it could replace it: no camera; WebView 95 (Android 10 here runs 134, [put there by hand](../README.md#lineageos-171-gsi)); the [overlay that stops Wi-Fi scans while connected](../README.md#wi-fi-overlay-no-scans-while-connected) is built for Android 10; SELinux is permissive.
+The test boot needs Android in the `boot` partition. `try-recovery` starts from a rooted Android, and a failed test reboots into whatever `boot` holds.
+
+Behind the installed Android 10 before it could replace it: no camera; SELinux is permissive; data usage counting is in doubt.

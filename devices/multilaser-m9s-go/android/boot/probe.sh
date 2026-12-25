@@ -7,6 +7,10 @@ for pair in $(tr '\0' '\n' </proc/$(pidof zygote)/environ); do export "$pair"; d
 
 section() { printf '\n== %s\n' "$1"; }
 
+# a "not responding" dialog of a loaded first boot would cover the final screenshot; logcat keeps
+# the report
+settings put global hide_error_dialogs 1
+
 # no Bluetooth HAL for this vendor, on Android 10 either: stop the app's crash loop
 section bluetooth
 pm disable-user --user 0 com.android.bluetooth
@@ -26,7 +30,8 @@ getevent -pl | grep -E "name:|ABS_MT_POSITION"
 dumpsys input | grep -E "Classes:|TouchInputMapper|DisplayViewport" | head -12
 
 section "web engine"
-dumpsys webviewupdate | grep -m1 "Current WebView package"
+# relros finished: the engine's native library loaded
+dumpsys webviewupdate | grep -E "Current WebView package|relros"
 
 section wifi
 # false: no scans for a better access point while connected
@@ -52,3 +57,9 @@ grep -E "MemTotal|MemAvailable|SwapTotal|SwapFree" /proc/meminfo
 
 section selinux
 echo "denials in logcat: $(logcat -b all -d | grep -c 'avc: *denied')"
+
+# Last, so that the final screenshot shows a page drawn by the web engine. Nothing listens on port 1:
+# the page is the engine's own error page, which needs no network.
+section "web page"
+am start -W -a android.intent.action.VIEW -d http://127.0.0.1:1/ 2>&1 | grep -E "Status|Activity|Error"
+sleep 15

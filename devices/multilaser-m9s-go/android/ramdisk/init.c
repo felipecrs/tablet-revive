@@ -331,8 +331,10 @@ static void collect(long deadline, long linger)
 	long start = uptime(), booted = 0;
 	pid_t log = 0;
 
-	/* appended to below, so that logcat can be restarted; not onto the last run's */
+	/* logcat is appended to, so that it can be restarted, and only a completed boot writes
+	 * probe.txt: neither may be the last run's */
 	unlink(OUT_DIR "/logcat.txt");
+	unlink(OUT_DIR "/probe.txt");
 
 	while (uptime() - start < deadline && (!booted || uptime() - booted < linger)) {
 		sleep(5);
@@ -431,9 +433,21 @@ static void protect_nand(void)
 }
 
 /*
- * The test's processes stay in the `kernel` domain. Make that one permissive, and no other, so that an
- * enforcing boot shows what Android itself is refused. init compiles the policy from these files.
+ * What the test adds to the policy. Its processes stay in the `kernel` domain: make that one
+ * permissive, and no other, so that an enforcing boot shows what Android itself is refused. Then what
+ * only the test needs: data.img and frp.img are loop devices, which the policy lets nobody format or
+ * label as the partition they stand in for. Last, what an installed system needs too: the
+ * vndservicemanager stand-in (m9s.rc) runs as servicemanager.
  */
+#define TEST_POLICY                                                                                   \
+	"\n(typepermissive kernel)\n"                                                                 \
+	"(allow e2fs loop_device (blk_file (ioctl read write getattr lock append open)))\n"           \
+	"(allow fsck loop_device (blk_file (ioctl read write getattr lock append open)))\n"           \
+	"(allow init frp_block_device (blk_file (relabelto)))\n"                                      \
+	"(allow servicemanager vndbinder_device (chr_file (ioctl read write getattr map open)))\n"    \
+	"(allow servicemanager nonplat_service_contexts_file (file (read getattr map open)))\n"
+
+/* init compiles the policy from these files */
 static void free_the_test(void)
 {
 	static const char path[] = "/newroot/system/etc/selinux/plat_sepolicy.cil";
@@ -445,7 +459,7 @@ static void free_the_test(void)
 	must(from < 0 || to < 0, "copying the SELinux policy");
 	while ((n = read(from, buffer, sizeof(buffer))) > 0)
 		must(write(to, buffer, n) != n, "copying the SELinux policy");
-	must(n < 0 || dprintf(to, "\n(typepermissive kernel)\n") < 0, "copying the SELinux policy");
+	must(n < 0 || dprintf(to, TEST_POLICY) < 0, "copying the SELinux policy");
 	close(from);
 	close(to);
 	must(mount("/plat_sepolicy.cil", path, NULL, MS_BIND, NULL), "replacing the SELinux policy");
