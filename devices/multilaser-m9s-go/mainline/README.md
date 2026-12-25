@@ -21,10 +21,11 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Start stub: logs a breadcrumb, arms the watchdog and sets the test loop's deadline (`WATCH_SECONDS`) | `stub/start.S`, `stub/build.sh` | works |
 | XR829 Wi-Fi: the kernel's part, and the vendor driver built out of tree and packed with its firmware for a test on the tablet (see [Wi-Fi](#wi-fi-2026-12-23)) | `patches/wifi/`, `wifi/` | scans and joins WPA2 on the tablet (2026-12-23) |
 | Temperature sensor and CPU frequency scaling (see [Temperature and CPU speed](#temperature-and-cpu-speed-2026-12-23)) | `patches/thermal/` | works on the tablet from a cold `boot` (2026-12-23) |
-| CPU idle states, and a suspend-to-RAM driver that is off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle states work on the tablet; suspend has not woken it (2026-12-24) |
+| A CPU idle state and a suspend-to-RAM driver, both off (see [CPU idle and suspend to RAM](#cpu-idle-and-suspend-to-ram-2026-12-24)) | `patches/suspend/` | idle state off, the tablet died with it on; suspend has not woken it (2026-12-24) |
+| Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
-| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | the sensor answers on the tablet, no frame yet (2026-12-24) |
+| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver (see [Camera](#camera-2026-12-24)) | `patches/camera/`, `camera/` | raw 640×480 frames at 30 fps on the tablet (2026-12-24) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
 The patches apply to mainline `c912c0c963de8cfd561de2f7711a06eb3a623f6c` (2026-12-21, reports 7.4.0). Build: `bash docker.sh bash build.sh` in Linux or WSL; the compilers are in the container.
@@ -63,6 +64,29 @@ tablet-revive shell 'dmesg | tail'                           # also: push <file>
 - Nothing needs a rollback: a reset lands in the untouched Android. The `recovery` slot holds the stock recovery image again (flashed and checked by SHA-256 on 2026-12-23; Android booted afterwards). Android sometimes reboots itself into `recovery` (a crash loop in `llkd`); booting into the stock recovery menu has not been tried.
 
 Build times in the container, on 16 threads (2026-12-22): nothing changed 2.3 s; one driver changed 9.7 s; full build with an empty `ccache` 209 s, rebuilt from a warm one 15 s. Two things made every build slow before that: `build.sh` reconfigured the kernel and rewrote the initramfs inputs on each run, and a new container hostname made the kernel relink each time (`KBUILD_BUILD_HOST`). `mr-boxington`, a Rust build cache, cannot cache the kernel: it skips every compile with a `-Wp,` flag ([limits](https://mr-boxington.jdx.dev/limits)), and the kernel passes one on every file.
+
+## Inherited state
+
+The bootloader and Android leave clocks running, resets released and pins set up, and a driver that forgets to do it itself works by luck. `tablet-revive scrub` finds such a case: the start stub puts the registers of [`scrub/registers.txt`](scrub/registers.txt) back to their datasheet reset values before Linux starts, and the tool halves that set until only what a check needs is left. No voltage is touched, the RAM, CPU and bus clocks, the secure monitor's and arisc's blocks, the raw NAND's pins and clocks and the test kernel's USB are left alone, and the watchdog is armed before the first write.
+
+```
+# what Linux inherits: one boot, nothing written
+tablet-revive scrub devices/multilaser-m9s-go/mainline
+
+# the known case: Wi-Fi without the device tree's claim on the 32 kHz clock
+bash devices/multilaser-m9s-go/mainline/docker.sh bash scrub/no-32k.sh    # in Linux or WSL
+bash devices/multilaser-m9s-go/mainline/wifi/build.sh
+tablet-revive scrub devices/multilaser-m9s-go/mainline --dtb no-32k.dtb --push wifi/wifi.tar=/wifi.tar --check wifi/scan.sh
+```
+
+Run on the tablet on 2026-12-24, from RAM, with a Wi-Fi scan (`wifi/scan.sh`) as the check:
+
+| Run | Result | Boots and time |
+| --- | --- | --- |
+| Without the 32 kHz claim (`no-32k.dtb`) | 29 of the 77 registers the list had then were not at reset. Named `LOSC_OUT_GATING` (`0x07000060`: held 1, reset 0) by itself; the other 28 at reset worked | 16, 10 min 17 s |
+| Normal device tree | All 29 at reset worked: nothing inherited matters to the scan | 2, 2 min 15 s |
+
+Port C and the NAND clocks then came off the list, leaving 67. With that list an audit (24 not at reset) and a plain boot of the test kernel worked (2026-12-24). The two searches above were not run again, and `--skip` has not been run on the tablet.
 
 ## The system on the SD card
 
@@ -217,7 +241,9 @@ Checked by eye on the tablet with `tablet-revive pattern --cycle`: colour order,
 - Stock Android lists `axp22x_irq_chip` on GIC interrupt 116.
 - On the tablet, a PMIC timer interrupt latched in the R_INTC and set SPI 84 pending; the NMI enable bit gates it.
 
-The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc, which has no handler for it, and leaves the GIC line alone.
+The arisc keeps running under Linux and uses the same controller: its ENABLE words read `0x04`, `0x60` and `0x02` (its timer, wake sources and mailbox). Both mainline drivers for this block write a whole word, so `irq-sun6i-r.c` gets an A50 variant that only sets the NMI bit in ENABLE and in MASK. MASK hides the NMI from the arisc and leaves the GIC line alone.
+
+The line can still be lost. On 2026-12-24 a running system gave no event for the power key: ENABLE read `0x4`, without bit 0, and setting that bit delivered the waiting press. What clears it is not known. The arisc's firmware (disassembled) has its own handler for the NMI, which disables it until the ARM side sends message `0x52`, and Linux sends none; MASK should keep that handler from running. So `patches/suspend/0007` checks ENABLE and MASK once a second, sets the bits again and logs what they read (`NMI lost` in `dmesg`). Both bits clear there points at the arisc's handler or a write to both words; `MASK` still set points at a write to `ENABLE`, as far as `MASK` does what it should. Run on the tablet (2026-12-24, test kernel): with ENABLE's bit 0 cleared by hand, it was set again within 3 s and `dmesg` had `NMI lost (ENABLE 0x4, MASK 0x1)`. A loss that happens by itself has not been caught by it yet.
 
 Mainline's AXP drivers do the rest: `/sys/class/power_supply` has `axp20x-battery`, `axp20x-usb` and `axp22x-ac`, and `axp20x-pek` is the power key. On the same charge, mainline read 99 %, charging, 4.195 V, and Android a few minutes later 99 %, charging, 4.173 V.
 
@@ -226,6 +252,44 @@ Tested by hand on the tablet: one short press gave `KEY_POWER` down and up, 0.19
 Charging: the boot loader leaves the PMIC at 1350 mA. The stock configuration asks for 750 mA while running (`pmu_runtime_chgcur`) and 1350 mA suspended or off, so the device tree describes the battery with that one current. On the tablet, `0x33` went from `0xd7` to `0xd3` and `constant_charge_current` reads 750000; `0x30`, `0x31` and `0x34` to `0x36` are unchanged. The kernel also writes the ADC enable (`0x82`) and the interrupt enables (`0x40` to `0x44`). Nothing raises the current back to 1350 mA for suspend or power-off.
 
 Don't add `regulators` nodes for the other rails without `regulator-always-on`: the kernel switches off a rail it knows about and nothing uses.
+
+## Battery protection (2026-12-24)
+
+`patches/charge-limit/` stops the battery below full while a charger stays plugged in, through the kernel's standard files in `/sys/class/power_supply/axp20x-battery` ([ABI](https://www.kernel.org/doc/Documentation/ABI/testing/sysfs-class-power)):
+
+| File | What it takes |
+| --- | --- |
+| `charge_control_end_threshold` | 50 to 100: charging stops here, 100 is off. Below 50 reads back as 50 |
+| `charge_control_start_threshold` | charging starts again below this; 5 under the end one unless set under it |
+| `charge_behaviour` | `auto`, or `inhibit-charge` to keep the charger off |
+
+```
+echo 80 >/sys/class/power_supply/axp20x-battery/charge_control_end_threshold
+```
+
+On the Cheip card, write the number to `~/.local/share/cheip/charge-limit` (`cheip/files/a50.start` applies it within 10 s and at every boot). Cheip 0.6.40 has no setting for it.
+
+**Why the driver does it.** The AXP223 has no threshold: it can only switch its charger off (register `0x33`, bit 7) or charge to another voltage, 4.1, 4.2, 4.22 or 4.24 V (datasheet 1.1), of which mainline offers 4.1 and 4.2. Charging to 4.1 V needs no software, but it is a single step of unknown percentage. So the driver reads the fuel gauge every 30 s and flips the switch. A service could do the same through `charge_behaviour` alone, with the level in a file of its own, where UPower could not set it. UPower also needs a `CHARGE_LIMIT` entry in its hardware database before it offers a limit here: its default one matches only computers with DMI (UPower 1.91.6, `rules/60-upower-battery.hwdb`).
+
+The limit lives in the running kernel only:
+
+- Every boot starts at 100, so something has to set it again (on the Cheip card, `a50.start`).
+- Nothing holds it while powered off, in the boot loader or in stock Android.
+- While suspended nothing watches the gauge and the charger stays as it was, off if the limit was holding. The tablet doesn't suspend yet.
+- Shutdown, reboot and unbind turn the charger back on. A reset that skips them (a panic, the watchdog) leaves it off: the boot loader doesn't turn it on, but Android and this kernel do (checked, below).
+
+Checked on the tablet on 2026-12-24, with the test kernel from RAM and a USB port as the charger:
+
+- End threshold 90 at 100 %: register `0x33` went from `0xd3` to `0x53` (bit 7 is the charger's switch), with 0 to 2 mA in or out of the battery. At 100 it went back to `0xd3`, and charged at 641 mA.
+- From 97 % with the end at 99: it charged at about 650 mA, and within 30 s of the gauge reading 99 the driver had switched the charger off, with no command.
+- `charge_behaviour` refused `force-discharge`, `7` and a made-up word; an end of 101 was refused and 30 read back as 50.
+- A forced reset (a panic) with the limit holding: the next boot of this kernel, with no other system in between, found `0x57`, so the boot loader had changed the current and left the charger off. After the same reset into Android, the next boot found `0xd7`: on.
+
+With the battery at 99 % and the end at 50, `status` read `Discharging` at -1 mA, and `Charging` again once the end was back at 100 (2026-12-24).
+
+Not checked: charging again after the level falls below the start threshold (it takes an hour of draining), the shutdown hook, and the Cheip card's file (no working card). With Cheip from RAM, 60 in that file set the end to 60 and 100 set it back.
+
+To drain the battery on the bench without unplugging, raise the USB supply's `voltage_min` to 4700000 and load the CPU: the PMIC then draws less and the battery gave about 350 mA. `input_current_limit` can't do it: on this PMIC every value written selects "no limit" (the driver's table ends in -1, which is below any request).
 
 ## Sound (2026-12-23)
 
@@ -263,7 +327,7 @@ tinycap /dev/rec.wav -c 2 -r 48000 -b 16 -t 2            # -c 2 while a stereo f
 - Test sound from a cold `boot`, not `dev`: kexec leaves the codec's registers as they were, while the new kernel assumes reset values.
 - Mono needs two I2S slots on both sides: the card's `dai-tdm-slot-num = <2>` for the CPU side (without it, mono ran at half rate) and `0012` for the codec (without it, a mono recording kept only its upper 8 bits). With both, a mono recording of a tone read 16593 in all 16 bits (2026-12-23). `0012` also changes mono on the driver's other boards (A33, A64); it was measured only on this tablet.
 - To hear a mono file on the speaker, set `AIF1 DA0 Stereo Playback Route` to `Sum Mono` with `amixer`, which sets both sides; `tinymix` sets only the left one of a two-sided route. A recording and a playback running together need the same number of channels.
-- Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23); plugging in has not been tried.
+- Headphones (`0007` to `0011`): the codec detects a plug by itself (`Audio Codec_DET`, SPI 26, no GPIO). `sun8i-codec` reports it as `SW_HEADPHONE_INSERT`, and `simple-audio-card` turns the speaker off while it is in (`hp-mute-pins`). Mainline's jack code in `sun8i-codec` never ran, because nothing set the jack type. No headset microphone: the A50 variant has no headset bias. The jack's input device is there after a cold boot (2026-12-23), and detection was checked by hand (2026-12-24).
 - Not done: the 160 ms the vendor driver waits after enabling the amplifier, so the start of a sound may be clipped (not measured).
 
 ## Wi-Fi (2026-12-23)
@@ -351,11 +415,13 @@ Idle, 29 of 30 readings were 480 MHz (at 800 mV), taken with shell builtins only
 
 ## CPU idle and suspend to RAM (2026-12-24)
 
-`patches/suspend/`. CPU idle works. Suspend to RAM does not yet: the one real suspend tried has not woken, so `a50.config` leaves its driver off.
+`patches/suspend/`. Neither CPU idle nor suspend to RAM is in use (`0007` in the same folder, which keeps the PMIC's interrupt on, is): the CPU idle state is off because the tablet has died with it on, and `a50.config` leaves the suspend driver off because the one real suspend tried has not woken.
 
 ### CPU idle
 
-One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
+The state is off (`status = "disabled"` in the device tree). On 2026-12-24 two boots of Cheip from RAM with it on died without a panic log, after about 5 and 7.5 minutes, with the screen on and four cores online (kernel log streamed to the PC). A third, with the state disabled through sysfs once it was up, was still running at 9.5 minutes. In a later check a boot ran 19 minutes with the state off, had it turned on through sysfs at uptime 1123 s, and reset the same way about 300 s after that (the log ends at 1422 s). The 5 minute death also came at 301 s of uptime, 300 s after the state came into use; the 7.5 minute one does not fit. So the state is the likely cause; what goes wrong inside it, and what would take 300 s, is not known.
+
+One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, with the latencies from the vendor's device tree. Measured before it was turned off, read from `/sys/devices/system/cpu/cpu*/cpuidle/` after `tablet-revive boot mainline`, at 351 s of uptime with the state disabled for 120 s of it:
 
 | Core | Entries | Refused | Time in the state |
 | --- | --- | --- | --- |
@@ -366,7 +432,7 @@ One state, `cpu-sleep`, through PSCI `CPU_SUSPEND` with power state `0x10000`, w
 
 A call that returns without powering the core down counts as refused, so every entry of cores 1 to 3 powered down and came back through the resume address. Core 0 is refused each time, because the secure monitor only does `WFI` for it. The kernel log shows no lockup or stall.
 
-The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock; with it off nothing does, and the clock stays as the boot chain left it (`clk_ignore_unused`). The idle state has not been measured that way, nor with cores going offline and back. To check: `devmem 0x0300172c` (`0x00010001` is clock on and reset released).
+The monitor takes the hardware spinlock (`0x03004000`) when it powers a core down. The suspend driver was on for this measurement and held that block's clock. With the driver off, `devmem 0x0300172c` on Cheip still read `0x00010001` (clock on, reset released) on 2026-12-24, so the lock is clocked there too.
 
 The saving is not measured. The battery was full, so its charge current, which the [measurement above](#temperature-and-cpu-speed-2026-12-23) relies on, read about zero: means of 483 and 516 µA with the state on, 550 and 733 µA with it off (60 s each, alternating), which is noise.
 
@@ -483,9 +549,11 @@ After a cold boot (2026-12-23) both were there: `adc-keys` registered `KEY_VOLUM
 
 At the driver's default of 1 Hz, one reading of the three axes takes 6 s, because each axis is powered up and waits for two samples; at 100 Hz it takes 0.1 s (measured 2026-12-23). `iio-sensor-proxy` raises the rate by itself. Anything else that reads the sysfs files should write `sampling_frequency` first. At rest, readings scatter by up to 0.13 g at both rates, small next to the 1 g that screen rotation works with.
 
-Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, so a release that applies it would swap the two side orientations: check rotation again after upgrading Cheip.
+Cheip's shell does not use `iio-sensor-proxy` here: it reads the sensor's files itself and turns the screen after three matching readings. At 1 Hz that means holding the tablet still for about 20 s, so with auto-rotate on, turning it seemed to do nothing; `cheip/files/a50.start` now sets 100 Hz. Neither 0.6.40 nor 0.6.46 reads a file named `mount_matrix`, so the shell takes the raw axes, which turn the screen the right way here (checked in QEMU). The matrix flips X, and a release that reads it has to mirror its side orientations to match: check rotation again after upgrading Cheip.
 
-Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for each edge and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz. Not yet checked on the tablet.
+Checked on 2026-12-24 in QEMU, with Cheip 0.6.40 and the real `st_accel` driver on a simulated chip (`i2c-stub`) holding the tablet's readings: the screen turned the right way for upright and both sides and stayed put lying flat, after 17 to 22 s at 1 Hz and 1 to 2 s at 100 Hz.
+
+On the tablet at 100 Hz (2026-12-24), the person holding it reported that the screen turns for upright and both sides. Upside down it does not flip: the shell treats that as upright on purpose (`orientation()` in its `ctl_rotate.rs`), though the sensor reports it (y -996, against +1016 upright). A Cheip shell built from its main branch and patched to turn a tablet upside down followed all four ways, and a tap upside down opened the icon touched (2026-12-24, held by hand). The released shell the image installs does not have the patch.
 
 ## Bluetooth
 
@@ -551,7 +619,7 @@ tablet-revive shell --timeout 900 'chroot /video /bin/sh /decode-test.sh check' 
 
 ## Camera (2026-12-24)
 
-`patches/camera/`, `camera/`. The sensor is found and powered, but no frame arrives yet.
+`patches/camera/`, `camera/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps. Nothing turns that into a picture yet: the ISP is unused.
 
 The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
 
@@ -566,17 +634,19 @@ Both use the master clock on PE0 (24 MHz), the bus on PE1/PE2 and the same suppl
 
 `sun6i-csi` does not drive the A50's capture block, which Allwinner calls CSIC, so `sun8i-a50-csi` is a new driver: one parser and one DMA channel write raw Bayer straight to memory, and the ISP and scalers stay unused. The MIPI CSI-2 receiver is the A83T's, and on the A50 the vendor driver adds three writes to it.
 
-Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`:
+Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`. That restarts the SoC through the bootloader without cutting power. The three camera rails were at 700 mV, their lowest setting, when the kernel started.
 
 - The rear sensor answers its chip ID, and the sensor, the receiver and the video node register.
+- 30 of 30 frames arrive at 30.08 fps, both with the sensor's test pattern and live.
+- The live frames were nearly black: mean 9 to 14 of 1023 at the longest exposure, 0 at exposure 6. No picture was saved or looked at.
 - The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
-- While streaming, the master clock runs at 24 MHz, the CSI module clock at 297 MHz and the MBUS gate at 400 MHz.
+- While streaming, the master clock runs at 24 MHz, the CSI module clock at 300 MHz and the MBUS gate at 400 MHz.
 - With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
-- With the A83T's receiver setup alone, streaming starts but the capture interrupt never fires, with the sensor's test pattern or without.
+- The first try, with the A83T's receiver setup and the old clock source, got no capture interrupt: streaming started and it never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
-Not tested: the three added receiver writes, so no frame yet. The tablet was down when they were ready.
+Not tested: the gain control, unbinding and rebinding the receiver, and capture while the display or the video engine is busy.
 
-The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`). Built, not run.
+The receiver locks its module clock's rate, which locks the parent PLL too, so the device tree takes `csi-top` from `pll-periph0`, whose rate nothing changes, and keeps it off the display's and the video engine's PLLs. The receiver asks for the 300 MHz the stock device tree does (the vendor takes `pll-video1`).
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
@@ -603,8 +673,8 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 6 | Display engine, TCON, panel `fx070` (parallel RGB, 48 MHz dot clock) and PWM backlight | works on `sun4i-drm`, with brightness and screen-off (checked by eye, 2026-12-23), see [Display](#display-2026-12-23) | |
 | 7 | GPU Mali-400 | mainline `lima`; the Cheip shell renders with it and it slows down when hot (2026-12-23), see [GPU](#gpu-2026-12-23) | |
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
-| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software | Cheip's auto-rotate on the tablet itself (checked in QEMU), cached video frames for Cheip's player |
+| 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software; Cheip's auto-rotate turns the screen (seen by hand, 2026-12-24) | cached video frames for Cheip's player |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | the sensor probes and is powered, no frame yet (2026-12-24), see [Camera](#camera-2026-12-24) | test the A50's receiver writes |
+| 11 | Rear camera GC030A on MIPI CSI-2 | raw frames at 30 fps (2026-12-24), see [Camera](#camera-2026-12-24) | turn the raw Bayer into a picture for Cheip |
 
 Newer Android is a separate path; see the device README.

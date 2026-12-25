@@ -58,9 +58,17 @@ Limits:
 - The volume is not saved across reboots.
 - The speaker plays the right channel only (it is wired to it), so a sound on the left channel alone is silent on it. Mixing both into it would make headphones mono too; not decided.
 - The image with Bluetooth, the headphone jack, the volume keys and the accelerometer in its kernel was built on 2026-12-23 and has not been booted from a card: the SD card in the tablet stopped accepting writes (see [`../../manual-steps.md`](../../manual-steps.md)). Its files, laid over the card's older image in RAM and started from the merged kernel, put the Cheip shell on the screen (seen by eye, 2026-12-23); nothing else of it was checked. Everything above was checked on images from before them.
-- No camera. The `modemmanager` service fails (there is no modem). The `bluetooth` service failed too, before the kernel had Bluetooth.
+- No camera. The `modemmanager` service fails (there is no modem). `polkit` failed to start at boot from RAM, both times it was looked at (2026-12-24), and started with `rc-service polkit start` the one time that was tried. The `bluetooth` service failed too, before the kernel had Bluetooth.
 - Switching Bluetooth off and on in Cheip resets the chip, so `a50-bluetooth` loads its firmware again and Bluetooth comes back a few seconds later (BlueZ powers it on by itself, its `AutoEnable` default). Not tried from the card.
-- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). Not tried on this tablet.
+- Cheip's helper keeps the CPU at 787 MHz or more with the screen on. With the screen off it takes two cores offline, caps the clock at 720 MHz and puts Wi-Fi in power save (read from `cheip-helper`). From RAM on 2026-12-24 all four cores stayed online with the screen off; why is not known. The 720 MHz cap and Wi-Fi power save were not checked.
+
+## Battery protection
+
+Cheip's releases have no charge limit setting, so in this image the level is a number from 50 to 100 in `~/.local/share/cheip/charge-limit`, such as `80`; no file or `100` is off. It is the file of Cheip's Redmi Note 7 port, and `files/a50.start` writes it to the kernel's `charge_control_end_threshold` ([`../README.md`](../README.md#battery-protection-2026-12-24)). Not run from a card yet.
+
+The setting itself is written: [Protect battery](https://github.com/felipecrs/cheip-os/tree/shell-protect-battery) on Cheip's Battery page offers Off, 80, 85, 90 and 95 where the kernel has `charge_control_end_threshold`. Its root helper saves the level and applies it again at each start. Tried on the tablet from RAM (2026-12-24, full and on USB power): each choice set the threshold, and a shell restart applied the saved one again.
+
+TODO: remove the file and its loop in `files/a50.start` once this image ships a Cheip release with that setting (no upstream pull request yet).
 
 ## Browser
 
@@ -77,11 +85,11 @@ The cost: any local program can now make its own user namespace and hold `CAP_NE
 
 These options change the kernel's module versions, so a card written without them boots without Wi-Fi (`xr829.ko` is refused): write it again with `card --cheip`.
 
-Checked on 2026-12-24, with the browser started from a root shell:
+Checked on 2026-12-24 (in the first two, with the browser started from a root shell):
 
 - On the tablet with the old kernel, it failed as above. With only `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` added, it was still running after 76 s. That turns WebKit's sandbox off, so it was only a test.
 - In QEMU, with a kernel for its `virt` machine built from the same tree and config, it ran for 6 minutes with the sandbox on, its test page counting up the whole time. With `/proc/sys/user/max_user_namespaces` then set to 0, it aborted the same way.
-- Not checked: the new kernel on the tablet, which was asleep by then, and opening the browser with a tap. On a running system, `ls /proc/self/ns` must list `user` and `ipc`.
+- On the tablet with the new kernel (started with `boot --ram`), `/proc/self/ns` lists `user` and `ipc`, and the person using it reported that the browser works.
 
 The browser also draws on the CPU: GTK gets no GL context (`No EGL configuration available`), so WebKit turns hardware acceleration off. Not looked into.
 
