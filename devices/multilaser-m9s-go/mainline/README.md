@@ -813,7 +813,7 @@ Checked on the tablet on 2026-12-26, with the kernel booted from RAM, Cheip from
 - A screenshot of the camera app shows libcamera's frame mirrored left to right and upright.
 - The photo the shutter saves is that frame as it is. On a 16×12 grid of mean colours it differs from libcamera's frame by 3.5 of 255 on average, and from its mirror image by 71.
 
-Not yet seen by eye: a lit scene.
+Confirmed by eye on 2026-12-26, on a lit scene: the preview and a saved photo are the right way up and the right way round. The picture quality is poor.
 
 ### In Cheip
 
@@ -838,7 +838,7 @@ Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from
 
 - With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° the device tree said then. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
 
-Not checked: a picture of a lit scene, by eye (the room was dark), so not the colours of real things; whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
+The room was dark, and a lit scene was first looked at on 2026-12-26: the picture quality is poor. Not checked: whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
 
 ### Raw capture
 
@@ -867,6 +867,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software; Cheip's auto-rotate turns the screen (seen by hand, 2026-12-24) | a Cheip release that draws the video engine's frames with the GPU (see [Video engine](#video-engine-2026-12-24)) |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25), see [Camera](#camera-2026-12-25) | look at a lit scene; a Cheip release that previews a VGA sensor |
+| 11 | Camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25) and by eye (2026-12-26), see [Camera](#camera-2026-12-25) | better picture quality; a Cheip release that previews a VGA sensor |
 
 Newer Android is a separate path; see the device README.
