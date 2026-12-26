@@ -1,0 +1,78 @@
+From 07bad776c19026849ba34a3997c31eef975a49f6 Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Sat, 26 Dec 2026 04:43:50 -0300
+Subject: [PATCH 13/13] ipa: libipa: awb: apply the gains at once after a start
+
+The gains move 20% of the way to the statistics' on each update, and the
+software ISP has statistics on every fourth frame. A still taken in the
+first ten frames of a new pipeline had about a third of the white balance,
+and a preview needed about 13 updates to settle. Follow the statistics
+fully for the first ten frames, as AgcMeanLuminance does for exposure.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ src/ipa/libipa/awb.cpp | 14 ++++++++++++--
+ src/ipa/libipa/awb.h   |  1 +
+ 2 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/src/ipa/libipa/awb.cpp b/src/ipa/libipa/awb.cpp
+index 3b95fec..3e973df 100644
+--- a/src/ipa/libipa/awb.cpp
++++ b/src/ipa/libipa/awb.cpp
+@@ -18,6 +18,9 @@ constexpr int32_t kMinColourTemperature = 2500;
+ constexpr int32_t kMaxColourTemperature = 10000;
+ constexpr int32_t kDefaultColourTemperature = 5000;
+ 
++/* Frames after a start in which the gains follow the statistics at once */
++constexpr unsigned int kNumStartupFrames = 10;
++
+ /**
+  * \file awb.h
+  * \brief libipa AWB implementation
+@@ -255,6 +258,8 @@ int AwbAlgorithmBase::configure(awb::ActiveState &state)
+ 	state.manual.colourTemperature = kDefaultColourTemperature;
+ 	state.automatic.colourTemperature = kDefaultColourTemperature;
+ 
++	frameCount_ = 0;
++
+ 	return 0;
+ }
+ 
+@@ -367,6 +372,8 @@ void AwbAlgorithmBase::process(awb::ActiveState &state,
+ 			       const AwbStats &stats, unsigned int lux,
+ 			       ControlList &metadata)
+ {
++	const bool startup = frameCount_++ < kNumStartupFrames;
++
+ 	if (!stats.valid())
+ 		return;
+ 
+@@ -379,8 +386,11 @@ void AwbAlgorithmBase::process(awb::ActiveState &state,
+ 	 */
+ 	awbResult.gains = awbResult.gains.clamp(gainMin_, gainMax_);
+ 
+-	/* Smooth color gains adjustments. */
+-	double speed = 0.2;
++	/*
++	 * Smooth color gains adjustments, except right after a start: there is
++	 * nothing to smooth from, and a still is taken a few frames in.
++	 */
++	double speed = startup ? 1.0 : 0.2;
+ 	double ct = awbResult.colourTemperature;
+ 	ct = ct * speed + state.automatic.colourTemperature * (1 - speed);
+ 
+diff --git a/src/ipa/libipa/awb.h b/src/ipa/libipa/awb.h
+index 9952556..5bf9ccf 100644
+--- a/src/ipa/libipa/awb.h
++++ b/src/ipa/libipa/awb.h
+@@ -90,6 +90,7 @@ protected:
+ 	ControlInfoMap::Map controls_;
+ 	float gainMin_;
+ 	float gainMax_;
++	unsigned int frameCount_;
+ 
+ private:
+ 	struct ModeConfig {
+-- 
+2.56.1
+

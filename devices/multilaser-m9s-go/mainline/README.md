@@ -815,7 +815,39 @@ Checked on the tablet on 2026-12-26, with the kernel booted from RAM, Cheip from
 - A screenshot of the camera app shows libcamera's frame mirrored left to right and upright.
 - The photo the shutter saves is that frame as it is. On a 16×12 grid of mean colours it differs from libcamera's frame by 3.5 of 255 on average, and from its mirror image by 71.
 
-Confirmed by eye on 2026-12-26, on a lit scene: the preview and a saved photo are the right way up and the right way round. The picture quality is poor.
+Confirmed by eye on 2026-12-26, on a lit scene: the preview and a saved photo are the right way up and the right way round. The picture quality was poor.
+
+### Picture quality (2026-12-26)
+
+Three causes, read from stock's tuning tables, its sensor driver and libcamera, and what changed for each:
+
+| Cause | Change |
+| --- | --- |
+| No colour matrix and no lens shading correction: libcamera fell back to its `uncalibrated.yaml`. Stock brightens the corners about 1.9 to 2.2 times in red and 1.6 to 1.7 in green and blue | `cheip/files/gc030a.yaml`, made from the stock firmware's numbers |
+| The white balance moved 20 % of the way to its target on each update, one every fourth frame. A photo is the 9th frame of a new pipeline, so it got about 40 % | `cheip/libcamera/0013`: all the way for the first 10 frames |
+| The gain was rounded down to one of the sensor's five analogue stages (1, 1.42, 1.97, 2.78, 3.78×), and nothing applied the rest | The driver's gain control is the whole gain in 1/64, up to 4×. It picks the stage and sets the sensor's digital gain to the rest, as `sensor_s_gain` in stock's `gc030a_mipi.ko` does (disassembled). `cheip/libcamera/0012` reads it as linear |
+
+`cheip/gc030a-tuning.py` makes the tuning file from `/vendor/lib/libisp_ini.so` of the stock firmware, which is not in the repository:
+
+```
+python3 cheip/gc030a-tuning.py <stock /vendor>/lib/libisp_ini.so > cheip/files/gc030a.yaml
+```
+
+It takes stock's three colour matrices as they are. The shading tables give a gain against the squared distance from the centre (read from `config_lens_center` in stock's `libisp.so`), which it samples on libcamera's 17×17 grid and writes in steps of 1/64: libcamera copies a table's numbers into bytes as they are, so plain gains such as 1.5 would give a black picture. libcamera takes its statistics before it corrects the shading, so the script also scales red and blue by what the correction does to their ratio to green: without that, the white balance would leave a red cast. Stock's tone curve, noise reduction and sharpening are not carried over.
+
+Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpacked into the running system, in one dim room. Statistics only; no picture was looked at.
+
+| | Flashed image before | With the changes |
+| --- | --- | --- |
+| Red/green, blue/green in the 9th frame (a photo) | 0.92, 0.91 | 1.02, 0.98 |
+| The same in the 100th frame | 1.00, 0.99 | 1.02, 0.98 |
+| Mean RGB of the 100th frame | 75, 75, 73 | 84, 83, 81 |
+| Raw green mean at 500 lines over the gain range | five steps: 19, 27, 38, 54, 74 | smooth from 19 (64) to 78 (256) |
+| Frames a second (632×480, pulled from Python) | 24.7 | 23.9 |
+
+- Cheip's camera app opens from the lock screen, streams with the tuning file and shows a neutral preview.
+- In linear light the corners went from 0.81, 0.91, 1.01 times the centre (red, green, blue) to 1.41, 1.31, 1.48. The tables and matrices predict 1.34, 1.26, 1.43 for this scene, so libcamera applies them as written. The scene was not even, so **not checked**: whether stock's shading numbers fit this lens. Point the camera at an evenly lit white wall or sheet of paper: the corners should be neither darker nor brighter than the middle, and not tinted.
+- **Not checked:** colours against a known target, noise in the corners (the shading gain also raises it), incandescent light.
 
 ### In Cheip
 
@@ -825,7 +857,7 @@ Cheip's camera app uses libcamera through GStreamer. What that needed, beyond th
 | --- | --- |
 | The image had no libcamera | `cheip/APKBUILD` depends on `libcamera`, `libcamera-gstreamer` and `libcamera-ipa` |
 | libcamera's `simple` pipeline handler only takes drivers on its list | `cheip/libcamera/0011` adds `sun8i-a50-csi`, with the software ISP |
-| Without a sensor helper the gain codes 0 to 4 are read as gains | `cheip/libcamera/0012`, with the gains of MediaTek's GC030A driver |
+| Without a sensor helper libcamera cannot tell what the gain control's numbers mean | `cheip/libcamera/0012` |
 | libcamera could build no configuration: the video node listed no frame sizes | `VIDIOC_ENUM_FRAMESIZES` in `sun8i-a50-csi` |
 | libcamera reads the sensor's crop rectangles | `get_selection` in the GC030A driver |
 | The software ISP had nowhere to put its frames | `CONFIG_UDMABUF` |
@@ -840,7 +872,7 @@ Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from
 
 - With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° the device tree said then. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
 
-The room was dark, and a lit scene was first looked at on 2026-12-26: the picture quality is poor. Not checked: whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
+The room was dark, and a lit scene was first looked at on 2026-12-26: the picture quality was poor, see [Picture quality](#picture-quality-2026-12-26). Not checked: whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
 
 ### Raw capture
 

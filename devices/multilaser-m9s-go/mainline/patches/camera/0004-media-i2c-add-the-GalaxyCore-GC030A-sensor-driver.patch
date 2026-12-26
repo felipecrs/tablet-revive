@@ -6,14 +6,16 @@ Subject: [PATCH 4/8] media: i2c: add the GalaxyCore GC030A sensor driver
 A 640x480 raw sensor on one MIPI CSI-2 lane, the camera of the
 Multilaser M9S-Go. There is no public datasheet: the register table, the
 power sequence and the timing are those of Allwinner's vendor driver, the
-gain stages and the test pattern those of MediaTek's.
+gain stages and the test pattern those of MediaTek's. The gain control is
+the whole gain, which the driver splits into an analogue stage and the
+digital gain, as Allwinner's does.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  drivers/media/i2c/Kconfig  |  10 +
  drivers/media/i2c/Makefile |   1 +
- drivers/media/i2c/gc030a.c | 570 +++++++++++++++++++++++++++++++++++++
- 3 files changed, 581 insertions(+)
+ drivers/media/i2c/gc030a.c | 587 +++++++++++++++++++++++++++++++++++++
+ 3 files changed, 598 insertions(+)
  create mode 100644 drivers/media/i2c/gc030a.c
 
 diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
@@ -51,10 +53,10 @@ index 59e31af45..c0fb80dc5 100644
  obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
 diff --git a/drivers/media/i2c/gc030a.c b/drivers/media/i2c/gc030a.c
 new file mode 100644
-index 000000000..c22e62839
+index 000000000..6b9cb4150
 --- /dev/null
 +++ b/drivers/media/i2c/gc030a.c
-@@ -0,0 +1,570 @@
+@@ -0,0 +1,587 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * GalaxyCore GC030A VGA raw sensor with a single MIPI CSI-2 data lane.
@@ -88,7 +90,9 @@ index 000000000..c22e62839
 +#define GC030A_EXPOSURE_MIN		6
 +#define GC030A_EXPOSURE_MAX		500
 +#define GC030A_EXPOSURE_DEFAULT		456
-+#define GC030A_DGAIN_UNIT		64	/* 1.0 in Q6 */
++#define GC030A_GAIN_UNIT		64	/* 1.0 in Q6 */
++/* the vendor's auto exposure goes no higher */
++#define GC030A_GAIN_MAX			(4 * GC030A_GAIN_UNIT)
 +
 +#define GC030A_REG_CHIP_ID		CCI_REG16(0xf0)
 +#define GC030A_CHIP_ID			0x030a
@@ -159,6 +163,29 @@ index 000000000..c22e62839
 +	"Test Pattern",
 +};
 +
++/* the analogue gain stages, register values 0 to 4 */
++static const u16 gc030a_again[] = { 64, 91, 126, 178, 242 };
++
++/*
++ * The whole gain, in 1/64: the highest analogue stage not above it, and the
++ * rest from the digital gain, as the vendor's driver does.
++ */
++static void gc030a_set_gain(struct gc030a *sensor, u32 gain, int *ret)
++{
++	unsigned int stage = ARRAY_SIZE(gc030a_again) - 1;
++	u32 rest;
++
++	while (gain < gc030a_again[stage])
++		stage--;
++	rest = gain * GC030A_GAIN_UNIT / gc030a_again[stage];
++
++	cci_write(sensor->regmap, GC030A_REG_AGAIN, stage, ret);
++	cci_write(sensor->regmap, GC030A_REG_DGAIN_INT,
++		  rest / GC030A_GAIN_UNIT, ret);
++	cci_write(sensor->regmap, GC030A_REG_DGAIN_FRAC,
++		  (rest % GC030A_GAIN_UNIT) << 2, ret);
++}
++
 +static int gc030a_s_ctrl(struct v4l2_ctrl *ctrl)
 +{
 +	struct gc030a *sensor = container_of(ctrl->handler, struct gc030a,
@@ -174,13 +201,7 @@ index 000000000..c22e62839
 +		cci_write(sensor->regmap, GC030A_REG_EXPOSURE, ctrl->val, &ret);
 +		break;
 +	case V4L2_CID_ANALOGUE_GAIN:
-+		cci_write(sensor->regmap, GC030A_REG_AGAIN, ctrl->val, &ret);
-+		break;
-+	case V4L2_CID_DIGITAL_GAIN:
-+		cci_write(sensor->regmap, GC030A_REG_DGAIN_INT,
-+			  ctrl->val / GC030A_DGAIN_UNIT, &ret);
-+		cci_write(sensor->regmap, GC030A_REG_DGAIN_FRAC,
-+			  (ctrl->val % GC030A_DGAIN_UNIT) << 2, &ret);
++		gc030a_set_gain(sensor, ctrl->val, &ret);
 +		break;
 +	case V4L2_CID_TEST_PATTERN:
 +		cci_write(sensor->regmap, GC030A_REG_TEST_PATTERN,
@@ -433,17 +454,15 @@ index 000000000..c22e62839
 +	struct v4l2_fwnode_device_properties props;
 +	int ret;
 +
-+	v4l2_ctrl_handler_init(hdl, 9);
++	v4l2_ctrl_handler_init(hdl, 8);
 +
 +	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_EXPOSURE,
 +			  GC030A_EXPOSURE_MIN, GC030A_EXPOSURE_MAX, 1,
 +			  GC030A_EXPOSURE_DEFAULT);
-+	/* the sensor's gain stages, roughly 1, 1.4, 2, 2.8 and 3.8 times */
++	/* analogue and digital together: see gc030a_set_gain() */
 +	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
-+			  0, 4, 1, 0);
-+	v4l2_ctrl_new_std(hdl, &gc030a_ctrl_ops, V4L2_CID_DIGITAL_GAIN,
-+			  GC030A_DGAIN_UNIT, 16 * GC030A_DGAIN_UNIT - 1, 1,
-+			  GC030A_DGAIN_UNIT);
++			  GC030A_GAIN_UNIT, GC030A_GAIN_MAX, 1,
++			  GC030A_GAIN_UNIT);
 +	v4l2_ctrl_new_std_menu_items(hdl, &gc030a_ctrl_ops,
 +				     V4L2_CID_TEST_PATTERN,
 +				     ARRAY_SIZE(gc030a_test_patterns) - 1,

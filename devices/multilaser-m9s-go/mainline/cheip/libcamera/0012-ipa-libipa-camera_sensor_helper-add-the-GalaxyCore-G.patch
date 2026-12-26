@@ -1,31 +1,23 @@
-From 0c5e49852f0174287ee68b40247f517764f87a77 Mon Sep 17 00:00:00 2001
+From a784749e49df6ee5d3f8b1ad791e3dd9196d82eb Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Fri, 25 Dec 2026 05:09:29 -0300
-Subject: [PATCH 12/12] ipa: libipa: camera_sensor_helper: add the GalaxyCore
+Subject: [PATCH 12/13] ipa: libipa: camera_sensor_helper: add the GalaxyCore
  GC030A
 
-The V4L2 analogue gain control of the GC030A selects one of five stages,
-so convert with a table. Its black level is subtracted on the sensor.
+The V4L2 analogue gain control of the GC030A driver is the whole gain in
+1/64, which the driver splits into one of the sensor's analogue stages and
+its digital gain. The black level is subtracted on the sensor.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- src/ipa/libipa/camera_sensor_helper.cpp | 33 +++++++++++++++++++++++++
- 1 file changed, 33 insertions(+)
+ src/ipa/libipa/camera_sensor_helper.cpp | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
 
 diff --git a/src/ipa/libipa/camera_sensor_helper.cpp b/src/ipa/libipa/camera_sensor_helper.cpp
-index 359040e..92c9df3 100644
+index 359040e..2d54402 100644
 --- a/src/ipa/libipa/camera_sensor_helper.cpp
 +++ b/src/ipa/libipa/camera_sensor_helper.cpp
-@@ -7,6 +7,8 @@
-  */
- #include "camera_sensor_helper.h"
- 
-+#include <algorithm>
-+#include <array>
- #include <cmath>
- #include <limits>
- 
-@@ -495,6 +497,37 @@ private:
+@@ -495,6 +495,19 @@ private:
  };
  REGISTER_CAMERA_SENSOR_HELPER("ar0521", CameraSensorHelperAr0521)
  
@@ -36,27 +28,9 @@ index 359040e..92c9df3 100644
 +	{
 +		/* The sensor subtracts its black level: the darkest frames read 0. */
 +		blackLevel_ = 0;
++		/* The sensor driver splits the gain itself and takes it in 1/64. */
++		gain_ = AnalogueGainLinear{ 1, 0, 0, 64 };
 +	}
-+
-+	/* The highest stage not above the gain: the ISP applies the rest. */
-+	uint32_t gainCode(double gain) const override
-+	{
-+		uint32_t code = 0;
-+
-+		while (code + 1 < kGains.size() && gain >= this->gain(code + 1))
-+			code++;
-+
-+		return code;
-+	}
-+
-+	double gain(uint32_t gainCode) const override
-+	{
-+		return kGains[std::min<size_t>(gainCode, kGains.size() - 1)] / 64.0;
-+	}
-+
-+private:
-+	/* The five analogue gain stages, in 1/64, from MediaTek's driver. */
-+	static constexpr std::array<uint8_t, 5> kGains = { 64, 91, 126, 178, 242 };
 +};
 +REGISTER_CAMERA_SENSOR_HELPER("gc030a", CameraSensorHelperGc030a)
 +
@@ -64,5 +38,5 @@ index 359040e..92c9df3 100644
  {
  public:
 -- 
-2.56.1.windows.2
+2.56.1
 

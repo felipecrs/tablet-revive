@@ -5,6 +5,7 @@
  *
  *   capture [-p] [-e exposure] [-g gain] [-n frames] [-t seconds per frame] [-o last-frame.raw]
  *
+ * -g is the sensor's whole gain in 1/64, from 64 to 256 (1x to 4x).
  * -p turns on the sensor's test pattern and prints a few pixels. Without -p and -o only
  * statistics come out, nothing of the picture.
  */
