@@ -50,6 +50,6 @@ package() {
 	# Bluetooth, kept running the same way; xr829-bt and the firmware come with the kernel package
 	install -Dm755 "$srcdir"/a50-bluetooth "$pkgdir"/usr/libexec/a50/bluetooth
 	ln -s a50-usb-shell "$pkgdir"/etc/init.d/a50-bluetooth
-	# the camera's colour matrices and lens shading (../gc030a-tuning.py)
+	# the camera's colour matrices and lens shading (made by gc030a-tuning.py)
 	install -Dm644 "$srcdir"/gc030a.yaml "$pkgdir"/usr/share/libcamera/ipa/softisp/gc030a.yaml
 }

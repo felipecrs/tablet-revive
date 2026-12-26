@@ -829,7 +829,7 @@ Three causes, read from stock's tuning tables, its sensor driver and libcamera, 
 
 The gain control changed its meaning, so the kernel and libcamera have to match: with the root on internal storage from before this and a newer `boot`, or the reverse, the gain comes out wrong. Update both together.
 
-TODO: drop `0013` and `0014` once postmarketOS's libcamera applies the white balance at once after a start and reads the shading grid at its nodes. Neither is reported upstream yet.
+TODO: drop `0013` and `0014` once postmarketOS's libcamera applies the white balance at once after a start and reads the shading grid at its nodes. Neither is reported upstream yet. The sensor driver would also need its two gains as separate controls to go upstream: V4L2 means by analogue gain the gain before the A/D conversion.
 
 `cheip/gc030a-tuning.py` makes the tuning file from `/vendor/lib/libisp_ini.so` of the stock firmware, which is not in the repository:
 
@@ -855,7 +855,7 @@ The preview on screen runs at about 12 frames a second, before and after: that i
 - Cheip's camera app opens from the lock screen, streams with the tuning file and shows a neutral preview.
 - Where the shader reads the shading grid (`0014`), with the sensor's test pattern and a test table that rises from 0.25 to 1 across the frame: in each of eight strips the applied gain was within 0.006 of the table read at its nodes. The flashed image's libcamera, without `0014`, was within 0.006 of the table read half a step off, which is up to 0.024 wrong.
 - On the real scene, before `0014`, the corners in linear light went from 0.81, 0.91, 1.01 times the centre (red, green, blue) to 1.41, 1.31, 1.48. The scene was not even, so **not checked**: whether stock's shading numbers fit this lens. Point the camera at an evenly lit white wall or sheet of paper: the corners should be neither darker nor brighter than the middle, and not tinted.
-- **Not checked:** colours against a known target, noise in the corners (the shading gain also raises it), incandescent light. Under very warm light, blown highlights may look slightly cyan: the tables' centre gain for red is 0.9 there, and it applies before the clipping.
+- **Not checked:** colours against a known target; which matrix and shading table a light gets, since libcamera picks them by its own estimate of the colour temperature (not compared with a light of known temperature); noise in the corners (the shading gain also raises it), incandescent light. Under very warm light, blown highlights may look slightly cyan: the tables' centre gain for red is 0.9 there, and it applies before the clipping.
 
 ### In Cheip
 

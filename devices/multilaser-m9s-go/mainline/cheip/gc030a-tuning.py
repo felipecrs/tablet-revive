@@ -92,6 +92,7 @@ def tuning(blob):
         # a matrix of 3x3 in 1/256, a row for each output colour, then three offsets
         matrix = struct.unpack_from("<9h", blob, CCM + n * 24)
         rows = [", ".join(f"{v / 256:.4f}" for v in matrix[row:row + 3]) for row in (0, 3, 6)]
+        assert not any(struct.unpack_from("<3h", blob, CCM + n * 24 + 18)), "stock has offsets"
         yield f"        - ct: {ct}"
         yield f"          ccm: [ {(',' + chr(10) + ' ' * 17).join(rows)} ]"
         yield "          offsets: [ 0, 0, 0 ]"

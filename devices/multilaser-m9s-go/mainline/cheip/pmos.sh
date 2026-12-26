@@ -44,9 +44,9 @@ mkdir -p "$dev/device-multilaser-m9s-go" "$dev/linux-multilaser-m9s-go" \
 cp /cheip/device-multilaser-m9s-go/* "$dev/device-multilaser-m9s-go/"
 cp /cheip/kernel/APKBUILD /out/kernel.tar "$dev/linux-multilaser-m9s-go/"
 cp /cheip/APKBUILD /cheip/*.post-install /cheip/files/* "$aports/cheip/cheip-device-multilaser-m9s-go/"
-# the camera: postmarketOS's libcamera fork, with the A50's capture driver and the GC030A added
-# (libcamera/). pkgrel=100 puts this build above the fork's own binary.
-# TODO: drop once libcamera has both. Not sent yet: the patches are the draft.
+# the camera: postmarketOS's libcamera fork, with the A50's capture driver, the GC030A and two fixes
+# added (libcamera/). pkgrel=100 puts this build above the fork's own binary.
+# TODO: drop once libcamera has all of them. Not sent yet: the patches are the draft.
 for p in /cheip/libcamera/*.patch; do
 	cp "$p" "$aports/temp/libcamera/"
 	sed -i "s/^\tqcam\.desktop$/\t${p##*/}\n&/" "$aports/temp/libcamera/APKBUILD"
