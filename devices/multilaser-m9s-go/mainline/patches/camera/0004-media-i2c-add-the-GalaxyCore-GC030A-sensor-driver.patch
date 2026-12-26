@@ -3,7 +3,7 @@ From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:42:47 -0300
 Subject: [PATCH 4/8] media: i2c: add the GalaxyCore GC030A sensor driver
 
-A 640x480 raw sensor on one MIPI CSI-2 lane, the rear camera of the
+A 640x480 raw sensor on one MIPI CSI-2 lane, the camera of the
 Multilaser M9S-Go. There is no public datasheet: the register table, the
 power sequence and the timing are those of Allwinner's vendor driver, the
 gain stages and the test pattern those of MediaTek's.

@@ -3,7 +3,7 @@
 # cheip/shell/build.sh OUT VERSION -> OUT/cheip-shell. Needs Docker; the sysroot, the crates and the
 # objects stay in the docker volumes <A50>-cheip-shell and <A50>-cheip-crates.
 #
-# The release starts the camera preview at 1280x960 only, which the rear VGA sensor cannot give.
+# The release starts the camera preview at 1280x960 only, which the VGA sensor cannot give.
 # TODO: drop once a Cheip release previews a smaller sensor (the patch's header has the link).
 set -euo pipefail
 
