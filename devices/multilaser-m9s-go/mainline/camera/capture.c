@@ -83,7 +83,7 @@ static void set_control(int fd, uint32_t id, int value, const char *what)
 /* One frame: the range and the mean of each of the four Bayer positions */
 static void print_frame(const uint16_t *pixels, int dump)
 {
-	static const char *const channel[] = { "Gr", "R ", "B ", "Gb" };
+	static const char *const channel[] = { "B ", "Gb", "Gr", "R " };
 	unsigned int x, y, c;
 
 	for (c = 0; c < 4; c++) {
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 	};
 	struct v4l2_format format = {
 		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
-		.fmt.pix = { .width = WIDTH, .height = HEIGHT, .pixelformat = V4L2_PIX_FMT_SGRBG10 },
+		.fmt.pix = { .width = WIDTH, .height = HEIGHT, .pixelformat = V4L2_PIX_FMT_SBGGR10 },
 	};
 	struct v4l2_requestbuffers request = {
 		.count = BUFFERS, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP,

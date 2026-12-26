@@ -1,40 +1,42 @@
-From ce6c54f485bbcf905db0e9a337c98f23ce8e8322 Mon Sep 17 00:00:00 2001
+From 267f4b760fa861c13d594b8f2d653d9712910b0f Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:44:30 -0300
-Subject: [PATCH 7/8] ARM: dts: sun8i-a50: add the M9S-Go's rear camera
+Subject: [PATCH 7/8] ARM: dts: sun8i-a50: add the M9S-Go's camera
 
 A GC030A on I2C2 and one MIPI CSI-2 lane, with its supplies on the
 AXP223's dldo4, eldo2 and eldo3 and 24 MHz from the CSI master clock. The
-wiring is that of the stock device tree. The stock configuration also
-names a front sensor, but has it disabled.
+wiring is that of the stock device tree. The stock configuration calls
+this sensor the rear camera and names a disabled front one, but the lens
+is on the screen's side and the tablet has no other, so it faces the user.
 
-The rotation is from the stock camera configuration (90 degrees from
-the portrait screen Android draws). It goes with the vertical flip the
-capture driver does, as stock does: without it the picture stood upside
-down (seen 2026-12-26). With it, not yet seen by eye.
+Its frames are upright with the tablet held in landscape and not mirrored
+(the stock register table leaves 0x17[1:0] at 00: section 5.2 of the
+GC030A datasheet), so the rotation is 0. Stock flips them in its capture
+DMA and turns them 180 degrees, which together mirrors the picture, as a
+front camera's preview does.
 
 The receiver's module clock comes from pll-periph0, whose rate nothing
 changes. The vendor tree takes pll-video1.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
- .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 80 +++++++++++++++++++
+ .../allwinner/sun8i-a50-multilaser-m9s-go.dts | 79 +++++++++++++++++++
  arch/arm/boot/dts/allwinner/sun8i-a50.dtsi    | 69 ++++++++++++++++
- 2 files changed, 149 insertions(+)
+ 2 files changed, 148 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index eb47d2961..61b3ae096 100644
+index eb47d2961..8d87b1ed6 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-@@ -166,6 +166,86 @@ &usb_otg {
+@@ -166,6 +166,85 @@ &usb_otg {
  	status = "okay";
  };
  
 +/*
-+ * The rear camera, a GalaxyCore GC030A (VGA) on I2C2 and the MIPI CSI-2
-+ * receiver: "sensor1" of the stock sys_config, power-down on PE5 and reset on
-+ * PE6. The vendor driver never raises the reset line and the sensor answers
-+ * anyway, so the line may not be connected.
++ * The camera, a GalaxyCore GC030A (VGA) on I2C2 and the MIPI CSI-2 receiver:
++ * "sensor1" of the stock sys_config, which calls it the rear one, power-down on
++ * PE5 and reset on PE6. The vendor driver never raises the reset line and the
++ * sensor answers anyway, so the line may not be connected.
 + */
 +&axp223 {
 +	regulators {
@@ -84,9 +86,8 @@ index eb47d2961..61b3ae096 100644
 +		dvdd-supply = <&reg_eldo3>;
 +		powerdown-gpios = <&pio 4 5 GPIO_ACTIVE_HIGH>; /* PE5 */
 +		reset-gpios = <&pio 4 6 GPIO_ACTIVE_LOW>; /* PE6 */
-+		orientation = <1>; /* faces away from the user */
-+		/* stock camera.cfg, with the vertical flip the capture driver does */
-+		rotation = <180>;
++		orientation = <0>; /* the lens is on the screen's side */
++		rotation = <0>;
 +
 +		port {
 +			gc030a_out: endpoint {

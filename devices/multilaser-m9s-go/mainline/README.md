@@ -25,7 +25,7 @@ Review of the patches, for anything meant to go upstream: `tablet-revive check` 
 | Battery protection: a charge limit in the battery driver (see [Battery protection](#battery-protection-2026-12-24)) | `patches/charge-limit/` | stops at the limit on the tablet (2026-12-24) |
 | Mali-400 GPU with mainline's `lima` (see [GPU](#gpu-2026-12-23)) | `patches/gpu/` | renders on the tablet, and Cheip's shell uses it (2026-12-23) |
 | Video engine with mainline's `cedrus` (see [Video engine](#video-engine-2026-12-24)) and its test userland | `patches/video/`, `video/` | decodes H.264, HEVC, MPEG-2 and VP8 on the tablet (2026-12-24) |
-| Rear camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver, and libcamera's support for them (see [Camera](#camera-2026-12-25)) | `patches/camera/`, `camera/`, `cheip/libcamera/` | pictures through libcamera on the tablet; the only ones looked at are the sensor's test pattern (2026-12-25) |
+| Camera: A50 capture driver, GC030A sensor driver, MIPI CSI-2 receiver, and libcamera's support for them (see [Camera](#camera-2026-12-25)) | `patches/camera/`, `camera/`, `cheip/libcamera/` | pictures through libcamera on the tablet; the only ones looked at are the sensor's test pattern (2026-12-25) |
 | Internal storage (NAND), read-only, and Cheip started from it (see [Internal storage](#internal-storage)) | `patches/storage/`, `storage/`, `cheip/squashfs.sh` | reads match Android's (from RAM, 2026-12-24); Cheip starts from `/cache` with the image in `recovery` and in `boot` (2026-12-25) |
 | `tablet-revive pack-boot`: wraps `zImage-dtb` into a boot image made from the stock one | `../../../tools/tablet-revive` | unit-tested |
 
@@ -756,11 +756,11 @@ The table of Cheip's player under [Apps](#apps) is not from this test. To measur
 
 ## Camera (2026-12-25)
 
-`patches/camera/`, `camera/`, `cheip/libcamera/`, `cheip/shell/`. The rear camera delivers raw 640×480 10-bit Bayer at 30 fps, and [libcamera](https://libcamera.org/)'s software ISP turns it into 632×480 pictures on the GPU. The A50's own ISP stays unused.
+`patches/camera/`, `camera/`, `cheip/libcamera/`, `cheip/shell/`. The camera, on the screen's side, delivers raw 640×480 10-bit Bayer at 30 fps, and [libcamera](https://libcamera.org/)'s software ISP turns it into 632×480 pictures on the GPU. The A50's own ISP stays unused.
 
-The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two:
+The stock configuration (`sys_config.fex`, and `vind` in the device tree the stock kernel runs with) names two, and calls them rear and front:
 
-| | Rear (`sensor1`) | Front (`sensor0`) |
+| | `sensor1` (stock: rear) | `sensor0` (stock: front) |
 | --- | --- | --- |
 | Used by stock | yes | no (`sensor0_used = 0`) |
 | Sensor | GalaxyCore GC030A, VGA, one MIPI lane | the same name |
@@ -769,16 +769,18 @@ The stock configuration (`sys_config.fex`, and `vind` in the device tree the sto
 
 Both use the master clock on PE0 (24 MHz), the bus on PE1/PE2 and the same supplies: I/O 1.8 V from `dldo4` (also port E's supply), analog 2.8 V from `eldo2`, core 1.2 V from `eldo3`. The stock kernel's log finds one GC030A.
 
+The tablet has one camera, and its lens is on the screen's side (seen on the tablet, 2026-12-26). So the one stock calls rear faces the user, and the device tree says so ([Which way up](#which-way-up-2026-12-26)).
+
 `sun6i-csi` does not drive the A50's capture block, which Allwinner calls CSIC, so `sun8i-a50-csi` is a new driver: one parser and one DMA channel write raw Bayer straight to memory, and the ISP and scalers stay unused. The MIPI CSI-2 receiver is the A83T's, and on the A50 the vendor driver adds three writes to it.
 
 Checked on the tablet on 2026-12-24, booted from Android with `tablet-revive boot`. That restarts the SoC through the bootloader without cutting power. The three camera rails were at 700 mV, their lowest setting, when the kernel started.
 
-- The rear sensor answers its chip ID, and the sensor, the receiver and the video node register.
+- The sensor answers its chip ID, and the sensor, the receiver and the video node register.
 - 30 of 30 frames arrive at 30.08 fps, both with the sensor's test pattern and live.
 - The live frames were nearly black: mean 9 to 14 of 1023 at the longest exposure, 0 at exposure 6. No picture was saved or looked at.
 - The analog and core rails are off before streaming, on during it and off after. The I/O rail stays on for port E.
 - While streaming, the master clock runs at 24 MHz, the CSI module clock at 300 MHz and the MBUS gate at 400 MHz.
-- With the rear sensor held in power-down, nothing answers at the front sensor's pins (a test tree, started with `kexec`). The tablet probably has one camera.
+- With `sensor1` held in power-down, nothing answers at `sensor0`'s pins (a test tree, started with `kexec`).
 - The first try, with the A83T's receiver setup and the old clock source, got no capture interrupt: streaming started and it never fired. The three added writes went in together with the new clock source below, so the two weren't tried apart.
 
 Not tested: unbinding and rebinding the receiver, and capture while the video engine is busy.
@@ -789,27 +791,29 @@ The receiver locks its module clock's rate, which locks the parent PLL too, so t
 
 ### Which way up (2026-12-26)
 
-The picture stands as it did under stock Android. Read from the stock firmware:
+The device tree says `orientation = <0>` (front) and `rotation = <0>`, and nothing flips in the kernel. Cheip mirrors a front camera's preview and saves its photos and videos unmirrored ([`camera.rs`](https://github.com/cheipstudio-cmyk/cheip-os/blob/548d236b2118a703c59fd9cd0c6af5f999d900b7/shell/src/camera.rs) and [`ctl_camera.rs`](https://github.com/cheipstudio-cmyk/cheip-os/blob/548d236b2118a703c59fd9cd0c6af5f999d900b7/shell/src/ctl_camera.rs) of v0.6.40).
+
+The raw frames are upright and not mirrored. The stock register table, which is ours, writes `0x54` to `0x17`, whose two low bits are 00: normal (01 mirrored, 10 flipped). That is section 5.2 of the [GC030A datasheet](https://www.camemaker.com/shop/gc030a-galaxycore-gc030a-03mp-fsi-rolling-30fps-2115/document/192) (Rev 1.03), and [MediaTek's driver](https://github.com/SnowCat6/DOOGEE-kernel-3.18/blob/f42384521913c9a02281ea63d05d4eb46406af27/drivers/misc/mediatek/imgsensor/src/mt6735m/gc030a_mipi_raw/gc030a_mipi_sensor.c#L47-L69) writes the same value for no mirror.
+
+Stock flipped after the sensor. Read from its firmware:
 
 | Where | What it says |
 | --- | --- |
 | Device tree, `vind`, `sensor@1` | `sensor1_vflip = <1>`, `sensor1_hflip = <0>` |
-| `vin_v4l2.ko` | hands both to the capture DMA: `csic_dma_flip_en` sets bit 13 of the configuration register (`0x004`) to flip top to bottom, and `vin_set_addr` then gives the DMA the address of the buffer's last line |
-| `gc030a_mipi.ko` | no flip in the sensor: it sets exposure and gain only, and its register table is ours apart from the stream-on writes |
-| `camera.venus.so`, `camera.cfg` | no flip control; `camera_facing = 0`, `camera_orientation = 90` |
+| `vin_v4l2.ko` | the capture DMA flips top to bottom: `csic_dma_flip_en` sets bit 13 of its register `0x004`, and `vin_set_addr` gives it the address of the last line |
+| `gc030a_mipi.ko` | no flip in the sensor: it sets exposure and gain only |
+| `camera.venus.so`, `camera.cfg` | no flip control; `camera_facing = 0` (back), `camera_orientation = 90` |
 | `libsurfaceflinger.so` | `ro.sf.rotation = 90` turns Android's screen 90 degrees onto the panel |
 
-So stock showed the sensor's frame flipped top to bottom, then turned 180 degrees (90 + 90). `sun8i-a50-csi` flips in the same DMA, and the device tree says `rotation = <180>`. Without the flip the picture was upside down on the screen (seen 2026-12-26).
+A frame flipped top to bottom and then turned 180 degrees (90 + 90) is the frame mirrored. So stock, which called this a rear camera, showed it as a mirror does: the same as a front camera's preview.
 
-The flip swaps the two rows of the Bayer pattern: the sensor and the receiver say `SBGGR10`, the video node `SGRBG10`, and libcamera takes the order from the video node.
+Checked on the tablet on 2026-12-26, with the kernel booted from RAM, Cheip from internal storage and the sensor's test pattern:
 
-Checked on the tablet on 2026-12-26 with the sensor's test pattern, the flashed image (no flip) against a kernel from RAM (`boot --nand`):
+- Cheip logs the camera as `gc030a front rot 0`.
+- A screenshot of the camera app shows libcamera's frame mirrored left to right and upright.
+- The photo the shutter saves is that frame as it is. On a 16×12 grid of mean colours it differs from libcamera's frame by 3.5 of 255 on average, and from its mirror image by 71.
 
-- The raw frame is the old one with its 480 lines in reverse order, every pixel.
-- libcamera picks `SGRBG10`, and its 632×480 RGB frame is the old one flipped top to bottom, to within a mean of 0.31 in 255: the same colours.
-- 30 of 30 frames at 30.08 fps. Asking the video node for `SBGGR10` now fails at stream on.
-
-Not yet seen by eye: a lit scene with the flip.
+Not yet seen by eye: a lit scene.
 
 ### In Cheip
 
@@ -827,12 +831,12 @@ Cheip's camera app uses libcamera through GStreamer. What that needed, beyond th
 
 Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from internal storage, and the libcamera packages installed by hand into the running system. The pictures were the sensor's test pattern.
 
-- `cam -l` lists the camera as the internal back camera.
+- `cam -l` lists the camera.
 - The software ISP runs on the Mali-400 and streams 632×480 at 30 fps, with a few frames late now and then. Its colour bars and ramps match the raw frame; flat areas are even to within 1 of 255.
 - Exposure and gain work: in a dark room libcamera's loop went from the lowest values to 500 lines (32.9 ms) and 3.78×.
 - The camera app's GStreamer pipelines (the ones of `shell/src/camera.rs`, run from Python): at 1280×960 they stop with `Internal data stream error`, as the released app does; at 632×480 the preview gets frames and a 5 s recording makes a 632×480 H.264 MP4 of 114 frames.
 
-- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
+- With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° the device tree said then. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
 
 Not checked: a picture of a lit scene, by eye (the room was dark), so not the colours of real things; whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
 
@@ -863,6 +867,6 @@ tablet-revive shell --timeout 120 --file devices/multilaser-m9s-go/mainline/came
 | 8 | Wi-Fi XR829 on SDIO (`0A9E:2282`, firmware `fw_xr829.bin`, `boot_xr829.bin`, `sdd_xr829.bin` in the stock vendor partition) | `wlan0` scans and joins WPA2 with the vendor driver built out of tree (2026-12-23), see [Wi-Fi](#wi-fi-2026-12-23) | find why the chip misses its start (a retry at boot recovers it) |
 | 9 | Sound, volume keys, accelerometer, Bluetooth, video decode | speaker and microphone work, see [Sound](#sound-2026-12-23); [keys and accelerometer](#volume-keys-and-accelerometer) and headphone detection checked by hand; [Bluetooth](#bluetooth) comes up; [video decoding](#video-engine-2026-12-24) works, though Cheip's player stays on software; Cheip's auto-rotate turns the screen (seen by hand, 2026-12-24) | a Cheip release that draws the video engine's frames with the GPU (see [Video engine](#video-engine-2026-12-24)) |
 | 10 | Cheip packaging | [`cheip/`](cheip/README.md): device folder and image build (2026-12-23) | to send it to Cheip: a kernel `APKBUILD` that builds from source, and a boot image in the 32 MB `boot` partition |
-| 11 | Rear camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25), see [Camera](#camera-2026-12-25) | look at a lit scene; a Cheip release that previews a VGA sensor |
+| 11 | Camera GC030A on MIPI CSI-2 | pictures through libcamera's software ISP, checked with the test pattern (2026-12-25), see [Camera](#camera-2026-12-25) | look at a lit scene; a Cheip release that previews a VGA sensor |
 
 Newer Android is a separate path; see the device README.

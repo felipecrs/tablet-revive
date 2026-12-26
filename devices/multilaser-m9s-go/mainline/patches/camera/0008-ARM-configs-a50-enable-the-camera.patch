@@ -1,4 +1,4 @@
-From 35c9282e1ca98255cadf3bda26d56a60fdc6098b Mon Sep 17 00:00:00 2001
+From 75f466ecec127d4f924e7764fa8ba5a95b555f6b Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:44:31 -0300
 Subject: [PATCH 8/8] ARM: configs: a50: enable the camera
@@ -13,14 +13,14 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  1 file changed, 12 insertions(+)
 
 diff --git a/arch/arm/configs/a50.config b/arch/arm/configs/a50.config
-index f317f03ce..1d04f6a95 100644
+index f317f03ce..26f85bf02 100644
 --- a/arch/arm/configs/a50.config
 +++ b/arch/arm/configs/a50.config
 @@ -9,6 +9,18 @@ CONFIG_SUN8I_A50_R_CCU=y
  CONFIG_ARM_APPENDED_DTB=y
  # CONFIG_ARM_ATAG_DTB_COMPAT is not set
  
-+# Rear camera: the capture block, the MIPI CSI-2 receiver and the GC030A sensor.
++# Camera: the capture block, the MIPI CSI-2 receiver and the GC030A sensor.
 +CONFIG_MEDIA_SUPPORT=y
 +CONFIG_MEDIA_SUPPORT_FILTER=y
 +CONFIG_MEDIA_CAMERA_SUPPORT=y
