@@ -839,7 +839,7 @@ python3 cheip/gc030a-tuning.py <stock /vendor>/lib/libisp_ini.so > cheip/files/g
 
 It takes stock's three colour matrices as they are. The shading tables give a gain against the squared distance from the centre (read from `config_lens_center` in stock's `libisp.so`), which it samples on libcamera's 17×17 grid and writes in steps of 1/64: libcamera copies a table's numbers into bytes as they are, so plain gains such as 1.5 would give a black picture. libcamera takes its statistics before it corrects the shading, so the script also scales red and blue by what the correction does to their ratio to green: without that, the white balance would leave a red cast. Stock's tone curve, noise reduction and sharpening are not carried over.
 
-Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpacked into the running system, in one dim room. Statistics only; no picture was looked at. The colour, brightness and frames-a-second rows are from one dim room, before `0014` was added.
+Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpacked into the running system. By eye, with all the changes: a white wall is white with even corners, objects of known colours look right, and a photo taken right after reopening the camera matches the live view. The colour, brightness and frames-a-second figures below are statistics from one dim room, before `0014` was added.
 
 | | Flashed image before | With the changes |
 | --- | --- | --- |
@@ -854,8 +854,7 @@ The preview on screen runs at about 12 frames a second, before and after: that i
 
 - Cheip's camera app opens from the lock screen, streams with the tuning file and shows a neutral preview.
 - Where the shader reads the shading grid (`0014`), with the sensor's test pattern and a test table that rises from 0.25 to 1 across the frame: in each of eight strips the applied gain was within 0.006 of the table read at its nodes. The flashed image's libcamera, without `0014`, was within 0.006 of the table read half a step off, which is up to 0.024 wrong.
-- On the real scene, before `0014`, the corners in linear light went from 0.81, 0.91, 1.01 times the centre (red, green, blue) to 1.41, 1.31, 1.48. The scene was not even, so **not checked**: whether stock's shading numbers fit this lens. Point the camera at an evenly lit white wall or sheet of paper: the corners should be neither darker nor brighter than the middle, and not tinted.
-- **Not checked:** colours against a known target; which matrix and shading table a light gets, since libcamera picks them by its own estimate of the colour temperature (not compared with a light of known temperature); noise in the corners (the shading gain also raises it), incandescent light. Under very warm light, blown highlights may look slightly cyan: the tables' centre gain for red is 0.9 there, and it applies before the clipping.
+- **Not checked:** low or warm light; a side-by-side comparison with a reference; noise in the corners (the shading gain also raises it); which matrix and shading table a light gets, since libcamera picks them by its own estimate of the colour temperature. Under very warm light, blown highlights may look slightly cyan: the tables' centre gain for red is 0.9 there, and it applies before the clipping.
 
 ### In Cheip
 
