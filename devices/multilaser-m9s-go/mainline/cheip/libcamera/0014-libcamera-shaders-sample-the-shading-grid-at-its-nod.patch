@@ -1,0 +1,51 @@
+From 8b7f5e36664055532f81e46c9da5de1c326e4c3f Mon Sep 17 00:00:00 2001
+From: Felipe Santos <felipecassiors@gmail.com>
+Date: Sat, 26 Dec 2026 05:25:46 -0300
+Subject: [PATCH] libcamera: shaders: sample the shading grid at its nodes
+
+The IPA fills the 17x17 shading table for positions i/16 of the frame,
+from one edge to the other, but the shaders sample the texture at the
+frame coordinate itself, which puts node i at (i + 0.5)/17. The picture
+towards the edges then gets the gains meant for points further out: with
+the GC030A's tables the corners came out about 5 % too bright.
+
+Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
+---
+ src/libcamera/shaders/bayer_1x_packed.frag | 6 +++++-
+ src/libcamera/shaders/bayer_unpacked.frag  | 6 +++++-
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/src/libcamera/shaders/bayer_1x_packed.frag b/src/libcamera/shaders/bayer_1x_packed.frag
+index b9db053..ecf0860 100644
+--- a/src/libcamera/shaders/bayer_1x_packed.frag
++++ b/src/libcamera/shaders/bayer_1x_packed.frag
+@@ -286,7 +286,11 @@ void main(void)
+          * texture2D(...) = original_float * 2^6 (quantization) * 1/2^8 (texture byte to float)
+          * => original_float = texture2D(...) / 2^6 * 2^8 = texture2D(...) * 2^2
+          */
+-        rgb = rgb * (texture2D(lsc_tex, textureOut).rgb * 4.0);
++        /*
++         * The table's node i is for i/16 of the frame, but texel i of the 17 has its
++         * centre at (i + 0.5)/17: map the one onto the other.
++         */
++        rgb = rgb * (texture2D(lsc_tex, textureOut * (16.0 / 17.0) + 0.5 / 17.0).rgb * 4.0);
+ #endif
+ 
+ 	/* Apply AWB gains, and saturate each channel at sensor range */
+diff --git a/src/libcamera/shaders/bayer_unpacked.frag b/src/libcamera/shaders/bayer_unpacked.frag
+index be2f89d..e37cab3 100644
+--- a/src/libcamera/shaders/bayer_unpacked.frag
++++ b/src/libcamera/shaders/bayer_unpacked.frag
+@@ -141,7 +141,11 @@ void main(void) {
+ 
+ #if defined(APPLY_LSC)
+     /* Multiple by 4.0 for UQ<2, 6> -> float conversion */
+-    rgb = rgb * (texture2D(lsc_tex, center.xy).rgb * 4.0);
++    /*
++     * The table's node i is for i/16 of the frame, but texel i of the 17 has its
++     * centre at (i + 0.5)/17: map the one onto the other.
++     */
++    rgb = rgb * (texture2D(lsc_tex, center.xy * (16.0 / 17.0) + 0.5 / 17.0).rgb * 4.0);
+ #endif
+ 
+     /* Apply AWB gains, and saturate each channel at sensor range */

@@ -110,8 +110,7 @@ def tuning(blob):
     yield "  - Agc:"
 
 
-HEADER = """# SPDX-License-Identifier: CC0-1.0
-# libcamera's tuning file for the GC030A of the Multilaser M9S-Go: stock's colour matrices and
+HEADER = """# libcamera's tuning file for the GC030A of the Multilaser M9S-Go: stock's colour matrices and
 # lens shading. Made by ../gc030a-tuning.py from the numbers in the tablet's stock
 # /vendor/lib/libisp_ini.so (gc030a_mipi_isp_tuning_settings): change the script, not this file.
 %YAML 1.1

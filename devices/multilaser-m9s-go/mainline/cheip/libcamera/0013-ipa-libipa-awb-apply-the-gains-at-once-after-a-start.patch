@@ -7,7 +7,8 @@ The gains move 20% of the way to the statistics' on each update, and the
 software ISP has statistics on every fourth frame. A still taken in the
 first ten frames of a new pipeline had about a third of the white balance,
 and a preview needed about 13 updates to settle. Follow the statistics
-fully for the first ten frames, as AgcMeanLuminance does for exposure.
+fully for the first ten frames after the camera is configured, as
+AgcMeanLuminance does for exposure.
 
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---

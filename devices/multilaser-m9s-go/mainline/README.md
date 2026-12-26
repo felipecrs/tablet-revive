@@ -823,9 +823,13 @@ Three causes, read from stock's tuning tables, its sensor driver and libcamera, 
 
 | Cause | Change |
 | --- | --- |
-| No colour matrix and no lens shading correction: libcamera fell back to its `uncalibrated.yaml`. Stock brightens the corners about 1.9 to 2.2 times in red and 1.6 to 1.7 in green and blue | `cheip/files/gc030a.yaml`, made from the stock firmware's numbers |
-| The white balance moved 20 % of the way to its target on each update, one every fourth frame. A photo is the 9th frame of a new pipeline, so it got about 40 % | `cheip/libcamera/0013`: all the way for the first 10 frames |
+| No colour matrix and no lens shading correction: libcamera fell back to its `uncalibrated.yaml`. Stock brightens the corners about 1.9 to 2.2 times in red and 1.6 to 1.7 in green and blue | `cheip/files/gc030a.yaml`, made from the stock firmware's numbers. `cheip/libcamera/0014`: libcamera fills its 17×17 shading grid for points from edge to edge, but its shaders read it half a step off, which made the corners about 5 % too bright |
+| The white balance moved 20 % of the way to its target on each update, one every fourth frame. A photo is the 9th frame of a new pipeline, so it got about a third | `cheip/libcamera/0013`: all the way for the first 10 frames |
 | The gain was rounded down to one of the sensor's five analogue stages (1, 1.42, 1.97, 2.78, 3.78×), and nothing applied the rest | The driver's gain control is the whole gain in 1/64, up to 4×. It picks the stage and sets the sensor's digital gain to the rest, as `sensor_s_gain` in stock's `gc030a_mipi.ko` does (disassembled). `cheip/libcamera/0012` reads it as linear |
+
+The gain control changed its meaning, so the kernel and libcamera have to match: with the root on internal storage from before this and a newer `boot`, or the reverse, the gain comes out wrong. Update both together.
+
+TODO: drop `0013` and `0014` once postmarketOS's libcamera applies the white balance at once after a start and reads the shading grid at its nodes. Neither is reported upstream yet.
 
 `cheip/gc030a-tuning.py` makes the tuning file from `/vendor/lib/libisp_ini.so` of the stock firmware, which is not in the repository:
 
@@ -835,7 +839,7 @@ python3 cheip/gc030a-tuning.py <stock /vendor>/lib/libisp_ini.so > cheip/files/g
 
 It takes stock's three colour matrices as they are. The shading tables give a gain against the squared distance from the centre (read from `config_lens_center` in stock's `libisp.so`), which it samples on libcamera's 17×17 grid and writes in steps of 1/64: libcamera copies a table's numbers into bytes as they are, so plain gains such as 1.5 would give a black picture. libcamera takes its statistics before it corrects the shading, so the script also scales red and blue by what the correction does to their ratio to green: without that, the white balance would leave a red cast. Stock's tone curve, noise reduction and sharpening are not carried over.
 
-Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpacked into the running system, in one dim room. Statistics only; no picture was looked at.
+Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpacked into the running system, in one dim room. Statistics only; no picture was looked at. The colour, brightness and frames-a-second rows are from one dim room, before `0014` was added.
 
 | | Flashed image before | With the changes |
 | --- | --- | --- |
@@ -843,11 +847,15 @@ Checked on the tablet on 2026-12-26, booted from RAM with the new libcamera unpa
 | The same in the 100th frame | 1.00, 0.99 | 1.02, 0.98 |
 | Mean RGB of the 100th frame | 75, 75, 73 | 84, 83, 81 |
 | Raw green mean at 500 lines over the gain range | five steps: 19, 27, 38, 54, 74 | smooth from 19 (64) to 78 (256) |
-| Frames a second (632×480, pulled from Python) | 24.7 | 23.9 |
+| libcamera's time per frame with the camera app on screen | 83.7 ms | 85.2 ms |
+| Frames a second with nothing drawing them (pulled from Python) | 24.7 | 23.9 |
+
+The preview on screen runs at about 12 frames a second, before and after: that is what 85 ms a frame allows. The time is libcamera's own benchmark in `/var/log/cheip-shell.log` (the 31st to 60th frame after the camera opens), and it includes waiting for the GPU, which the shell also draws with. The 24 to 25 is the software ISP alone, with no screen to feed; it only shows what the tuning costs.
 
 - Cheip's camera app opens from the lock screen, streams with the tuning file and shows a neutral preview.
-- In linear light the corners went from 0.81, 0.91, 1.01 times the centre (red, green, blue) to 1.41, 1.31, 1.48. The tables and matrices predict 1.34, 1.26, 1.43 for this scene, so libcamera applies them as written. The scene was not even, so **not checked**: whether stock's shading numbers fit this lens. Point the camera at an evenly lit white wall or sheet of paper: the corners should be neither darker nor brighter than the middle, and not tinted.
-- **Not checked:** colours against a known target, noise in the corners (the shading gain also raises it), incandescent light.
+- Where the shader reads the shading grid (`0014`), with the sensor's test pattern and a test table that rises from 0.25 to 1 across the frame: in each of eight strips the applied gain was within 0.006 of the table read at its nodes. The flashed image's libcamera, without `0014`, was within 0.006 of the table read half a step off, which is up to 0.024 wrong.
+- On the real scene, before `0014`, the corners in linear light went from 0.81, 0.91, 1.01 times the centre (red, green, blue) to 1.41, 1.31, 1.48. The scene was not even, so **not checked**: whether stock's shading numbers fit this lens. Point the camera at an evenly lit white wall or sheet of paper: the corners should be neither darker nor brighter than the middle, and not tinted.
+- **Not checked:** colours against a known target, noise in the corners (the shading gain also raises it), incandescent light. Under very warm light, blown highlights may look slightly cyan: the tables' centre gain for red is 0.9 there, and it applies before the clipping.
 
 ### In Cheip
 
