@@ -787,6 +787,30 @@ The receiver locks its module clock's rate, which locks the parent PLL too, so t
 
 `tablet-revive check` gains three `MAINTAINERS` warnings from these patches and nothing else (2026-12-24).
 
+### Which way up (2026-12-26)
+
+The picture stands as it did under stock Android. Read from the stock firmware:
+
+| Where | What it says |
+| --- | --- |
+| Device tree, `vind`, `sensor@1` | `sensor1_vflip = <1>`, `sensor1_hflip = <0>` |
+| `vin_v4l2.ko` | hands both to the capture DMA: `csic_dma_flip_en` sets bit 13 of the configuration register (`0x004`) to flip top to bottom, and `vin_set_addr` then gives the DMA the address of the buffer's last line |
+| `gc030a_mipi.ko` | no flip in the sensor: it sets exposure and gain only, and its register table is ours apart from the stream-on writes |
+| `camera.venus.so`, `camera.cfg` | no flip control; `camera_facing = 0`, `camera_orientation = 90` |
+| `libsurfaceflinger.so` | `ro.sf.rotation = 90` turns Android's screen 90 degrees onto the panel |
+
+So stock showed the sensor's frame flipped top to bottom, then turned 180 degrees (90 + 90). `sun8i-a50-csi` flips in the same DMA, and the device tree says `rotation = <180>`. Without the flip the picture was upside down on the screen (seen 2026-12-26).
+
+The flip swaps the two rows of the Bayer pattern: the sensor and the receiver say `SBGGR10`, the video node `SGRBG10`, and libcamera takes the order from the video node.
+
+Checked on the tablet on 2026-12-26 with the sensor's test pattern, the flashed image (no flip) against a kernel from RAM (`boot --nand`):
+
+- The raw frame is the old one with its 480 lines in reverse order, every pixel.
+- libcamera picks `SGRBG10`, and its 632×480 RGB frame is the old one flipped top to bottom, to within a mean of 0.31 in 255: the same colours.
+- 30 of 30 frames at 30.08 fps. Asking the video node for `SBGGR10` now fails at stream on.
+
+Not yet seen by eye: a lit scene with the flip.
+
 ### In Cheip
 
 Cheip's camera app uses libcamera through GStreamer. What that needed, beyond the drivers:
@@ -810,7 +834,7 @@ Checked on the tablet on 2026-12-25, with the kernel booted from RAM, Cheip from
 
 - With the shell rebuilt by the steps of `cheip/shell/build.sh` (run by hand) and copied over `/usr/bin/cheip-shell`, the camera app shows the test pattern on the screen, turned by the 180° of the device tree. Its shutter saves a 632×480 JPEG, and its Video mode an H.264 and AAC MP4. One clip recorded from the app had about 13 frames a second, against 24 to 30 without the screen. `camtest`, Cheip's check of its camera code, passes. The binary `cheip/shell/build.sh` itself makes was then run the same way: preview and photo.
 
-Not checked: a picture of a lit scene, by eye (the room was dark), so neither colours of real things nor the 180° rotation, which comes from the stock configuration; whether the recording's sound is in step with its picture.
+Not checked: a picture of a lit scene, by eye (the room was dark), so not the colours of real things; whether the recording's sound is in step with its picture. For which way up the picture stands, see [Which way up](#which-way-up-2026-12-26).
 
 ### Raw capture
 

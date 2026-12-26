@@ -1,4 +1,4 @@
-From ae015c150e1b0f55110778d486899e0283976ada Mon Sep 17 00:00:00 2001
+From 82ff5c48aa80a3128037031bf74891c0765e7e7a Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:42:48 -0300
 Subject: [PATCH 6/8] media: sunxi: add the Allwinner A50 camera capture driver
@@ -8,14 +8,18 @@ unlike the sun6i-csi design. This drives one parser and one DMA channel
 for raw Bayer frames from the MIPI CSI-2 receiver. The ISP and scalers are
 left alone, as the vendor driver does for raw sensors.
 
+The DMA flips every frame top to bottom, as the vendor driver does for the
+M9S-Go's camera, so the Bayer order in memory is the bus's with its two
+rows swapped.
+
 Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
 ---
  drivers/media/platform/sunxi/Kconfig          |   1 +
  drivers/media/platform/sunxi/Makefile         |   1 +
  .../platform/sunxi/sun8i-a50-csi/Kconfig      |  15 +
  .../platform/sunxi/sun8i-a50-csi/Makefile     |   2 +
- .../sunxi/sun8i-a50-csi/sun8i_a50_csi.c       | 773 ++++++++++++++++++
- 5 files changed, 792 insertions(+)
+ .../sunxi/sun8i-a50-csi/sun8i_a50_csi.c       | 789 ++++++++++++++++++
+ 5 files changed, 808 insertions(+)
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/Kconfig
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/Makefile
  create mode 100644 drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
@@ -75,16 +79,21 @@ index 000000000..ecdc35ab6
 +obj-$(CONFIG_VIDEO_SUN8I_A50_CSI) += sun8i_a50_csi.o
 diff --git a/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c b/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
 new file mode 100644
-index 000000000..ac7f47ca4
+index 000000000..f55c31499
 --- /dev/null
 +++ b/drivers/media/platform/sunxi/sun8i-a50-csi/sun8i_a50_csi.c
-@@ -0,0 +1,773 @@
+@@ -0,0 +1,789 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Camera capture on the Allwinner A50 (sun8iw15p1): one CSI parser channel and
 + * one DMA channel (the vendor's "vinc0"), fed by the MIPI CSI-2 receiver. Raw
 + * Bayer only: the ISP and the scalers stay unused, as they do in the vendor
 + * driver for a raw sensor.
++ *
++ * The DMA writes every frame flipped top to bottom, as the vendor driver does
++ * for the M9S-Go's camera (sensor1_vflip in its device tree).
++ * shortcut: always flipped, the only user is that camera; make it the board's
++ * or userspace's choice when another one needs otherwise.
 + *
 + * Register layout and sequences from the vendor 4.9 sunxi-vin driver,
 + * Copyright (c) 2007-2017 Allwinnertech Co., Ltd.
@@ -136,6 +145,7 @@ index 000000000..ac7f47ca4
 +#define DMA_EN_FRAME_CNT		BIT(5)
 +#define DMA_CFG_REG			0x004
 +#define DMA_CFG_FIELD_EITHER		FIELD_PREP(GENMASK(11, 10), 2)
++#define DMA_CFG_VFLIP			BIT(13)
 +#define DMA_CFG_RAW10			FIELD_PREP(GENMASK(19, 16), 1)
 +#define DMA_HSIZE_REG			0x010
 +#define DMA_VSIZE_REG			0x014
@@ -188,14 +198,18 @@ index 000000000..ac7f47ca4
 +	unsigned int sequence;
 +};
 +
++/*
++ * The vertical flip reverses an even number of lines, so the two rows of the
++ * Bayer pattern trade places between the bus and memory.
++ */
 +static const struct a50_csi_format {
-+	u32 fourcc;
-+	u32 mbus_code;
++	u32 fourcc;		/* in memory */
++	u32 mbus_code;		/* on the bus */
 +} a50_csi_formats[] = {
-+	{ V4L2_PIX_FMT_SBGGR10, MEDIA_BUS_FMT_SBGGR10_1X10 },
-+	{ V4L2_PIX_FMT_SGBRG10, MEDIA_BUS_FMT_SGBRG10_1X10 },
-+	{ V4L2_PIX_FMT_SGRBG10, MEDIA_BUS_FMT_SGRBG10_1X10 },
-+	{ V4L2_PIX_FMT_SRGGB10, MEDIA_BUS_FMT_SRGGB10_1X10 },
++	{ V4L2_PIX_FMT_SGRBG10, MEDIA_BUS_FMT_SBGGR10_1X10 },
++	{ V4L2_PIX_FMT_SRGGB10, MEDIA_BUS_FMT_SGBRG10_1X10 },
++	{ V4L2_PIX_FMT_SBGGR10, MEDIA_BUS_FMT_SGRBG10_1X10 },
++	{ V4L2_PIX_FMT_SGBRG10, MEDIA_BUS_FMT_SRGGB10_1X10 },
 +};
 +
 +static const struct a50_csi_format *a50_csi_format_find(u32 fourcc)
@@ -216,6 +230,8 @@ index 000000000..ac7f47ca4
 +{
 +	dma_addr_t addr = vb2_dma_contig_plane_dma_addr(&buf->vb.vb2_buf, 0);
 +
++	/* flipped, the DMA starts at the last line and works upwards */
++	addr += (csi->format.height - 1) * csi->format.bytesperline;
 +	writel(addr >> DMA_ADDR_SHIFT, csi->dma + DMA_ADDR_REG);
 +}
 +
@@ -310,7 +326,8 @@ index 000000000..ac7f47ca4
 +	u32 width = csi->format.width;
 +	u32 height = csi->format.height;
 +
-+	writel(DMA_CFG_RAW10 | DMA_CFG_FIELD_EITHER, csi->dma + DMA_CFG_REG);
++	writel(DMA_CFG_RAW10 | DMA_CFG_FIELD_EITHER | DMA_CFG_VFLIP,
++	       csi->dma + DMA_CFG_REG);
 +	writel(A50_CSI_LEN(width), csi->dma + DMA_HSIZE_REG);
 +	writel(A50_CSI_LEN(height), csi->dma + DMA_VSIZE_REG);
 +	/* bytes per line, for luma and chroma alike */
@@ -478,10 +495,13 @@ index 000000000..ac7f47ca4
 +	if (!a50_csi_format_find(format->pixelformat))
 +		format->pixelformat = a50_csi_formats[0].fourcc;
 +
-+	/* a multiple of four pixels keeps the lines 8-byte aligned */
++	/*
++	 * A multiple of four pixels keeps the lines 8-byte aligned, and an even
++	 * number of lines the Bayer order of a50_csi_formats.
++	 */
 +	v4l_bound_align_image(&format->width, A50_CSI_SIZE_MIN,
 +			      A50_CSI_SIZE_MAX, 2, &format->height,
-+			      A50_CSI_SIZE_MIN, A50_CSI_SIZE_MAX, 0, 0);
++			      A50_CSI_SIZE_MIN, A50_CSI_SIZE_MAX, 1, 0);
 +
 +	format->bytesperline = format->width * 2;
 +	format->sizeimage = format->bytesperline * format->height;
@@ -533,7 +553,7 @@ index 000000000..ac7f47ca4
 +	size->stepwise.step_width = 4;
 +	size->stepwise.min_height = A50_CSI_SIZE_MIN;
 +	size->stepwise.max_height = A50_CSI_SIZE_MAX;
-+	size->stepwise.step_height = 1;
++	size->stepwise.step_height = 2;
 +
 +	return 0;
 +}

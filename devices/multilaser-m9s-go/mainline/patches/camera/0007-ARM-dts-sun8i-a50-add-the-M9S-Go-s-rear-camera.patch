@@ -1,4 +1,4 @@
-From 1d4867bb3239121ccdb9a3456481936007ae53a8 Mon Sep 17 00:00:00 2001
+From ce6c54f485bbcf905db0e9a337c98f23ce8e8322 Mon Sep 17 00:00:00 2001
 From: Felipe Santos <felipecassiors@gmail.com>
 Date: Thu, 24 Dec 2026 02:44:30 -0300
 Subject: [PATCH 7/8] ARM: dts: sun8i-a50: add the M9S-Go's rear camera
@@ -9,7 +9,9 @@ wiring is that of the stock device tree. The stock configuration also
 names a front sensor, but has it disabled.
 
 The rotation is from the stock camera configuration (90 degrees from
-the portrait screen Android draws), not yet seen by eye.
+the portrait screen Android draws). It goes with the vertical flip the
+capture driver does, as stock does: without it the picture stood upside
+down (seen 2026-12-26). With it, not yet seen by eye.
 
 The receiver's module clock comes from pll-periph0, whose rate nothing
 changes. The vendor tree takes pll-video1.
@@ -21,7 +23,7 @@ Signed-off-by: Felipe Santos <felipecassiors@gmail.com>
  2 files changed, 149 insertions(+)
 
 diff --git a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
-index eb47d2961..6f0949569 100644
+index eb47d2961..61b3ae096 100644
 --- a/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 +++ b/arch/arm/boot/dts/allwinner/sun8i-a50-multilaser-m9s-go.dts
 @@ -166,6 +166,86 @@ &usb_otg {
@@ -83,7 +85,7 @@ index eb47d2961..6f0949569 100644
 +		powerdown-gpios = <&pio 4 5 GPIO_ACTIVE_HIGH>; /* PE5 */
 +		reset-gpios = <&pio 4 6 GPIO_ACTIVE_LOW>; /* PE6 */
 +		orientation = <1>; /* faces away from the user */
-+		/* upside down as the panel sits: from the stock camera.cfg */
++		/* stock camera.cfg, with the vertical flip the capture driver does */
 +		rotation = <180>;
 +
 +		port {
